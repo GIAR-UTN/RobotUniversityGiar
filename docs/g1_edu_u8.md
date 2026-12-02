@@ -93,6 +93,53 @@ Other external candidates, best first (the survey was done 2026-11-17):
 Each one needs its own observation-contract task, built the same way as the UnitreeObs
 and DWAQ variants.
 
+## On the real robot (first bring-up, 2026-12-01)
+
+Both imported 29-DOF policies have run on GIAR's G1, on a harness, from the robot's own
+Jetson (`192.168.123.164`, Ubuntu 20.04, Python 3.8). This is a standalone bring-up tool
+in `deploy_real/`, not the `ControlService` stack yet: it talks DDS directly.
+
+| Policy | Runner | Result |
+|---|---|---|
+| `unitree_g1_29dof_velocity_stairs` (DWAQ) | `deploy_real/g1_dwaq_real.py` | 45 s walking with the remote's sticks (vx/vy ±0.3 m/s, yaw ±0.8 rad/s, ~100° turned). Mean tilt 2.0°, versus 5.7° for a plain PD hold of the same pose. Knee torque stayed low (median ~7 Nm), so the harness carried part of the weight. |
+| `unitree_g1_velocity_height_history` (PR #30) | `deploy_real/g1_height_real.py`, same runner | Stood and crouched from the right stick. Needs `onnxruntime >= 1.17` (IR v10). |
+
+Network and setup:
+- A wired PC is `192.168.123.222/24`. The robot shows up as `.161` (loco board), `.164` (Jetson) and `.120` (lidar).
+- On the Jetson, copy `deploy_real/` and `policies/<name>/` to `~/rugiar`. Create a venv with `--system-site-packages` (it reuses the system `unitree_sdk2py`) and install `onnxruntime==1.19.2` in it.
+- A low battery shows up as **no `rt/lowstate` at all** and abrupt Jetson reboots. After a fresh boot, `lowstate` takes about 20 s to appear.
+
+The runner has three modes:
+
+```bash
+python -m deploy_real.g1_dwaq_real                      # shadow: reads the robot, runs the ONNX, publishes nothing
+python -m deploy_real.g1_dwaq_real --remote-test        # read-only: echoes the remote's buttons and sticks
+python -m deploy_real.g1_dwaq_real --active --release --joystick \
+    [--policy-dir ~/rugiar/policies/unitree_g1_velocity_height_history]
+```
+
+The `--active` sequence is gated by the remote:
+
+| Phase | What happens |
+|---|---|
+| WAIT | Publishes nothing. |
+| START | 3 s ramp to the policy's default pose. |
+| HOLD | Holds that pose. |
+| A | Runs the policy. |
+
+Any of the following latches DAMPING (kp=0, kd=8) until the program exits:
+- SELECT or L2+B on the remote;
+- tilt above 40°;
+- a NaN in the state or the policy output;
+- `lowstate` older than 0.1 s;
+- Ctrl+C, SIGTERM or SIGHUP.
+
+Sticks: the left stick walks and the right stick turns. On the height policy, pulling the right stick down crouches, from 0.72 m down to 0.40 m.
+
+Each active run saves a `.npz` log with the phase, the measured state, the command, the joint targets and each motor's estimated torque.
+
+Remote L2+R2 did **not** release Unitree's `ai` motion service on this robot, so use `--release`. At the end of a session, restore the service with `MotionSwitcherClient().SelectMode("ai")`, or reboot the robot.
+
 ## Before hardware
 
 1. Randomize the mass of the Revo 2 hands, or model them.
