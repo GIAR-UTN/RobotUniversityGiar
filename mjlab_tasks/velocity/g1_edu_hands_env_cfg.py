@@ -223,4 +223,13 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
             "asset_cfg": SceneEntityCfg("robot", joint_names=ACTUATED_HAND_JOINTS, preserve_order=True),
         },
     )
+    # Hardware care (José, 2026-12-03: "no quiero que dañemos al robot").
+    # torque_saturation: per-motor, normalized, only near the rated torque.
+    # joint_torques_l2 / joint_acc_l2: legged_gym's classic weights, keep the
+    # whole body away from high effort and jerky accelerations.
+    cfg.rewards["torque_saturation"] = RewardTermCfg(
+        func=mdp.torque_saturation, weight=-0.5, params={"threshold": 0.8}
+    )
+    cfg.rewards["joint_torques_l2"] = RewardTermCfg(func=mjlab_mdp.joint_torques_l2, weight=-1e-5)
+    cfg.rewards["joint_acc_l2"] = RewardTermCfg(func=mjlab_mdp.joint_acc_l2, weight=-2.5e-7)
     return cfg

@@ -28,14 +28,15 @@ def sh(cmd, **kw):
 
 sh("nvidia-smi --query-gpu=name,memory.total --format=csv")
 sh(f"git clone --depth 1 --branch {BRANCH} https://github.com/GIAR-UTN/RobotUniversityGiar {REPO}")
-sh(f"{sys.executable} -m pip install -q 'mjlab==1.6.0' onnx onnxruntime pyyaml")
+sh(f"{sys.executable} -m pip install -q 'mjlab==1.6.0' onnx onnxruntime pyyaml xlsxwriter")
 
 env = dict(os.environ, SIMULATOR="mjlab", PYTHONPATH="")
 expanded = f"{W}/expanded_model_0.pt"
 # Run from /kaggle/tmp so the repo's vendored rsl_rl/ doesn't shadow
-# rsl-rl-lib (docs/mjlab_migration.md R1); the repo goes LAST on sys.path.
+# rsl-rl-lib (docs/mjlab_migration.md R1): the repo goes LAST on sys.path and
+# we never chdir into it (with `python -c`, sys.path[0] is the live cwd).
 sh(f"cd /kaggle/tmp && {sys.executable} -c \"import sys; sys.path.append('{REPO}'); "
-   f"import os; os.chdir('{REPO}'); sys.argv=['x','--out','{expanded}']; "
+   f"sys.argv=['x','--onnx','{REPO}/policies/unitree_g1_velocity_height_history','--out','{expanded}']; "
    f"from mjlab_tasks.velocity.expand_policy import main; main()\"", env=env)
 
 procs = {}

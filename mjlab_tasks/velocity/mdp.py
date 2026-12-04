@@ -100,3 +100,27 @@ def track_grip(env, command_name: str, asset_cfg, std: float) -> torch.Tensor:
     target = env.command_manager.get_command(command_name)[:, 4:6]
     err = (hand_closure(env, asset_cfg) - target).square().sum(-1)
     return torch.exp(-err / std**2)
+
+
+# --- Hardware care ----------------------------------------------------------
+
+
+def torque_saturation(env, threshold: float = 0.8, asset_name: str = "robot") -> torch.Tensor:
+    """Penalty for driving any motor near its rated torque.
+
+    Per actuator r = |force| / effort_limit (the actuator's forcerange, i.e.
+    the effort limit the sim clamps at). Above ``threshold`` the excess is
+    normalized to 0..1 and squared, then summed over actuators. Sitting on
+    the clamp is what heats the real motors and makes motions abrupt, while
+    plain L2 torque mostly sees the big leg motors; this term treats a 2 Nm
+    finger and a 139 Nm knee alike."""
+    asset = env.scene[asset_name]
+    cache = env.__dict__.setdefault("_rugiar_effort_limit", {})
+    if asset_name not in cache:
+        ids = asset.indexing.ctrl_ids
+        ids = ids.cpu().numpy() if hasattr(ids, "cpu") else ids
+        hi = env.sim.mj_model.actuator_forcerange[ids, 1]
+        cache[asset_name] = torch.as_tensor(hi, dtype=torch.float32, device=env.device).clamp(min=1e-3)
+    ratio = asset.data.actuator_force.abs() / cache[asset_name]
+    excess = ((ratio - threshold) / (1.0 - threshold)).clamp(min=0.0)
+    return excess.square().sum(-1)
