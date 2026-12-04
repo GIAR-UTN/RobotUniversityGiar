@@ -432,6 +432,8 @@ def _command_ranges(adapter) -> Optional[dict]:
     out = {"vx": list(ranges.lin_vel_x), "vy": list(ranges.lin_vel_y), "yaw": list(ranges.ang_vel_z)}
     if hasattr(term, "height_command"):
         out["height"] = list(term.cfg.height_range)
+    if hasattr(term, "grip_command"):
+        out["grip"] = list(term.cfg.grip_range)
     return out
 
 

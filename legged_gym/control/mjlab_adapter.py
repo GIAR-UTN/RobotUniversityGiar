@@ -217,6 +217,10 @@ class MjlabVelocityAdapter(MjlabAdapter):
             float(term.cfg.default_height) if hasattr(term, "height_command") else None
         )
         self.set_operator_speed_limit(operator_speed_limit)
+        # A grip-capable term (UniformVelocityHeightGripCommand, the
+        # Rugiar-G1Edu-Hands task) adds per-hand closure, 0 open .. 1 closed.
+        # None elsewhere, so nothing above this layer sees a grip it can't use.
+        self._manual_grip = [0.0, 0.0] if hasattr(term, "grip_command") else None
         self._pin_command()
 
     def _term(self):
@@ -235,6 +239,9 @@ class MjlabVelocityAdapter(MjlabAdapter):
         term.vel_command_b[:, 2] = yaw
         if self._manual_height is not None:
             term.height_command[:] = self._manual_height
+        if self._manual_grip is not None:
+            term.grip_command[:, 0] = self._manual_grip[0]
+            term.grip_command[:, 1] = self._manual_grip[1]
 
     def _clamp_command(self, vx: float, vy: float, yaw: float) -> tuple:
         ranges = self._term().cfg.ranges
@@ -251,8 +258,15 @@ class MjlabVelocityAdapter(MjlabAdapter):
     # ---- command surface (same names/semantics as SimAdapter) ----
 
     def set_command(self, vx: float, vy: float, yaw: float,
-                    height: float | None = None) -> None:
+                    height: float | None = None, grip=None) -> None:
         self._manual_command = self._clamp_command(vx, vy, yaw)
+        if grip is not None:
+            if self._manual_grip is None:
+                raise NotImplementedError(
+                    f"{type(self).__name__}'s command term has no grip channel"
+                )
+            lo, hi = self._term().cfg.grip_range
+            self._manual_grip = [float(max(min(float(g), hi), lo)) for g in grip][:2]
         if height is not None:
             if self._manual_height is None:
                 raise NotImplementedError(
@@ -271,6 +285,11 @@ class MjlabVelocityAdapter(MjlabAdapter):
     @property
     def operator_speed_limit(self) -> float:
         return self._operator_speed_limit
+
+    @property
+    def grip(self):
+        """[left, right] hand closure command, or None without a grip channel."""
+        return None if self._manual_grip is None else list(self._manual_grip)
 
     @property
     def command(self) -> tuple:

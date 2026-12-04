@@ -305,6 +305,10 @@ class ControlService:
                 # UniformVelocityHeightCommand) append the 4th channel; the
                 # web UI shows its height slider only when this key exists.
                 s["command"]["height"] = command[3]
+            grip = getattr(self.adapter, "grip", None)
+            if grip is not None:
+                # Rugiar-G1Edu-Hands: [left, right] closure, 0 open .. 1 closed.
+                s["command"]["grip"] = grip
         if hasattr(self.adapter, "random_events"):
             s["random_events"] = self.adapter.random_events
         if hasattr(self.adapter, "episode_timeout_s"):
@@ -860,7 +864,7 @@ class ControlService:
         fn(fraction)
 
     def set_command(self, vx: float, vy: float, yaw: float,
-                    height: Optional[float] = None) -> None:
+                    height: Optional[float] = None, grip: Optional[list] = None) -> None:
         """Directly commands a target walking velocity (m/s, m/s, rad/s) and,
         on height-capable tasks, a target base height (m), overriding
         whatever domain-randomization command resampling would otherwise
@@ -877,10 +881,13 @@ class ControlService:
             raise NotImplementedError(
                 f"{type(self.adapter).__name__} does not support a height command"
             )
+        if grip is not None and getattr(self.adapter, "grip", None) is None:
+            raise NotImplementedError(f"{type(self.adapter).__name__} does not support a grip command")
+        extra = {"grip": grip} if grip is not None else {}
         if supports_height:
-            set_command_fn(vx, vy, yaw, height=height)
+            set_command_fn(vx, vy, yaw, height=height, **extra)
         else:
-            set_command_fn(vx, vy, yaw)
+            set_command_fn(vx, vy, yaw, **extra)
 
     def set_random_events(self, push_robots: bool, auto_commands: bool,
                            push_dir: Optional[str] = None) -> None:

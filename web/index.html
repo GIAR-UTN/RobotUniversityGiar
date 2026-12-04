@@ -1191,6 +1191,12 @@
           <input type="range" id="height-slider" min="0.40" max="0.72" step="0.01" value="0.72">
           <p class="field-hint">Base-height command for height-capable policies (e.g. Rugiar-G1Edu-Velocity-Height). Shown only when the running task's command term has a height channel; sent with every <code>set_command</code> call and clamped server-side to the trained range.</p>
         </div>
+        <div class="field-row" id="grip-command-row" hidden>
+          <label for="grip-left-slider">Grip left <span class="hud-val" id="val-grip-left">0.00</span> · right <span class="hud-val" id="val-grip-right">0.00</span></label>
+          <input type="range" id="grip-left-slider" min="0" max="1" step="0.05" value="0">
+          <input type="range" id="grip-right-slider" min="0" max="1" step="0.05" value="0">
+          <p class="field-hint">Hand closure for whole-body + hands policies (Rugiar-G1Edu-Hands): 0 = open, 1 = closed, one slider per hand. Shown only when the running task's command term has a grip channel.</p>
+        </div>
         <div id="look-pad">click + drag to turn <span class="hint-inline">(yaw, same as &#8592;/&#8594;)</span></div>
         <label class="toggle-row"><input type="checkbox" id="chk-local-control" checked> Keyboard/mouse control on this page</label>
         <p class="field-hint">Turn off if another client (a gamepad, the MCP server, a home-made controller) is

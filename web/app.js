@@ -92,6 +92,12 @@ const heightVal = $('#val-height');
 // and the plain velocity tasks) — the slider row stays hidden and
 // set_command is sent with the original three fields.
 let commandHeight = null;
+// Fifth/sixth channels: [left, right] hand closure (Rugiar-G1Edu-Hands).
+// null on tasks without a grip channel, so set_command never carries it.
+const gripCommandRow = $('#grip-command-row');
+const gripSliders = [$('#grip-left-slider'), $('#grip-right-slider')];
+const gripVals = [$('#val-grip-left'), $('#val-grip-right')];
+let commandGrip = null;
 
 // ---- transition overlay: family switch / fresh local training start ----
 // Both can make viser stall or drop its WS connection for several seconds
@@ -275,6 +281,20 @@ function applyRuntimeConfig(config) {
     }
   } else {
     commandHeight = null;
+  }
+
+  const gripRange = config.command_ranges?.grip || null;
+  gripCommandRow.hidden = !gripRange;
+  if (gripRange) {
+    if (commandGrip == null) commandGrip = [gripRange[0], gripRange[0]];
+    gripSliders.forEach((s, i) => {
+      s.min = gripRange[0];
+      s.max = gripRange[1];
+      if (document.activeElement !== s) s.value = commandGrip[i];
+      gripVals[i].textContent = Number(commandGrip[i]).toFixed(2);
+    });
+  } else {
+    commandGrip = null;
   }
 
   const cameraSection = $('#camera-section');
@@ -956,6 +976,13 @@ function applyStatus(status) {
         heightSlider.value = commandHeight;
         heightVal.textContent = commandHeight.toFixed(2);
       }
+    }
+    if (status.command.grip != null) {
+      commandGrip = status.command.grip.slice();
+      gripSliders.forEach((s, i) => {
+        if (document.activeElement !== s) s.value = commandGrip[i];
+        gripVals[i].textContent = Number(commandGrip[i]).toFixed(2);
+      });
     }
     updateCommandUI();
   }
@@ -2019,6 +2046,20 @@ heightSlider.addEventListener('change', () => {
   sendCruiseCommand();
 });
 
+// ---- grip command (Command panel, Rugiar-G1Edu-Hands) ----
+gripSliders.forEach((s, i) => {
+  s.addEventListener('input', () => {
+    if (commandGrip == null) return;
+    commandGrip[i] = Number(s.value);
+    gripVals[i].textContent = commandGrip[i].toFixed(2);
+  });
+  s.addEventListener('change', () => {
+    if (commandGrip == null) return;
+    commandGrip[i] = Number(s.value);
+    sendCruiseCommand();
+  });
+});
+
 // ---- stimuli: random events + manual velocity command ----
 
 function clampToRange(v, range) {
@@ -2038,6 +2079,7 @@ function sendCruiseCommand() {
   // Only include height when this task has a height channel; older
   // servers/adapters would reject an unexpected parameter.
   if (commandHeight != null) params.height = commandHeight;
+  if (commandGrip != null) params.grip = commandGrip;
   send('set_command', params);
 }
 

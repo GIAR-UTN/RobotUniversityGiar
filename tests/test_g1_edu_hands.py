@@ -126,3 +126,30 @@ def test_expanded_policy_stands_in_the_hands_env():
         z.append(env.unwrapped.scene["robot"].data.root_link_pos_w[:, 2].clone())
         assert not dones.any(), "expanded agile policy fell"
     assert torch.stack(z)[-50:].min() > 0.6
+
+
+def test_web_grip_command_reaches_the_env():
+    """set_command(grip=...) from the control web pins the env's grip
+    command, is clamped to the trained range, and shows up in status()."""
+    from mjlab.envs import ManagerBasedRlEnv
+    from mjlab.tasks.registry import load_env_cfg
+
+    from legged_gym.control.mjlab_adapter import MjlabVelocityAdapter, adapter_for_env
+    from legged_gym.control.service import ControlService
+
+    cfg = load_env_cfg("Rugiar-G1Edu-Hands", play=True)
+    cfg.scene.num_envs = 1
+    env = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    try:
+        adapter = adapter_for_env(env)
+        assert isinstance(adapter, MjlabVelocityAdapter)
+        assert adapter.grip == [0.0, 0.0]
+        svc = ControlService.__new__(ControlService)
+        svc.adapter = adapter
+        svc.set_command(0.0, 0.0, 0.0, height=0.6, grip=[0.7, 1.4])
+        term = env.command_manager.get_term("twist")
+        assert adapter.grip == [0.7, 1.0]
+        assert torch.allclose(term.grip_command[0], torch.tensor([0.7, 1.0]))
+        assert torch.allclose(term.command[0, 3:], torch.tensor([0.6, 0.7, 1.0]))
+    finally:
+        env.close()
