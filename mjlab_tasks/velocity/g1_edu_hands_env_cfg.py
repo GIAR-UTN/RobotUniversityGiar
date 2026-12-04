@@ -350,4 +350,15 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         params={"sensor_names": ("hand_hand_contact", "hand_torso_link_contact", "hand_pelvis_contact"),
                 "force_threshold": 1.0},
     )
+    # v6 (José, 2026-12-04): flat feet and no leg joint resting on its stop.
+    # v4 stood on the outer edge of both soles with ankle roll past its
+    # limit (mjlab's dof_pos_limits at -1.0 per rad of excess was too weak).
+    cfg.rewards["feet_flat"] = RewardTermCfg(
+        func=mdp.feet_flat, weight=-5.0, params={"sensor_name": "feet_ground_contact"})
+    # -0.25: with v4's ankles past the stop this already costs ~1.2/step,
+    # about half of what tracking pays -- strong, without swamping it.
+    cfg.rewards["leg_joint_comfort"] = RewardTermCfg(
+        func=mdp.joint_range_comfort, weight=-0.25,
+        params={"threshold": 0.8,
+                "asset_cfg": SceneEntityCfg("robot", joint_names=(r".*_(hip|knee|ankle)_.*_joint", r".*_knee_joint"))})
     return cfg

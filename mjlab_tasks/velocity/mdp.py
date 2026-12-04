@@ -307,3 +307,37 @@ def joint_range_comfort(env, threshold: float = 0.8, asset_cfg=None) -> torch.Te
     mid, half = lim.mean(-1), (lim[..., 1] - lim[..., 0]).clamp(min=1e-6) / 2
     frac = (q - mid).abs() / half
     return ((frac - threshold) / (1.0 - threshold)).clamp(min=0.0).square().sum(dim=-1)
+
+
+# ---------------------------------------------------------------------------
+# v6 (José, 2026-12-04): flat feet. v4 stood on the OUTER edge of both soles
+# (8-11 deg of roll) with the ankle-roll joints pushed past their stop
+# (104-119 % of the half-range), and crouched with ankle pitch at its limit.
+# On the real robot that is a 2 cm line of support and a motor loading the
+# mechanical stop. See scratchpad feet_eval.py / feet_side.py.
+
+FOOT_BODIES = ("left_ankle_roll_link", "right_ankle_roll_link")
+
+
+def feet_flat(env, sensor_name: str = "feet_ground_contact", asset_name: str = "robot") -> torch.Tensor:
+    """Penalty for a tilted sole while that foot is on the ground: the
+    squared horizontal part of gravity in the foot frame (= sin^2 of the
+    sole's tilt; 10 deg -> 0.03 per foot). Swing feet are free."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset = env.scene[asset_name]
+    cache = env.__dict__.setdefault("_rugiar_feet_ids", {})
+    if asset_name not in cache:
+        ids, _ = asset.find_bodies(FOOT_BODIES, preserve_order=True)
+        cache[asset_name] = torch.as_tensor(ids, device=env.device)
+    ids = cache[asset_name]
+    q = asset.data.body_link_quat_w[:, ids]                      # [B, 2, 4]
+    g = torch.tensor((0.0, 0.0, -1.0), device=env.device).expand(q.shape[0] * q.shape[1], 3)
+    g_foot = quat_apply_inverse(q.reshape(-1, 4), g).view(q.shape[0], q.shape[1], 3)
+    tilt_sq = g_foot[..., :2].square().sum(-1)                   # [B, 2]
+    found = env.scene[sensor_name].data.found
+    in_contact = (found > 0).float() if found is not None else torch.ones_like(tilt_sq)
+    cost = (tilt_sq * in_contact).sum(-1)
+    env.extras.setdefault("log", {})["Metrics/foot_tilt_deg"] = torch.rad2deg(
+        torch.asin(tilt_sq.clamp(max=1.0).sqrt())).mean()
+    return cost

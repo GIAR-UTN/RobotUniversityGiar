@@ -1,0 +1,11 @@
+{
+ "task": "Rugiar-G1Edu-Hands",
+ "created_at": 1796425200.0,
+ "trained_via": "kaggle (kaggle/hands_expand_vs_scratch v6, T4, 4096 envs, 260 min, run hands_v5)",
+ "simulator": "mjlab",
+ "category": "g1edu-mjlab-velocity",
+ "base_policy": "g1edu_hands_v4",
+ "iterations_done": 3300,
+ "reward_scales": {},
+ "note": "v5 task: guard posture for the hands (hand_guard_pose, hand_torso/hand_hand clearance, arm_joint_comfort, hand_body_contact), fine xy/yaw tracking at 2.0/1.0 by default, 15% turn-in-place. Scripted sim eval vs v4: right turn 1.0 -> 0.79 (v4 0.61), left turn 0.97 (0.84), sidestep standing +0.43/-0.36 (v4 +0.44/-0.32), crouched +0.31/-0.28 (+0.27/-0.27), crouched turn 0.70 (0.59), forward 1.0 -> 0.95, guard reward 0.95/1. Smoothness curves held (action_rate, torques, joint_acc within 1-3% of their best). Known issue: feet not flat (stands on the outer sole edge, 11-15 deg; up to 22 deg sidestepping) -- addressed in v6 (feet_flat, leg_joint_comfort). Peak torque turning left standing 68% (v4 51%). train_checkpoint.pt is model_2970; the ONNX is the final iteration. The guard2 variant (guard x2) diverged at iteration 5. Sim only."
+}

@@ -219,7 +219,18 @@ def main():
                          f"valid terms: {', '.join(sorted(env_cfg.rewards))}")
         env_cfg.rewards[name].weight = float(value)
 
+    # Multi-GPU (José, 2026-12-04: one training line, both Kaggle T4s on it).
+    # Launched as `torchrun --nproc_per_node=N mjlab_train.py ...`: each rank
+    # simulates its own num_envs on cuda:LOCAL_RANK and rsl-rl all-reduces
+    # the gradients (it reads WORLD_SIZE/RANK itself and inits NCCL). Only
+    # rank 0 logs, saves, exports and writes progress/result files.
+    world = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("RANK", "0"))
+    if world > 1:
+        cli.device = f"cuda:{int(os.environ.get('LOCAL_RANK', '0'))}"
+        os.environ["MUJOCO_EGL_DEVICE_ID"] = os.environ.get("LOCAL_RANK", "0")
     seed = cli.seed if cli.seed is not None else agent_cfg.seed
+    seed += rank  # different rollouts per rank
     agent_cfg.seed = seed
     env_cfg.seed = seed
     # The registered default is "wandb", which would require a login on a
@@ -238,6 +249,8 @@ def main():
     log_dir = os.path.join(
         REPO_ROOT, "logs", "rsl_rl", agent_cfg.experiment_name,
         datetime.now().strftime("%Y-%m-%d_%H-%M-%S") + f"_{cli.name}")
+    if rank != 0:  # rsl-rl disables its logger on these ranks; keep them out of rank 0's dir
+        log_dir = os.path.join(REPO_ROOT, "logs", "rsl_rl", "_rank_scratch", f"{cli.name}_rank{rank}")
     os.makedirs(log_dir, exist_ok=True)
 
     print(f"[mjlab_train] task={cli.task!r} num_envs={cli.num_envs} device={cli.device} "
@@ -246,6 +259,21 @@ def main():
     configure_torch_backends()
     env = ManagerBasedRlEnv(cfg=env_cfg, device=cli.device)
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
+    # 2026-12-04: hands_v5_guard2 died at iteration 5 with "Mean value loss:
+    # inf" -> NaN action std, i.e. one env's step reward blew up (a physics
+    # spike). A non-finite or absurd reward from one env out of thousands
+    # must not kill the whole run: zero it and clamp the rest.
+    import torch as _torch
+    _orig_step = env.step
+
+    def _safe_step(actions):
+        obs, rew, dones, extras = _orig_step(actions)
+        bad = ~_torch.isfinite(rew)
+        if bad.any():
+            print(f"[mjlab_train] {int(bad.sum())} non-finite rewards zeroed", flush=True)
+        return obs, _torch.nan_to_num(rew, nan=0.0, posinf=0.0, neginf=0.0).clamp(-100.0, 100.0), dones, extras
+
+    env.step = _safe_step
     # registry_name deliberately not passed — MotionTrackingOnPolicyRunner
     # defaults it to None, which is what we want (no wandb registry).
     runner = runner_cls(env, asdict(agent_cfg), log_dir, cli.device)
@@ -264,7 +292,7 @@ def main():
     stopped_reason = "max_iterations" if cli.max_minutes is None else "max_minutes"
 
     def write_progress():
-        if not cli.progress_path:
+        if not cli.progress_path or rank != 0:
             return
         # Best-effort — a failed write must not kill a training run that's
         # otherwise fine; the parent just misses this update and reads the
@@ -310,8 +338,17 @@ def main():
 
     runner.logger.log = _log_and_report
 
+    def past_deadline():
+        late = deadline is not None and time.time() >= deadline
+        if world > 1:  # every rank must stop on the same chunk, or the all-reduce hangs
+            import torch
+            flag = torch.tensor([1.0 if late else 0.0], device=cli.device)
+            torch.distributed.broadcast(flag, src=0)
+            late = bool(flag.item())
+        return late
+
     while True:
-        if deadline is not None and time.time() >= deadline:
+        if past_deadline():
             stopped_reason = "max_minutes"
             break
         if cli.max_iterations is not None and state["iterations_done"] >= cli.max_iterations:
@@ -331,6 +368,8 @@ def main():
 
     iterations_done = state["iterations_done"]
     print(f"Stopped after {iterations_done} iterations ({stopped_reason}).")
+    if rank != 0:
+        return
 
     # The tracking runner's save() auto-exports a 2-input/7-output ONNX next
     # to the checkpoints; that file is NOT usable as a policy_path (see the
