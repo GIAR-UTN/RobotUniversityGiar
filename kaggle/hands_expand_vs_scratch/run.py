@@ -12,7 +12,7 @@ import sys
 import time
 
 BRANCH = os.environ.get("RUGIAR_BRANCH", "g1edu-hands")
-MINUTES = float(os.environ.get("RUGIAR_MINUTES", "100"))
+MINUTES = float(os.environ.get("RUGIAR_MINUTES", "260"))
 NUM_ENVS = int(os.environ.get("RUGIAR_NUM_ENVS", "4096"))
 W = "/kaggle/working"
 REPO = "/kaggle/tmp/rugiar"
@@ -37,11 +37,11 @@ procs = {}
 # v4 (both from v3): 20% pure sidestep and 10% pure turn commands (sign
 # balanced, any height), height re-drawn every 2-5 s mid-stride, sharp
 # xy / yaw tracking terms on top of mjlab's loose ones.
-#   GPU 0: as committed (fine terms 1.0 / 0.5);  GPU 1: fine terms doubled.
-V3 = f"--from_checkpoint {REPO}/policies/g1edu_hands_v3/train_checkpoint.pt"
-RUNS = [("hands_v4", V3),
-        ("hands_v4_fine2", V3 + " --reward_scale track_lin_vel_xy_fine 2.0"
-                                 " --reward_scale track_yaw_rate_fine 1.0")]
+#   v5 (guard posture + sidestep, long run to use the week's quota before reset):
+#   GPU 0: as committed (hand_guard_pose 1.0);  GPU 1: hand_guard_pose doubled.
+V4 = f"--from_checkpoint {REPO}/policies/g1edu_hands_v4/train_checkpoint.pt"
+RUNS = [("hands_v5", V4),
+        ("hands_v5_guard2", V4 + " --reward_scale hand_guard_pose 2.0")]
 for gpu, (name, extra) in enumerate(RUNS):
     cmd = (f"cd {REPO} && CUDA_VISIBLE_DEVICES={gpu} {sys.executable} legged_gym/scripts/mjlab_train.py "
            f"--task Rugiar-G1Edu-Hands --name {name} --num_envs {NUM_ENVS} --device cuda:0 "

@@ -200,7 +200,8 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         # sidestep and turn-in-place commands, at every height.
         rel_lateral_envs=0.2,
         lateral_speed_range=(0.15, 0.4),
-        rel_turn_envs=0.1,
+        # v5: v4's standing right turn dropped to 0.65 of 1.0 rad/s.
+        rel_turn_envs=0.15,
         turn_rate_range=(0.4, 1.0),
     )
     # mjlab's stock G1 velocity curriculum sets lin_vel_x (-1, 1) and
@@ -240,6 +241,15 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     for key in ("std_standing", "std_walking", "std_running"):
         pose[key] = {k: v for k, v in pose[key].items()
                      if not any(leg in k for leg in ("hip", "knee", "ankle"))}
+    # v5: the arms leave the home pose for the guard posture (hand_guard_pose
+    # below), so the posture term only holds the waist; arm stds of 1 rad
+    # make it indifferent to where the arms are. (mjlab's standing std was a
+    # catch-all {".*": 0.05} that pinned the arms to home.)
+    for key in ("std_standing", "std_walking", "std_running"):
+        waist = {k: v for k, v in pose[key].items() if "waist" in k}
+        if not waist:  # the standing dict is the single catch-all
+            waist = {r"waist_.*": next(iter(pose[key].values()))}
+        pose[key] = {**waist, r".*_(shoulder|elbow|wrist)_.*": 1.0}
     cfg.rewards["track_base_height"] = RewardTermCfg(
         func=mdp.track_base_height, weight=2.0, params={"command_name": "twist", "std": 0.1}
     )
@@ -299,10 +309,45 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     # v4: sharp tracking on top of mjlab's loose (std 0.5 / 0.71) terms, which
     # still pay ~70% for ignoring a 0.3 m/s sidestep. Kept alongside the
     # stock terms, so nothing they rewarded is dropped.
+    # v5: v4's winning run used these at 2.0 / 1.0 (--reward_scale); now the default.
     cfg.rewards["track_lin_vel_xy_fine"] = RewardTermCfg(
-        func=mdp.track_lin_vel_xy_fine, weight=1.0, params={"command_name": "twist", "std": 0.15}
+        func=mdp.track_lin_vel_xy_fine, weight=2.0, params={"command_name": "twist", "std": 0.15}
     )
     cfg.rewards["track_yaw_rate_fine"] = RewardTermCfg(
-        func=mdp.track_yaw_rate_fine, weight=0.5, params={"command_name": "twist", "std": 0.25}
+        func=mdp.track_yaw_rate_fine, weight=1.0, params={"command_name": "twist", "std": 0.25}
+    )
+
+    # v5 (José, 2026-12-04): guard posture -- hands tucked near the body's
+    # centre axis, never touching the torso or each other, no arm joint at
+    # its limit. See mdp.hand_guard_pose and scratchpad guard_study.py.
+    cfg.rewards["hand_guard_pose"] = RewardTermCfg(func=mdp.hand_guard_pose, weight=1.0)
+    cfg.rewards["hand_torso_clearance"] = RewardTermCfg(
+        func=mdp.hand_torso_clearance, weight=-2.0, params={"margin": 0.13})
+    cfg.rewards["hand_hand_clearance"] = RewardTermCfg(
+        func=mdp.hand_hand_clearance, weight=-2.0, params={"margin": 0.12})
+    cfg.rewards["arm_joint_comfort"] = RewardTermCfg(
+        func=mdp.joint_range_comfort, weight=-0.5,
+        params={"threshold": 0.8,
+                "asset_cfg": SceneEntityCfg("robot", joint_names=(r".*_(shoulder|elbow|wrist)_.*_joint",))})
+    cfg.scene.sensors = tuple(cfg.scene.sensors) + (
+        ContactSensorCfg(
+            name="hand_hand_contact",
+            primary=ContactMatch(mode="subtree", pattern="left_wrist_yaw_link", entity="robot"),
+            secondary=ContactMatch(mode="subtree", pattern="right_wrist_yaw_link", entity="robot"),
+            fields=("found", "force"), reduce="none", num_slots=1, history_length=4,
+        ),
+    ) + tuple(
+        ContactSensorCfg(
+            name=f"hand_{body}_contact",
+            primary=ContactMatch(mode="subtree", pattern=r"^(left|right)_wrist_yaw_link$", entity="robot"),
+            secondary=ContactMatch(mode="body", pattern=f"{body}", entity="robot"),
+            fields=("found", "force"), reduce="none", num_slots=1, history_length=4,
+        )
+        for body in ("torso_link", "pelvis")
+    )
+    cfg.rewards["hand_body_contact"] = RewardTermCfg(
+        func=mdp.contact_count, weight=-2.0,
+        params={"sensor_names": ("hand_hand_contact", "hand_torso_link_contact", "hand_pelvis_contact"),
+                "force_threshold": 1.0},
     )
     return cfg

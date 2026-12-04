@@ -211,3 +211,99 @@ def track_yaw_rate_fine(env, command_name: str, std: float = 0.25) -> torch.Tens
     cmd = env.command_manager.get_command(command_name)[:, 2]
     actual = env.scene["robot"].data.root_link_ang_vel_b[:, 2]
     return torch.exp(-(cmd - actual).square() / std**2)
+
+
+# --- Guard posture: hands tucked, protected (v5) ------------------------------
+#
+# José, 2026-12-04: the hands are the most valuable part of the robot. Keep
+# them as close as possible to the body's centre axis, but never touching the
+# torso or each other, with no joint at its limit -- "the gesture of someone
+# protecting their hands". Everything is measured in the torso_link frame, so
+# the posture is the same standing, crouched or leaning. Calibrated with
+# scratchpad/guard_study.py (mj_geomDistance on the real meshes): the most
+# tucked collision-free pose with every arm joint <= 70 % of its travel puts
+# each palm ~13 cm in front of the torso, ~7 cm off the midline, 5-12 cm above
+# torso_link (belly / low chest), 5 cm from the torso surface and 8-10 cm from
+# the other hand.
+
+GUARD_HAND_BODIES = ("left_base_link", "right_base_link")  # Revo 2 palms
+
+
+def _guard_points(env, asset_name: str = "robot"):
+    """(hand points in torso frame [N, 8, 3], palms in torso frame [N, 2, 3]).
+    Points = palm + thumb/index/pinky tips per hand, HAND_POINTS order
+    (left 4, then right 4)."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset = env.scene[asset_name]
+    cache = env.__dict__.setdefault("_rugiar_guard_ids", {})
+    if asset_name not in cache:
+        pts, _ = asset.find_bodies(HAND_POINTS, preserve_order=True)
+        torso, _ = asset.find_bodies(("torso_link",), preserve_order=True)
+        cache[asset_name] = (torch.as_tensor(pts, device=env.device), int(torso[0]))
+    pts, torso = cache[asset_name]
+    pos = asset.data.body_link_pos_w
+    o = pos[:, torso].unsqueeze(1)
+    q = asset.data.body_link_quat_w[:, torso].unsqueeze(1)
+    p = pos[:, pts] - o
+    local = quat_apply_inverse(q.expand(-1, p.shape[1], -1).reshape(-1, 4), p.reshape(-1, 3)).view(p.shape)
+    return local, local[:, [0, 4]]
+
+
+def hand_guard_pose(env, x_range=(0.10, 0.20), y_range=(0.04, 0.12), z_range=(0.0, 0.20),
+                    std: float = 0.08, asset_name: str = "robot") -> torch.Tensor:
+    """Reward (0..1) for each palm inside the guard box, torso frame: x in front,
+    |y| on its OWN side of the midline (a crossed hand is outside the box), z
+    at belly / low-chest height. Outside the box it decays as
+    exp(-dist_to_box^2 / std^2). Mean over the two hands.
+
+    The box's inner faces encode "as close to the centre axis as possible";
+    the clearance terms below keep that from becoming a touch."""
+    _, palms = _guard_points(env, asset_name)
+    x, z = palms[..., 0], palms[..., 2]
+    y_own = palms[..., 1] * palms.new_tensor([1.0, -1.0])  # left palm +y, right palm -y
+
+    def out(v, lo, hi):
+        return (lo - v).clamp(min=0.0) + (v - hi).clamp(min=0.0)
+
+    d2 = out(x, *x_range).square() + out(y_own, *y_range).square() + out(z, *z_range).square()
+    return torch.exp(-d2 / std**2).mean(dim=-1)
+
+
+def hand_torso_clearance(env, margin: float = 0.13, z_range=(-0.10, 0.40),
+                         asset_name: str = "robot") -> torch.Tensor:
+    """Penalty before a hand reaches the torso: every hand point closer than
+    ``margin`` to the torso's vertical axis (torso frame, between pelvis and
+    neck) adds ((margin - d) / margin)^2. Axis -> surface offset is ~10 cm
+    in front of the chest (guard_study.py), so 0.13 keeps ~3-5 cm of air."""
+    local, _ = _guard_points(env, asset_name)
+    zc = local[..., 2].clamp(*z_range)
+    d = torch.sqrt(local[..., 0].square() + local[..., 1].square() + (local[..., 2] - zc).square())
+    return ((margin - d) / margin).clamp(min=0.0).square().sum(dim=-1)
+
+
+def hand_hand_clearance(env, margin: float = 0.12, asset_name: str = "robot") -> torch.Tensor:
+    """Penalty before the hands touch each other: every (left point, right
+    point) pair closer than ``margin`` adds ((margin - d) / margin)^2. In the
+    guard study the palms sat 13-17 cm apart with 8-10 cm of surface gap."""
+    local, _ = _guard_points(env, asset_name)
+    left, right = local[:, :4].unsqueeze(2), local[:, 4:].unsqueeze(1)
+    d = (left - right).norm(dim=-1)
+    return ((margin - d) / margin).clamp(min=0.0).square().sum(dim=(1, 2))
+
+
+def joint_range_comfort(env, threshold: float = 0.8, asset_cfg=None) -> torch.Tensor:
+    """Penalty for joints near either end of their travel: per joint, the
+    position as a fraction of the half-range from the centre; beyond
+    ``threshold`` the excess (normalised to 0..1) is squared and summed.
+    Stricter than mjlab's dof_pos_limits (soft limit 0.9) so the arms settle
+    in a relaxed pose instead of resting against a stop."""
+    from mjlab.managers.scene_entity_config import SceneEntityCfg
+
+    asset_cfg = asset_cfg or SceneEntityCfg("robot")
+    asset = env.scene[asset_cfg.name]
+    lim = asset.data.joint_pos_limits[:, asset_cfg.joint_ids]
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+    mid, half = lim.mean(-1), (lim[..., 1] - lim[..., 0]).clamp(min=1e-6) / 2
+    frac = (q - mid).abs() / half
+    return ((frac - threshold) / (1.0 - threshold)).clamp(min=0.0).square().sum(dim=-1)
