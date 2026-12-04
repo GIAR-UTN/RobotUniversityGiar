@@ -1,0 +1,10 @@
+{
+ "task": "Rugiar-G1Edu-Hands",
+ "created_at": 1796356800.0,
+ "trained_via": "kaggle (kaggle/hands_expand_vs_scratch, T4, 4096 envs, 100 min)",
+ "simulator": "mjlab",
+ "category": "g1edu-mjlab-velocity",
+ "base_policy": "unitree_g1_velocity_height_history (expanded with mjlab_tasks/velocity/expand_policy.py)",
+ "iterations_done": 1300,
+ "note": "First whole-body + Revo 2 hands policy: 41 actions (29 body + 12 actuated finger joints), command [vx, vy, wz, height, grip_l, grip_r]. Grown from agile's velocity-height actor by function-preserving expansion; trained with torque_saturation / joint_torques_l2 / joint_acc_l2 penalties. Sim only: not validated on hardware, and the real hands are driven over rt/brainco, not rt/lowcmd."
+}

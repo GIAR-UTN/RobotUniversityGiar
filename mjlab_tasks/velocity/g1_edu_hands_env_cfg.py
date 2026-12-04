@@ -73,6 +73,7 @@ BODY_JOINTS = (
     "right_elbow_joint", "right_wrist_roll_joint", "right_wrist_pitch_joint",
     "right_wrist_yaw_joint",
 )
+UPPER_BODY_JOINTS = tuple(j for j in BODY_JOINTS if not any(k in j for k in ("hip", "knee", "ankle")))
 POLICY_JOINTS = BODY_JOINTS + ACTUATED_HAND_JOINTS  # 41, obs and action order
 
 HOME_POSE = {**LEAPP_HOME_POSE, r".*_(thumb|index|middle|ring|pinky)_.*_joint": 0.0}
@@ -208,11 +209,17 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         enable_corruption=not play,
     )
 
-    # Body posture regularizer stays on the 29 body joints only: the fingers
-    # are driven by the grip command instead.
-    cfg.rewards["pose"].params["asset_cfg"] = SceneEntityCfg("robot", joint_names=BODY_JOINTS)
+    # Posture regularizer on the waist and arms only. The legs are left to
+    # the height command: with mjlab's standing std (0.05 rad) on the legs,
+    # v1 (Kaggle, 1300 it) unlearned agile's crouch -- holding the home pose
+    # paid more than reaching 0.45 m. Fingers follow the grip command.
+    pose = cfg.rewards["pose"].params
+    pose["asset_cfg"] = SceneEntityCfg("robot", joint_names=UPPER_BODY_JOINTS)
+    for key in ("std_standing", "std_walking", "std_running"):
+        pose[key] = {k: v for k, v in pose[key].items()
+                     if not any(leg in k for leg in ("hip", "knee", "ankle"))}
     cfg.rewards["track_base_height"] = RewardTermCfg(
-        func=mdp.track_base_height, weight=1.0, params={"command_name": "twist", "std": 0.2}
+        func=mdp.track_base_height, weight=2.0, params={"command_name": "twist", "std": 0.1}
     )
     cfg.rewards["track_grip"] = RewardTermCfg(
         func=mdp.track_grip,

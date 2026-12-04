@@ -15,7 +15,7 @@ import sys
 import time
 
 BRANCH = os.environ.get("RUGIAR_BRANCH", "g1edu-hands")
-MINUTES = float(os.environ.get("RUGIAR_MINUTES", "100"))
+MINUTES = float(os.environ.get("RUGIAR_MINUTES", "60"))
 NUM_ENVS = int(os.environ.get("RUGIAR_NUM_ENVS", "4096"))
 W = "/kaggle/working"
 REPO = "/kaggle/tmp/rugiar"
@@ -40,8 +40,13 @@ sh(f"cd /kaggle/tmp && {sys.executable} -c \"import sys; sys.path.append('{REPO}
    f"from mjlab_tasks.velocity.expand_policy import main; main()\"", env=env)
 
 procs = {}
-for gpu, (name, extra) in enumerate([("hands_expanded", f"--from_checkpoint {expanded}"),
-                                     ("hands_scratch", "")]):
+# v1 (2026-12-04, 100 min): expanded walked and gripped, scratch learned to
+# fall at once (6-step episodes) -- but v1 lost agile's crouch to the leg
+# pose reward. v2 (pose on waist/arms only, height weight 2 / std 0.1):
+#   GPU 0: continue from v1;  GPU 1: restart from the expanded agile actor.
+RUNS = [("hands_v2_from_v1", f"--from_checkpoint {REPO}/policies/g1edu_hands_v1/train_checkpoint.pt"),
+        ("hands_v2_expanded", f"--from_checkpoint {expanded}")]
+for gpu, (name, extra) in enumerate(RUNS):
     cmd = (f"cd {REPO} && CUDA_VISIBLE_DEVICES={gpu} {sys.executable} legged_gym/scripts/mjlab_train.py "
            f"--task Rugiar-G1Edu-Hands --name {name} --num_envs {NUM_ENVS} --device cuda:0 "
            f"--max_minutes {MINUTES} --seed 1 {extra} "
