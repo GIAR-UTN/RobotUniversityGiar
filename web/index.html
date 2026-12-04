@@ -87,6 +87,27 @@
   nav button.active{background:var(--bg); color:var(--ink); border-color:var(--line); font-weight:600;}
   nav button:disabled{opacity:.45; cursor:not-allowed;}
 
+  /* Kaggle weekly GPU budget (live, see refreshKaggleQuota() in app.js). Local
+     training has no budget to count, so only Kaggle gets a meter. */
+  #kaggle-quota-chip{
+    margin-left:auto; display:flex; align-items:center; gap:.55rem; cursor:pointer;
+    border:1px solid var(--line); border-radius:999px; padding:.3rem .8rem;
+    background:var(--bg); color:var(--ink); font:inherit; font-size:.78rem; white-space:nowrap;
+  }
+  #kaggle-quota-chip[hidden]{display:none;}
+  #kaggle-quota-chip .kq-bar{
+    width:90px; height:7px; border-radius:4px; background:var(--line); overflow:hidden; display:flex;
+  }
+  #kaggle-quota-chip .kq-used{background:var(--muted); height:100%;}
+  #kaggle-quota-chip .kq-reserved{background:#d9a13b; height:100%;}
+  #kaggle-quota-chip .kq-left{font-weight:700; font-variant-numeric:tabular-nums;}
+  #kaggle-quota-chip.low .kq-left{color:#d9a13b;}
+  #kaggle-quota-chip.out .kq-left{color:#d9534f;}
+  #kaggle-quota-chip .kq-sub{color:var(--muted);}
+  .kq-panel-bar{height:12px; border-radius:6px; background:var(--line); overflow:hidden; display:flex; margin:.5rem 0 .3rem;}
+  .kq-panel-bar .kq-used{background:var(--muted);}
+  .kq-panel-bar .kq-reserved{background:#d9a13b;}
+
   main{flex:1; display:flex; min-height:0;}
   /* The Simulator is a permanent base layer — it is mounted once and never
      hidden, resized, or torn down again. Earlier attempts that swapped it
@@ -890,6 +911,12 @@
     <button data-drawer="docs">Docs</button>
     <button data-drawer="real" disabled title="requires hardware">Real robot</button>
   </nav>
+  <button type="button" id="kaggle-quota-chip" hidden title="Kaggle weekly GPU budget — click for details">
+    <span>☁️ Kaggle GPU</span>
+    <span class="kq-bar"><span class="kq-used"></span><span class="kq-reserved"></span></span>
+    <span class="kq-left">…</span>
+    <span class="kq-sub"></span>
+  </button>
 </header>
 
 <main>

@@ -379,6 +379,7 @@ function connect() {
     familySwitchInFlight = false;
     refreshTrainingCatalog();
     refreshSystemInfo();
+    refreshKaggleQuota();
     refreshFamilyList();
     if (motionSupported) refreshMotionList();
     // A family/motion switch relaunches the whole server process (see
@@ -2934,7 +2935,13 @@ function renderHardwarePanel(info) {
     p.textContent = 'No ~/.kaggle/kaggle.json found on the server — the Kaggle backend isn\'t set up on this machine.';
     kaggle.appendChild(p);
   }
+  if (info.kaggle_available) {
+    const quota = document.createElement('div');
+    quota.id = 'kaggle-quota-panel';
+    kaggle.insertBefore(quota, kaggle.children[1] || null);
+  }
   hardwarePanel.appendChild(kaggle);
+  renderKaggleQuota();
 
   const choose = document.createElement('div');
   choose.innerHTML = '<h2>Choosing where to train</h2>';
@@ -2999,6 +3006,95 @@ function updateEnvsHint() {
   }
 }
 
+// ---- Kaggle weekly GPU budget ----
+// Live numbers from Kaggle's own API (ControlService.kaggle_quota ->
+// backends/kaggle.py::kaggle_quota, cached server-side for a minute; asking
+// costs nothing, it doesn't start a kernel). Only Kaggle gets a meter: local
+// training spends no budget, so there's nothing to count there.
+const kaggleChip = $('#kaggle-quota-chip');
+let kaggleQuota = null;
+let kaggleQuotaRetry = null;
+
+function fmtHoursMinutes(seconds) {
+  const m = Math.max(0, Math.round(seconds / 60));
+  const h = Math.floor(m / 60);
+  return h ? `${h} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
+}
+function fmtResetsIn(iso) {
+  if (!iso) return '';
+  const t = new Date(iso);
+  const ms = t - Date.now();
+  const when = t.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  return ms > 0 ? `resets ${when} (in ${fmtHoursMinutes(ms / 1000)})` : `reset due ${when}`;
+}
+
+function renderKaggleQuota() {
+  const q = kaggleQuota;
+  const show = !!(q && q.available);
+  if (kaggleChip) kaggleChip.hidden = !show;
+  const panel = document.getElementById('kaggle-quota-panel');
+  if (!show) {
+    if (panel) panel.innerHTML = '';
+    return;
+  }
+  const g = q.gpu;
+  if (q.state !== 'ok' || !g) {
+    kaggleChip.querySelector('.kq-left').textContent = q.state === 'error' ? 'unavailable' : '…';
+    kaggleChip.querySelector('.kq-sub').textContent = '';
+    kaggleChip.title = q.error ? `Kaggle quota unavailable: ${q.error}` : 'Asking Kaggle…';
+    if (panel) panel.innerHTML = `<p>${q.state === 'error' ? 'Could not read the quota from Kaggle: ' + escapeHtml(q.error || '') : 'Asking Kaggle for this week\'s quota…'}</p>`;
+    return;
+  }
+  const usedPct = g.allowed_s ? Math.min(100, 100 * g.used_s / g.allowed_s) : 0;
+  const resPct = g.allowed_s ? Math.min(100 - usedPct, 100 * g.reserved_s / g.allowed_s) : 0;
+  const leftFrac = g.allowed_s ? g.remaining_s / g.allowed_s : 0;
+  const resets = fmtResetsIn(q.resets_at);
+  kaggleChip.classList.toggle('low', leftFrac < 0.3 && leftFrac >= 0.1);
+  kaggleChip.classList.toggle('out', leftFrac < 0.1);
+  kaggleChip.querySelector('.kq-used').style.width = `${usedPct}%`;
+  kaggleChip.querySelector('.kq-reserved').style.width = `${resPct}%`;
+  kaggleChip.querySelector('.kq-left').textContent = `${fmtHoursMinutes(g.remaining_s)} left`;
+  kaggleChip.querySelector('.kq-sub').textContent = `of ${g.allowed_h} h`;
+  kaggleChip.title = `Kaggle GPU this week: ${fmtHoursMinutes(g.used_s)} used`
+    + (g.reserved_s ? `, ${fmtHoursMinutes(g.reserved_s)} reserved by running kernels` : '')
+    + `, ${fmtHoursMinutes(g.remaining_s)} left of ${g.allowed_h} h. ${resets}.`
+    + (q.error ? ` (last refresh failed: ${q.error})` : '') + ' Click for details.';
+  if (panel) {
+    const tpu = q.tpu && q.tpu.allowed_s ? `<dt>TPU</dt><dd>${fmtHoursMinutes(q.tpu.remaining_s)} left of ${q.tpu.allowed_h} h (unused by RUgiar)</dd>` : '';
+    panel.innerHTML = `
+      <h3 style="margin:.2rem 0 0">This week's GPU budget <span class="hw-badge">live from Kaggle</span></h3>
+      <div class="kq-panel-bar"><span class="kq-used" style="width:${usedPct}%"></span><span class="kq-reserved" style="width:${resPct}%"></span></div>
+      <dl>
+        <dt>Left</dt><dd><strong>${fmtHoursMinutes(g.remaining_s)}</strong> of ${g.allowed_h} h</dd>
+        <dt>Used</dt><dd>${fmtHoursMinutes(g.used_s)}</dd>
+        <dt>Running now</dt><dd>${g.reserved_s ? fmtHoursMinutes(g.reserved_s) + ' reserved by running kernels' : 'nothing'}</dd>
+        <dt>Resets</dt><dd>${escapeHtml(resets)}</dd>
+        ${tpu}
+      </dl>
+      <p>Kaggle counts wall-clock time while a GPU kernel runs, including its setup. One kernel trains two variants side by side on its two GPUs, so a 100-minute round costs about 1 h 45 min of this budget: ${Math.floor(g.remaining_s / 6300)} more rounds like that fit before the reset. Unused hours do not carry over.</p>`;
+  }
+  if (typeof trainBackendHint !== 'undefined' && trainBackend === 'kaggle') {
+    const base = 'Runs on a free Kaggle GPU kernel instead of this machine’s CPU — much faster, and there’s no live iteration count while it runs. Clone-from uploads the base checkpoint to Kaggle automatically (as a private Dataset) before the kernel starts.';
+    const mins = Number(trainMinutes && trainMinutes.value) || 0;
+    const short = mins && mins * 60 > g.remaining_s ? ` ⚠ This job asks for ${mins} min but only ${fmtHoursMinutes(g.remaining_s)} are left.` : '';
+    trainBackendHint.textContent = `${base} Budget: ${fmtHoursMinutes(g.remaining_s)} of ${g.allowed_h} h left this week (${resets}).${short}`;
+  }
+}
+
+function refreshKaggleQuota(force = false) {
+  call('kaggle_quota', force ? { force: true } : {}).then((q) => {
+    kaggleQuota = q;
+    renderKaggleQuota();
+    clearTimeout(kaggleQuotaRetry);
+    // The server answers at once and fetches in the background, so the
+    // very first answer is 'loading' — ask again shortly instead of waiting
+    // a full minute.
+    if (q.available && q.state === 'loading') kaggleQuotaRetry = setTimeout(refreshKaggleQuota, 3000);
+  }).catch((e) => console.warn('kaggle_quota unavailable:', e.message));
+}
+setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) refreshKaggleQuota(); }, 60000);
+if (kaggleChip) kaggleChip.addEventListener('click', () => { refreshKaggleQuota(true); if (openDrawerName !== 'hardware') openDrawer('hardware'); });
+
 function refreshSystemInfo() {
   call('system_info').then((info) => {
     systemInfo = info;
@@ -3049,6 +3145,7 @@ const trainTargetVarsGroup = $('#train-target-vars-group');
 const trainPushRow = $('#train-push-row');
 const trainIters = $('#train-iters');
 const trainMinutes = $('#train-minutes');
+trainMinutes.addEventListener('input', () => { if (trainBackend === 'kaggle') renderKaggleQuota(); });
 const trainEnvs = $('#train-envs');
 const trainEnvsHint = $('#train-envs-hint');
 const trainVxLo = $('#train-vx-lo'), trainVxHi = $('#train-vx-hi');
@@ -3567,6 +3664,7 @@ function setTrainBackend(value) {
   trainBackendHint.textContent = trainBackend === 'kaggle'
     ? 'Runs on a free Kaggle GPU kernel instead of this machine’s CPU — much faster, and there’s no live iteration count while it runs. Clone-from uploads the base checkpoint to Kaggle automatically (as a private Dataset) before the kernel starts.'
     : '';
+  renderKaggleQuota();
   refreshCloneFromMismatchWarning();
 }
 

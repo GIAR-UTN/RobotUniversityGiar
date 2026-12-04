@@ -587,6 +587,14 @@ class ControlService:
             raise NotImplementedError("no TrainingManager configured for this ControlService")
         return self.training.task_defaults(task)
 
+    def kaggle_quota(self, force: bool = False) -> dict:
+        """Weekly Kaggle GPU/TPU budget: used, reserved by running kernels,
+        allowed, remaining, and when it resets. Non-blocking (cached, refreshed
+        on a background thread) — see backends/kaggle.py::kaggle_quota. Local
+        training has no such budget, so there is no local counterpart."""
+        from .backends import kaggle as kaggle_backend
+        return kaggle_backend.kaggle_quota(force=bool(force))
+
     def system_info(self) -> dict:
         """What this server's machine actually is — CPU, RAM, GPU
         availability, simulator backend — for the web panel that shows it

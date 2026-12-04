@@ -65,7 +65,7 @@ METHODS = {
     "request_switch", "status", "pause", "resume", "estop",
     "restart", "start_run", "end_run", "set_command", "set_random_events", "set_episode_timeout",
     "set_operator_speed_limit", "get_odometry",
-    "training_catalog", "start_training", "start_distillation", "system_info",
+    "training_catalog", "start_training", "start_distillation", "system_info", "kaggle_quota",
     "estimate_training_time",
     "task_defaults", "delete_policy", "rename_policy", "policy_info",
     "get_policy_weight_fingerprint",
