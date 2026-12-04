@@ -837,12 +837,134 @@ function initPolicyDrag() {
   makeSortable(policyList, '.policy-row', ':scope > .drag-handle', onPolicyReorder);
 }
 
+// ---- Factory remote panel ----
+// A drawing of the robot's factory remote (Unitree G1 wireless remote) with
+// what each control does for the ACTIVE policy, from web/remote_profiles.json
+// (by_policy -> by_task -> default). Lets you learn the remote in sim before
+// holding the real one. Schematic: real layout (sticks on top, D-pad and
+// A/B/X/Y below, two shoulder buttons per side), not to scale.
+let remoteProfiles = null;
+let remoteRenderedKey = null;
+const REMOTE_ORDER = ['left_stick', 'right_stick_x', 'right_stick_y', 'Y', 'X', 'A', 'B',
+  'L1', 'L2', 'R1', 'R2', 'up', 'down', 'left', 'right', 'start', 'select', 'F1', 'F2'];
+const REMOTE_NAMES = {
+  left_stick: 'L stick', right_stick_x: 'R stick ↔', right_stick_y: 'R stick ↕',
+  up: 'D-pad ↑', down: 'D-pad ↓', left: 'D-pad ←', right: 'D-pad →', start: 'START', select: 'SELECT',
+};
+
+function remoteSvg() {
+  const btn = (id, cx, cy, r, text) =>
+    `<g data-ctl="${id}"><circle class="ctl" cx="${cx}" cy="${cy}" r="${r}"/><text class="ctl-text" x="${cx}" y="${cy}">${text}</text><title></title></g>`;
+  const pill = (id, x, y, w, h, text) =>
+    `<g data-ctl="${id}"><rect class="ctl" x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}"/><text class="ctl-text" x="${x + w / 2}" y="${y + h / 2}">${text}</text><title></title></g>`;
+  const shoulder = (id, x, y, w, text) =>
+    `<g data-ctl="${id}"><rect class="ctl" x="${x}" y="${y}" width="${w}" height="15" rx="6"/><text class="ctl-text" x="${x + w / 2}" y="${y + 7.5}">${text}</text><title></title></g>`;
+  const stick = (cx, cy, idX, idY) => `
+    <circle cx="${cx}" cy="${cy}" r="27" fill="#161b20" stroke="#0d1114"/>
+    <g data-ctl="${idX}"><line class="axis" x1="${cx - 22}" y1="${cy}" x2="${cx + 22}" y2="${cy}"/><title></title></g>
+    <g data-ctl="${idY}"><line class="axis" x1="${cx}" y1="${cy - 22}" x2="${cx}" y2="${cy + 22}"/><title></title></g>
+    <circle cx="${cx}" cy="${cy}" r="13" fill="#323b44" stroke="#0d1114" pointer-events="none"/>`;
+  return `<svg viewBox="0 0 360 230" role="img" aria-label="Unitree G1 remote">
+    <defs>
+      <linearGradient id="remote-shell-grad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#4a535c"/><stop offset=".55" stop-color="#2e353c"/><stop offset="1" stop-color="#1f252a"/>
+      </linearGradient>
+      <marker id="remote-arrow" viewBox="0 0 6 6" refX="3" refY="3" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+        <path d="M0,0 L6,3 L0,6 z" fill="currentColor"/></marker>
+    </defs>
+    ${shoulder('L2', 38, 6, 70, 'L2')}${shoulder('L1', 46, 23, 70, 'L1')}
+    ${shoulder('R2', 252, 6, 70, 'R2')}${shoulder('R1', 244, 23, 70, 'R1')}
+    <path class="shell" d="M60,38 H300 C338,38 352,70 352,110 C352,165 340,222 304,222 C278,222 268,196 250,186 H110 C92,196 82,222 56,222 C20,222 8,165 8,110 C8,70 22,38 60,38 Z"/>
+    ${stick(92, 92, 'left_stick', 'left_stick')}
+    ${stick(268, 92, 'right_stick_x', 'right_stick_y')}
+    ${pill('select', 148, 72, 28, 11, 'SEL')}${pill('start', 184, 72, 28, 11, 'STA')}
+    ${pill('F1', 148, 94, 28, 11, 'F1')}${pill('F2', 184, 94, 28, 11, 'F2')}
+    <text x="180" y="128" text-anchor="middle" style="font:700 9px sans-serif; fill:#7b8792; letter-spacing:.2em">UNITREE</text>
+    ${btn('up', 92, 146, 9, '▲')}${btn('down', 92, 182, 9, '▼')}${btn('left', 74, 164, 9, '◀')}${btn('right', 110, 164, 9, '▶')}
+    ${btn('Y', 268, 144, 10, 'Y')}${btn('A', 268, 184, 10, 'A')}${btn('X', 248, 164, 10, 'X')}${btn('B', 288, 164, 10, 'B')}
+  </svg>`;
+}
+
+function resolveRemoteProfile(status) {
+  if (!remoteProfiles) return null;
+  const id = remoteProfiles.by_policy?.[status.active]
+    || remoteProfiles.by_task?.[status.current_task] || remoteProfiles.default;
+  const prof = remoteProfiles.profiles?.[id];
+  return prof ? { id, ...prof } : null;
+}
+
+function remoteHighlight(ctl, on) {
+  document.querySelectorAll(`#remote-pad [data-ctl="${ctl}"] .ctl, #remote-pad [data-ctl="${ctl}"] .axis`)
+    .forEach((el) => el.classList.toggle('hot', on));
+  document.querySelectorAll(`#remote-legend li[data-ctl="${ctl}"]`).forEach((el) => el.classList.toggle('hot', on));
+}
+
+function renderRemotePanel(status) {
+  const pad = document.getElementById('remote-pad');
+  if (!pad || !remoteProfiles || !status) return;
+  const key = `${status.current_task}|${status.active}`;
+  if (key === remoteRenderedKey) return;
+  remoteRenderedKey = key;
+  const prof = resolveRemoteProfile(status);
+  if (!pad.firstChild) {
+    pad.innerHTML = remoteSvg();
+    pad.querySelectorAll('[data-ctl]').forEach((g) => {
+      g.addEventListener('mouseenter', () => remoteHighlight(g.dataset.ctl, true));
+      g.addEventListener('mouseleave', () => remoteHighlight(g.dataset.ctl, false));
+    });
+  }
+  const title = document.getElementById('remote-title');
+  const real = document.getElementById('remote-real');
+  const legend = document.getElementById('remote-legend');
+  if (!prof) { title.textContent = 'No remote mapping for this policy.'; real.textContent = ''; legend.innerHTML = ''; return; }
+  title.textContent = prof.title || prof.id;
+  const realText = { wired: 'on the robot', planned: 'planned', sim_only: 'sim only' }[prof.real] || prof.real;
+  real.innerHTML = `<span class="badge ${escapeHtml(prof.real)}">${escapeHtml(realText)}</span>`
+    + escapeHtml(prof.real === 'wired' ? `Runner: ${prof.runner || 'deploy_real/'}` : (prof.real_note || ''));
+  const controls = { ...prof.controls };
+  const runner = (prof.real === 'wired' || prof.real === 'planned') ? (remoteProfiles.runner || {}) : {};
+  for (const [k, v] of Object.entries(runner)) if (!controls[k]) controls[k] = { ...v, runner: true };
+  // Reset every control, then light the mapped ones.
+  pad.querySelectorAll('[data-ctl]').forEach((g) => {
+    const c = controls[g.dataset.ctl];
+    g.querySelectorAll('.ctl, .axis').forEach((el) => {
+      el.classList.toggle('on', !!c && !c.danger);
+      el.classList.toggle('danger', !!c && !!c.danger);
+    });
+    const t = g.querySelector('title');
+    if (t) t.textContent = c ? `${REMOTE_NAMES[g.dataset.ctl] || g.dataset.ctl}: ${c.label} — ${c.detail}${c.keys ? ` (keyboard: ${c.keys})` : ''}` : `${REMOTE_NAMES[g.dataset.ctl] || g.dataset.ctl}: unused by this policy`;
+  });
+  legend.innerHTML = '';
+  for (const id of REMOTE_ORDER) {
+    const c = controls[id];
+    if (!c) continue;
+    const li = document.createElement('li');
+    li.dataset.ctl = id;
+    if (c.danger) li.classList.add('danger');
+    if (c.runner) li.classList.add('runner');
+    li.title = c.detail || '';
+    li.innerHTML = `<span class="rl-ctl">${escapeHtml(REMOTE_NAMES[id] || id)}</span>`
+      + `<span class="rl-label">${escapeHtml(c.label)}</span>`
+      + (c.keys ? `<span class="rl-keys">${escapeHtml(c.keys)}</span>` : '');
+    li.addEventListener('mouseenter', () => remoteHighlight(id, true));
+    li.addEventListener('mouseleave', () => remoteHighlight(id, false));
+    legend.appendChild(li);
+  }
+  if (!legend.children.length) legend.innerHTML = '<li>The sticks and buttons do nothing with this policy.</li>';
+}
+
+fetch('/remote_profiles.json').then((r) => r.json()).then((j) => {
+  remoteProfiles = j;
+  if (latestStatus) renderRemotePanel(latestStatus);
+}).catch((e) => console.warn('remote_profiles.json unavailable:', e.message));
+
 function applyStatus(status) {
   // Captured before latestStatus is overwritten below — used just after to
   // detect an active-policy change from ANY source (row click, keyboard
   // shortcut, another connected client) and follow it in the info dock.
   const previousActive = latestStatus?.active;
   latestStatus = status;
+  renderRemotePanel(status);
 
   // Restore the last policy used on THIS family (if any) the first time we
   // see its status in this page load, then keep remembering whatever ends
@@ -2749,6 +2871,12 @@ function restorePanelOrder() {
     const s = panel.querySelector(`.panel-section[data-section="${name}"]`);
     if (s) panel.appendChild(s);
   });
+  // A section added after this order was saved (e.g. 'remote') goes where it
+  // was designed to sit -- the Remote panel right above the Keyboard one --
+  // instead of wherever appendChild left it.
+  const remote = panel.querySelector('.panel-section[data-section="remote"]');
+  const keys = panel.querySelector('.panel-section[data-section="keys"]');
+  if (remote && keys && !order.includes('remote')) panel.insertBefore(remote, keys);
   updateMoveButtonStates();
 }
 

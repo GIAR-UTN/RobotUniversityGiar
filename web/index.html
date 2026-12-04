@@ -87,6 +87,32 @@
   nav button.active{background:var(--bg); color:var(--ink); border-color:var(--line); font-weight:600;}
   nav button:disabled{opacity:.45; cursor:not-allowed;}
 
+  /* Factory remote panel (renderRemotePanel() in app.js). */
+  .remote-title{font-size:.8rem; font-weight:600; color:var(--ink);}
+  .remote-real{font-size:.7rem; color:var(--muted); margin:.15rem 0 .35rem;}
+  .remote-real .badge{display:inline-block; padding:0 .45rem; border-radius:1rem; border:1px solid var(--line); margin-right:.35rem; font-weight:600;}
+  .remote-real .badge.wired{color:#3f9d5a; border-color:#3f9d5a;}
+  .remote-real .badge.planned{color:#d9a13b; border-color:#d9a13b;}
+  .remote-real .badge.sim_only{color:var(--muted);}
+  #remote-pad svg{width:100%; height:auto; display:block;}
+  #remote-pad .shell{fill:url(#remote-shell-grad); stroke:#11161b; stroke-width:1.5;}
+  #remote-pad .ctl{fill:#2b333b; stroke:#0d1114; stroke-width:1; transition:fill .12s;}
+  #remote-pad .ctl-text{font:600 9px ui-monospace,monospace; fill:#9aa6b1; pointer-events:none; text-anchor:middle; dominant-baseline:central;}
+  #remote-pad .ctl.on{fill:#3a6f8f;}
+  #remote-pad .ctl.on + .ctl-text, #remote-pad .ctl-text.on{fill:#e9f3fa;}
+  #remote-pad .ctl.danger{fill:#7a2f2f;}
+  #remote-pad .ctl.hot{fill:var(--accent2, #e0a43a) !important;}
+  #remote-pad .axis{stroke:#9aa6b1; color:#9aa6b1; stroke-width:2; opacity:.25; marker-end:url(#remote-arrow); marker-start:url(#remote-arrow);}
+  #remote-pad .axis.on{opacity:.95; stroke:#7fc3ea; color:#7fc3ea;}
+  #remote-pad .axis.hot{stroke:var(--accent2, #e0a43a); opacity:1;}
+  #remote-legend{list-style:none; margin:.4rem 0 0; padding:0; font-size:.74rem;}
+  #remote-legend li{display:flex; gap:.45rem; padding:.12rem .25rem; border-radius:4px; cursor:default;}
+  #remote-legend li.hot{background:var(--bg);}
+  #remote-legend .rl-ctl{flex:none; min-width:4.6rem; font:600 .7rem ui-monospace,monospace; color:var(--ink-soft);}
+  #remote-legend .rl-keys{margin-left:auto; color:var(--muted); font-family:ui-monospace,monospace; white-space:nowrap;}
+  #remote-legend li.danger .rl-label{color:#d9534f;}
+  #remote-legend li.runner{opacity:.75;}
+
   /* Kaggle weekly GPU budget (live, see refreshKaggleQuota() in app.js). Local
      training has no budget to count, so only Kaggle gets a meter. */
   #kaggle-quota-chip{
@@ -1034,6 +1060,25 @@
       <h2>Status</h2>
       <div id="active-label"><span id="conn-dot"></span>—</div>
     </div>
+
+    <section class="panel-section" data-section="remote">
+      <div class="section-head">
+        <span class="drag-handle" aria-label="Reorder" title="Drag to reorder">&#10088;&#8942;&#8942;&#10089;</span>
+        <h2>Remote</h2>
+        <button class="help-btn" aria-label="Help" aria-expanded="false">?</button>
+        <div class="help-popover" role="dialog" hidden>
+          <p>The robot's factory remote (Unitree G1), and what each control does with the policy that is active right now. It changes with the policy: the mapping lives in web/remote_profiles.json.</p>
+          <p>Hover a control or a row to see its full description and the keyboard key that does the same here. "On the robot" says whether the real runner (deploy_real/) already implements it.</p>
+          <p>START, A, SELECT and L2+B belong to the real runner's safety sequence (ramp, run, emergency stop) and no policy reuses them.</p>
+        </div>
+      </div>
+      <div class="section-body">
+        <div id="remote-title" class="remote-title">&hellip;</div>
+        <div id="remote-real" class="remote-real"></div>
+        <div id="remote-pad"></div>
+        <ul id="remote-legend"></ul>
+      </div>
+    </section>
 
     <section class="panel-section" data-section="keys">
       <div class="section-head">

@@ -1,0 +1,98 @@
+{
+  "_comment": "What each control of the robot's factory remote (Unitree G1 wireless remote) does, per policy. The web's Remote panel (renderRemotePanel() in app.js) shows the active policy's profile on a drawing of the remote, so you know what to expect before you pick up the real one. Resolution order: by_policy[active policy] -> by_task[current task] -> default. 'real' says whether a deploy_real runner already implements the profile on the robot ('wired', with the runner's file), or it is the agreed mapping for a runner that does not exist yet ('planned') or a policy that will not run on the EDU ('sim_only'). Each control: label (short, drawn next to the control), detail (tooltip), keys (the keyboard equivalent on this page, if any). Control ids: left_stick, right_stick_x, right_stick_y, L1, L2, R1, R2, A, B, X, Y, up, down, left, right, start, select, F1, F2. The 'runner' block is merged into every 'wired' or 'planned' profile: those buttons belong to deploy_real's safety sequence (g1_dwaq_real.py) and no policy may reuse them.",
+
+  "runner": {
+    "start": {"label": "Ramp to pose", "detail": "WAIT -> START: 3 s ramp from the current pose to the policy's default pose, then HOLD."},
+    "A": {"label": "Run policy", "detail": "HOLD -> RUN: hands control to the policy."},
+    "select": {"label": "E-STOP", "detail": "Damping (kp=0, kd=8) until the program exits. Always available.", "danger": true},
+    "B": {"label": "E-STOP with L2", "detail": "L2 + B together = damping + exit, same as SELECT. Never give B another job.", "danger": true}
+  },
+
+  "profiles": {
+    "g1edu_hands": {
+      "title": "G1-EDU + Revo 2 hands: walk, crouch, grip",
+      "real": "planned",
+      "real_note": "Agreed mapping. Not on the robot yet: needs the Revo 2 hand DDS (rt/brainco/*) and a 41-DOF runner in deploy_real.",
+      "controls": {
+        "left_stick": {"label": "Walk / strafe", "detail": "Up/down = forward/back (vx), left/right = sidestep (vy).", "keys": "W A S D"},
+        "right_stick_x": {"label": "Turn", "detail": "Left/right = turn in place or while walking (yaw rate).", "keys": "← →"},
+        "right_stick_y": {"label": "Crouch / stand", "detail": "Flick down = crouch, flick up = stand. It latches: the robot stays at that height until you flick the other way, so you can walk, strafe and turn crouched.", "keys": "↑ ↓"},
+        "Y": {"label": "Stand", "detail": "Stand up to full height (latched). Same as flicking the right stick up.", "keys": "↑"},
+        "X": {"label": "Crouch", "detail": "Crouch to the lowest trained height (latched). Same as flicking the right stick down.", "keys": "↓"},
+        "L2": {"label": "Close left hand", "detail": "Tap: the left hand closes and stays closed. (A tap, not a hold, so L2 + B is never pressed by accident.)"},
+        "L1": {"label": "Open left hand", "detail": "Tap: the left hand opens and stays open."},
+        "R2": {"label": "Close right hand", "detail": "Tap: the right hand closes and stays closed."},
+        "R1": {"label": "Open right hand", "detail": "Tap: the right hand opens and stays open."}
+      }
+    },
+    "velocity_height": {
+      "title": "Velocity + height (Javier's agile LEAPP policy)",
+      "real": "wired",
+      "runner": "deploy_real/g1_height_real.py",
+      "controls": {
+        "left_stick": {"label": "Walk / strafe", "detail": "Up/down = forward/back, left/right = sidestep (clamped to --max-vx / --max-vy).", "keys": "W A S D"},
+        "right_stick_x": {"label": "Turn", "detail": "Yaw rate (clamped to --max-wz).", "keys": "← →"},
+        "right_stick_y": {"label": "Crouch (hold)", "detail": "Pull down = crouch, proportional: centred 0.72 m, fully down 0.40 m. Not latched on the real runner yet: let go and it stands.", "keys": "↑ ↓"}
+      }
+    },
+    "velocity_dwaq": {
+      "title": "DWAQ blind-stairs walker",
+      "real": "wired",
+      "runner": "deploy_real/g1_dwaq_real.py",
+      "controls": {
+        "left_stick": {"label": "Walk / strafe", "detail": "Up/down = forward/back, left/right = sidestep (bring-up used ±0.3 m/s). It only climbs while walking forward.", "keys": "W A S D"},
+        "right_stick_x": {"label": "Turn", "detail": "Yaw rate (bring-up used ±0.8 rad/s).", "keys": "← →"}
+      }
+    },
+    "velocity_29dof": {
+      "title": "29-DOF velocity walker",
+      "real": "planned",
+      "real_note": "Same sticks as the DWAQ runner; this observation contract has no real runner yet.",
+      "controls": {
+        "left_stick": {"label": "Walk / strafe", "detail": "Up/down = forward/back, left/right = sidestep.", "keys": "W A S D"},
+        "right_stick_x": {"label": "Turn", "detail": "Yaw rate.", "keys": "← →"}
+      }
+    },
+    "velocity_12dof": {
+      "title": "12-DOF Genesis walker (legs only)",
+      "real": "sim_only",
+      "real_note": "Legs-only policy for the 23-DOF G1 model: it does not drive the EDU's waist and arms, so it will not run on GIAR's robot as is.",
+      "controls": {
+        "left_stick": {"label": "Walk / strafe", "detail": "Up/down = forward/back, left/right = sidestep (sim).", "keys": "W A S D"},
+        "right_stick_x": {"label": "Turn", "detail": "Yaw rate (sim).", "keys": "← →"}
+      }
+    },
+    "motion": {
+      "title": "Motion imitation (plays a recorded clip)",
+      "real": "sim_only",
+      "real_note": "Tracks a reference motion: there is no velocity command, so the sticks do nothing. No real runner.",
+      "controls": {}
+    },
+    "target": {
+      "title": "Go-to-target",
+      "real": "sim_only",
+      "real_note": "Walks to a target the scenario places; the sticks do nothing.",
+      "controls": {}
+    }
+  },
+
+  "by_policy": {},
+  "by_task": {
+    "Rugiar-G1Edu-Hands": "g1edu_hands",
+    "Rugiar-G1Edu-Velocity-Height": "velocity_height",
+    "Rugiar-G1Edu-Velocity-DWAQ": "velocity_dwaq",
+    "Rugiar-G1Edu-Velocity": "velocity_29dof",
+    "Rugiar-G1Edu-Velocity-UnitreeObs": "velocity_29dof",
+    "g1": "velocity_12dof",
+    "k1": "velocity_12dof",
+    "Rugiar-G1-Mimic": "motion",
+    "g1_deepmimic": "motion",
+    "k1_deepmimic": "motion",
+    "k1_amp": "motion",
+    "k1_cts_amp": "motion",
+    "g1_motion_vis": "motion",
+    "k1_motion_vis": "motion",
+    "g1_target": "target"
+  },
+  "default": "velocity_12dof"
+}
