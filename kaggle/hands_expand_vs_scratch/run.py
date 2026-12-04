@@ -70,4 +70,4 @@ while any(p.poll() is None for p in procs.values()):
 for n, p in procs.items():
     print(n, "exit", p.returncode)
 sh(f"cp -r {REPO}/logs/rsl_rl/rugiar_g1_edu_hands {W}/runs || true")
-sh(f"tail -n 40 {W}/hands_expanded.log {W}/hands_scratch.log")
+sh("tail -n 40 " + " ".join(f"{W}/{n}.log" for n in procs) + " || true")
