@@ -46,6 +46,7 @@ from mjlab.envs.manager_based_rl_env import ManagerBasedRlEnvCfg
 from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
+from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.tasks.velocity import mdp as mjlab_mdp
 from mjlab.tasks.velocity.config.g1.env_cfgs import unitree_g1_flat_env_cfg
 from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
@@ -181,11 +182,21 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         heading_command=False,
         debug_vis=True,
         ranges=UniformVelocityCommandCfg.Ranges(
-            lin_vel_x=(-0.5, 1.5), lin_vel_y=(-0.5, 0.5), ang_vel_z=(-1.0, 1.0), heading=None
+            lin_vel_x=(-0.6, 1.2), lin_vel_y=(-0.4, 0.4), ang_vel_z=(-1.0, 1.0), heading=None
         ),
         height_range=(0.4, 0.72),
         default_height=0.72,
+        # v3: half of all commands are crouched (0.40-0.55 m), each with its
+        # own forward / backward / lateral / turn velocity. v2 crouched fine
+        # standing still but did not advance crouched (vx ~ 0 at 0.45 m).
+        rel_crouch_envs=0.5,
+        crouch_height_range=(0.40, 0.55),
     )
+    # mjlab's stock G1 velocity curriculum sets lin_vel_x (-1, 1) and
+    # ang_vel_z (-0.5, 0.5) at step 0 (then up to 3 m/s), silently overriding
+    # the ranges above: v1/v2 never practised turns faster than 0.5 rad/s.
+    # The envelope here is fixed and deliberate for a 35 kg robot with hands.
+    cfg.curriculum = {}
 
     joints = SceneEntityCfg("robot", joint_names=POLICY_JOINTS, preserve_order=True)
     # Insertion order == agile's term order (expand_policy.py relies on it).
@@ -239,4 +250,38 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     )
     cfg.rewards["joint_torques_l2"] = RewardTermCfg(func=mjlab_mdp.joint_torques_l2, weight=-1e-5)
     cfg.rewards["joint_acc_l2"] = RewardTermCfg(func=mjlab_mdp.joint_acc_l2, weight=-2.5e-7)
+
+    # v3 (José, 2026-12-04): crouched walking without raising the head.
+    cfg.rewards["base_height_above_command"] = RewardTermCfg(
+        func=mdp.base_height_above_command, weight=-1.0,
+        params={"command_name": "twist", "tolerance": 0.02, "scale": 0.05},
+    )
+    # v3: the hands must never hit the legs. Two terms:
+    #  * hand_leg_clearance acts BEFORE contact. margin is on the leg bone
+    #    axis; mj_geomDistance with v2 running showed axis - surface distance
+    #    = 10.6-13.8 cm, so 0.18 m keeps the geoms ~5-7 cm apart. v2's worst
+    #    case (turning crouched) was 17 cm axis / 6.8 cm surface.
+    #  * hand_leg_contact counts any actual touch (1 N), which the stock
+    #    self_collisions term (10 N threshold) lets slide.
+    cfg.rewards["hand_leg_clearance"] = RewardTermCfg(
+        func=mdp.hand_leg_clearance, weight=-2.0, params={"margin": 0.18}
+    )
+    # MuJoCo contact sensors take one secondary subtree: one sensor per leg,
+    # each with both hands as primaries.
+    cfg.scene.sensors = tuple(cfg.scene.sensors) + tuple(
+        ContactSensorCfg(
+            name=f"hand_{leg}_leg_contact",
+            primary=ContactMatch(mode="subtree", pattern=r"^(left|right)_wrist_yaw_link$", entity="robot"),
+            secondary=ContactMatch(mode="subtree", pattern=f"{leg}_hip_pitch_link", entity="robot"),
+            fields=("found", "force"),
+            reduce="none",
+            num_slots=1,
+            history_length=4,
+        )
+        for leg in ("left", "right")
+    )
+    cfg.rewards["hand_leg_contact"] = RewardTermCfg(
+        func=mdp.contact_count, weight=-2.0,
+        params={"sensor_names": ("hand_left_leg_contact", "hand_right_leg_contact"), "force_threshold": 1.0},
+    )
     return cfg

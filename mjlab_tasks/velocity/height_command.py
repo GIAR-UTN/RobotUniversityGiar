@@ -37,6 +37,13 @@ class UniformVelocityHeightCommandCfg(UniformVelocityCommandCfg):
     default_height: float = 0.72
     """Height held by the term between resamples and at construction."""
 
+    rel_crouch_envs: float = 0.0
+    """Fraction of resamples drawn from `crouch_height_range` instead of
+    `height_range`. The velocity channels are sampled independently, so this
+    is the share of crouched walking / turning / backing-up practice."""
+
+    crouch_height_range: tuple[float, float] = (0.40, 0.55)
+
     def build(self, env) -> "UniformVelocityHeightCommand":
         return UniformVelocityHeightCommand(self, env)
 
@@ -64,6 +71,10 @@ class UniformVelocityHeightCommand(UniformVelocityCommand):
         super()._resample_command(env_ids)
         r = torch.empty(len(env_ids), device=self.device)
         self.height_command[env_ids] = r.uniform_(*self.cfg.height_range)
+        if self.cfg.rel_crouch_envs > 0.0:
+            crouch = torch.rand(len(env_ids), device=self.device) < self.cfg.rel_crouch_envs
+            low = torch.empty(len(env_ids), device=self.device).uniform_(*self.cfg.crouch_height_range)
+            self.height_command[env_ids] = torch.where(crouch, low, self.height_command[env_ids])
 
     def _update_metrics(self) -> None:
         super()._update_metrics()

@@ -153,3 +153,49 @@ def test_web_grip_command_reaches_the_env():
         assert torch.allclose(term.command[0, 3:], torch.tensor([0.6, 0.7, 1.0]))
     finally:
         env.close()
+
+
+def test_v3_hand_leg_terms_fire_only_when_a_hand_reaches_a_leg():
+    """Home pose: no clearance penalty, no contact. A left arm folded into
+    the crouched left thigh (found by search, ~3 cm of overlap): both terms
+    fire. Also pins the v3 command envelope (no mjlab curriculum override)."""
+    from mjlab.envs import ManagerBasedRlEnv
+    from mjlab.tasks.registry import load_env_cfg
+
+    import mjlab_tasks  # noqa: F401
+    from mjlab_tasks.velocity import mdp
+    from mjlab_tasks.velocity.g1_edu_hands_env_cfg import POLICY_JOINTS
+
+    cfg = load_env_cfg("Rugiar-G1Edu-Hands", play=True)
+    cfg.scene.num_envs = 1
+    assert cfg.curriculum == {}
+    tw = cfg.commands["twist"]
+    assert tw.ranges.lin_vel_x == (-0.6, 1.2) and tw.ranges.ang_vel_z == (-1.0, 1.0)
+    assert tw.rel_crouch_envs == 0.5
+    env = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    try:
+        env.reset()
+        sensors = ("hand_left_leg_contact", "hand_right_leg_contact")
+        env.step(torch.zeros(1, 41))
+        assert float(mdp.hand_leg_clearance(env, 0.18)[0]) == 0.0
+        assert float(mdp.contact_count(env, sensors)[0]) == 0.0
+
+        rob = env.scene["robot"]
+        pose = {"left_shoulder_pitch_joint": -0.989, "left_shoulder_roll_joint": 1.146,
+                "left_shoulder_yaw_joint": -1.888, "left_elbow_joint": -0.514,
+                "left_wrist_pitch_joint": 0.880, "left_hip_pitch_joint": -1.832,
+                "left_hip_roll_joint": -0.175}
+        names = list(rob.joint_names)
+        q = rob.data.joint_pos.clone()
+        scale = env.action_manager.get_term("joint_pos")._scale
+        a = torch.zeros(1, 41)
+        for k, v in pose.items():
+            q[0, names.index(k)] = v
+            i = POLICY_JOINTS.index(k)
+            a[0, i] = (v - float(rob.data.default_joint_pos[0, names.index(k)])) / float(scale[0, i])
+        rob.write_joint_state_to_sim(q, torch.zeros_like(q))
+        env.step(a)
+        assert float(mdp.hand_leg_clearance(env, 0.18)[0]) > 0.3
+        assert float(mdp.contact_count(env, sensors)[0]) >= 1.0
+    finally:
+        env.close()

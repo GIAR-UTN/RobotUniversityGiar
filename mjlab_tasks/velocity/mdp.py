@@ -81,6 +81,20 @@ def track_base_height(env, command_name: str, std: float = 0.2) -> torch.Tensor:
     return torch.exp(-torch.square(target - actual) / std**2)
 
 
+def base_height_above_command(env, command_name: str, tolerance: float = 0.02,
+                              scale: float = 0.05) -> torch.Tensor:
+    """One-sided penalty for carrying the body HIGHER than the commanded
+    height (José, 2026-12-04: walk faster crouched without raising the
+    head). track_base_height pays for being close in both directions; this
+    term only charges the cheap way out of a fast crouched gait, standing up
+    a bit. With `upright` keeping the torso vertical, head height = pelvis
+    height + a constant. ((z - target - tolerance) / scale)^2, capped at 2.25
+    (7.5 cm over) so a fresh crouch command doesn't swamp every other term."""
+    term = env.command_manager.get_term(command_name)
+    excess = env.scene["robot"].data.root_link_pos_w[:, 2] - term.height_command - tolerance
+    return (excess / scale).clamp(0.0, 1.5).square()
+
+
 # --- Revo 2 hands (Rugiar-G1Edu-Hands) -------------------------------------
 
 
@@ -124,3 +138,53 @@ def torque_saturation(env, threshold: float = 0.8, asset_name: str = "robot") ->
     ratio = asset.data.actuator_force.abs() / cache[asset_name]
     excess = ((ratio - threshold) / (1.0 - threshold)).clamp(min=0.0)
     return excess.square().sum(-1)
+
+
+# --- Hands away from the legs ------------------------------------------------
+
+# The URDF spells the two hands differently (left_thumb_tip_Link vs
+# right_thumb_tip), hence the regexes.
+HAND_POINTS = tuple(f"^{s}_{b}$" for s in ("left", "right")
+                    for b in ("base_link", "thumb_tip(_Link)?", "index_tip(_Link)?", "pinky_tip(_Link)?"))
+LEG_SEGMENTS = tuple((f"{s}_{a}", f"{s}_{b}") for s in ("left", "right")
+                     for a, b in (("hip_pitch_link", "knee_link"), ("knee_link", "ankle_roll_link")))
+
+
+def _hand_leg_axis_distance(env, asset_name: str = "robot") -> torch.Tensor:
+    """[N, P, S] distance from each hand point (palm + 3 fingertips per hand)
+    to each leg bone axis (hip->knee, knee->ankle, both legs), in meters."""
+    asset = env.scene[asset_name]
+    cache = env.__dict__.setdefault("_rugiar_hand_leg_ids", {})
+    if asset_name not in cache:
+        pts, _ = asset.find_bodies(HAND_POINTS, preserve_order=True)
+        a, _ = asset.find_bodies([s[0] for s in LEG_SEGMENTS], preserve_order=True)
+        b, _ = asset.find_bodies([s[1] for s in LEG_SEGMENTS], preserve_order=True)
+        cache[asset_name] = tuple(torch.as_tensor(x, device=env.device) for x in (pts, a, b))
+    pts, a, b = cache[asset_name]
+    pos = asset.data.body_link_pos_w
+    p = pos[:, pts].unsqueeze(2)            # [N, P, 1, 3]
+    A = pos[:, a].unsqueeze(1)              # [N, 1, S, 3]
+    AB = (pos[:, b] - pos[:, a]).unsqueeze(1)
+    t = ((p - A) * AB).sum(-1) / AB.square().sum(-1).clamp(min=1e-6)
+    closest = A + t.clamp(0.0, 1.0).unsqueeze(-1) * AB
+    return (p - closest).norm(dim=-1)
+
+
+def hand_leg_clearance(env, margin: float, asset_name: str = "robot") -> torch.Tensor:
+    """Penalty for bringing a hand close to a leg (José, 2026-12-04: the hands
+    must not hit the legs). Contact sensors only fire once geoms touch; this
+    term starts earlier: for every hand point within ``margin`` of a leg bone
+    axis the normalized intrusion ((margin - d) / margin, 0..1) is squared and
+    summed. ``margin`` is on the bone AXIS, so it includes the leg's own
+    radius (calibrated against mj_geomDistance, see the task cfg)."""
+    d = _hand_leg_axis_distance(env, asset_name)
+    return ((margin - d) / margin).clamp(min=0.0).square().sum(dim=(1, 2))
+
+
+def contact_count(env, sensor_names, force_threshold: float = 1.0) -> torch.Tensor:
+    """Sum of mjlab's self_collision_cost over several contact sensors:
+    substeps (of the sensor's force history) with any contact above
+    ``force_threshold`` newtons."""
+    from mjlab.tasks.velocity.mdp import self_collision_cost
+
+    return sum(self_collision_cost(env, n, force_threshold) for n in sensor_names)

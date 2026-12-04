@@ -1,9 +1,6 @@
-"""Kaggle experiment: does growing agile's actor into Rugiar-G1Edu-Hands
-(41 actions, Revo 2 hands) learn faster than training the same task from
-scratch? Two runs side by side, one per T4, same wall-clock budget.
-
-  GPU 0: --from_checkpoint <expanded agile actor>   (expand_policy.py)
-  GPU 1: from scratch (same task, same seed, same envs)
+"""Kaggle trainer for Rugiar-G1Edu-Hands: two runs side by side, one per T4,
+same wall-clock budget. The kernel's name is historical (its first job was
+expanded-agile vs from-scratch); RUNS below says what this version trains.
 
 Outputs in /kaggle/working: each run's result json, progress json (reward
 terms per iteration), final checkpoint and exported ONNX.
@@ -15,7 +12,7 @@ import sys
 import time
 
 BRANCH = os.environ.get("RUGIAR_BRANCH", "g1edu-hands")
-MINUTES = float(os.environ.get("RUGIAR_MINUTES", "60"))
+MINUTES = float(os.environ.get("RUGIAR_MINUTES", "100"))
 NUM_ENVS = int(os.environ.get("RUGIAR_NUM_ENVS", "4096"))
 W = "/kaggle/working"
 REPO = "/kaggle/tmp/rugiar"
@@ -31,21 +28,18 @@ sh(f"git clone --depth 1 --branch {BRANCH} https://github.com/GIAR-UTN/RobotUniv
 sh(f"{sys.executable} -m pip install -q 'mjlab==1.6.0' onnx onnxruntime pyyaml xlsxwriter")
 
 env = dict(os.environ, SIMULATOR="mjlab", PYTHONPATH="")
-expanded = f"{W}/expanded_model_0.pt"
-# Run from /kaggle/tmp so the repo's vendored rsl_rl/ doesn't shadow
-# rsl-rl-lib (docs/mjlab_migration.md R1): the repo goes LAST on sys.path and
-# we never chdir into it (with `python -c`, sys.path[0] is the live cwd).
-sh(f"cd /kaggle/tmp && {sys.executable} -c \"import sys; sys.path.append('{REPO}'); "
-   f"sys.argv=['x','--onnx','{REPO}/policies/unitree_g1_velocity_height_history','--out','{expanded}']; "
-   f"from mjlab_tasks.velocity.expand_policy import main; main()\"", env=env)
 
 procs = {}
-# v1 (2026-12-04, 100 min): expanded walked and gripped, scratch learned to
-# fall at once (6-step episodes) -- but v1 lost agile's crouch to the leg
-# pose reward. v2 (pose on waist/arms only, height weight 2 / std 0.1):
-#   GPU 0: continue from v1;  GPU 1: restart from the expanded agile actor.
-RUNS = [("hands_v2_from_v1", f"--from_checkpoint {REPO}/policies/g1edu_hands_v1/train_checkpoint.pt"),
-        ("hands_v2_expanded", f"--from_checkpoint {expanded}")]
+# v1 (2026-12-04, 100 min): expanded agile walked and gripped (scratch learned
+# to fall), but lost the crouch to the leg pose reward. v2 (60 min, pose on
+# waist/arms only): crouches and walks, grip weak, does NOT advance crouched.
+# v3 (both from v2): half the commands crouched with their own vx/vy/wz,
+# mjlab's velocity curriculum removed, hand-leg clearance + contact
+# penalties, one-sided "don't rise above the commanded height" penalty.
+#   GPU 0: task weights as committed;  GPU 1: velocity tracking weight 3.
+V2 = f"--from_checkpoint {REPO}/policies/g1edu_hands_v2/train_checkpoint.pt"
+RUNS = [("hands_v3", V2),
+        ("hands_v3_vel3", V2 + " --reward_scale track_linear_velocity 3.0")]
 for gpu, (name, extra) in enumerate(RUNS):
     cmd = (f"cd {REPO} && CUDA_VISIBLE_DEVICES={gpu} {sys.executable} legged_gym/scripts/mjlab_train.py "
            f"--task Rugiar-G1Edu-Hands --name {name} --num_envs {NUM_ENVS} --device cuda:0 "
