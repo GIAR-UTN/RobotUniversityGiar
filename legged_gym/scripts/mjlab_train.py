@@ -260,18 +260,22 @@ def main():
     env = ManagerBasedRlEnv(cfg=env_cfg, device=cli.device)
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
     # 2026-12-04: hands_v5_guard2 died at iteration 5 with "Mean value loss:
-    # inf" -> NaN action std, i.e. one env's step reward blew up (a physics
-    # spike). A non-finite or absurd reward from one env out of thousands
-    # must not kill the whole run: zero it and clamp the rest.
+    # inf" -> NaN action std, hands_v5 survived a 1e27 value loss at
+    # iteration 3, and hands_v6 died at iteration 18 after 4e6: one env's
+    # step reward blows up (a physics spike) right after a fine-tune starts.
+    # mjlab scales rewards by dt, so a healthy step total is ~0.1 in size:
+    # zero non-finite values and clamp to +-1 (10x anything legitimate).
     import torch as _torch
+    REWARD_CLAMP = 1.0
+    _clamped = {"n": 0}
     _orig_step = env.step
 
     def _safe_step(actions):
         obs, rew, dones, extras = _orig_step(actions)
-        bad = ~_torch.isfinite(rew)
-        if bad.any():
-            print(f"[mjlab_train] {int(bad.sum())} non-finite rewards zeroed", flush=True)
-        return obs, _torch.nan_to_num(rew, nan=0.0, posinf=0.0, neginf=0.0).clamp(-100.0, 100.0), dones, extras
+        rew = _torch.nan_to_num(rew, nan=0.0, posinf=0.0, neginf=0.0)
+        _clamped["n"] += (rew.abs() > REWARD_CLAMP).sum()  # tensor: no GPU sync per step
+        _clamped["max"] = _torch.maximum(_clamped["max"], rew.abs().max()) if "max" in _clamped else rew.abs().max()
+        return obs, rew.clamp(-REWARD_CLAMP, REWARD_CLAMP), dones, extras
 
     env.step = _safe_step
     # registry_name deliberately not passed — MotionTrackingOnPolicyRunner
@@ -328,6 +332,12 @@ def main():
                     terms.setdefault(key[len("Episode_Reward/"):], []).append(float(value.mean()))
         _orig_log(**kwargs)  # prints + tensorboard + clears ep_extras
         state["iteration"] = kwargs["it"]
+        n = int(_clamped["n"])
+        if n:
+            print(f"[mjlab_train] it {kwargs['it']}: {n} step rewards clamped to +-{REWARD_CLAMP} "
+                  f"(largest {float(_clamped['max']):.3g})", flush=True)
+        _clamped["n"] = 0
+        _clamped.pop("max", None)
         state["noise_std"] = float(kwargs["action_std"].mean().item())
         state["reward_terms"] = {k: sum(v) / len(v) for k, v in terms.items()}
         if runner.logger.rewbuffer:
@@ -363,6 +373,12 @@ def main():
         # deliberately not copied.)
         runner.learn(num_learning_iterations=chunk,
                      init_at_random_ep_len=(state["iterations_done"] == 0))
+        if world > 1 and state["iterations_done"] == 0:
+            # learn() re-broadcasts rank 0's weights on every call; from the
+            # second chunk on that load_state_dict hits the obs normalizer's
+            # inference-mode tensors and raises (hands_v6, Kaggle). The ranks
+            # stay in sync anyway: same start, all-reduced gradients.
+            runner.alg.broadcast_parameters = lambda: None
         state["iterations_done"] += chunk
         write_progress()
 
