@@ -1,0 +1,226 @@
+"""Env config for Rugiar-G1Edu-Hands: GIAR's real G1-EDU-U8 with every
+actuated joint in the policy — 29 body joints + 2 x 6 Revo 2 finger motors
+= 41 actions. The hands are limbs here, not an add-on: one network drives
+legs, waist, arms and fingers together.
+
+Why a new task (AGENTS.md rule 4): new robot asset (mjlab_tasks/assets/
+g1_revo2), new action space (41), new observation space and command
+([vx, vy, wz, height, grip_left, grip_right]).
+
+The observation keeps agile's velocity-height contract term by term, only
+wider, so the agile actor can be grown into this one without changing what
+it computes at step 0 (mjlab_tasks/velocity/expand_policy.py):
+
+  actor obs = 5-frame history, term-major, oldest frame first, of
+    command(6) ang_vel(3) projected_gravity(3) joint_pos-default(41)
+    joint_vel*0.1(41) last_action(41)                       -> 5 x 135 = 675
+
+  agile's actor saw the same terms with command(4), 29 joints and 12 leg
+  actions (5 x 80 = 400).
+
+Action: target = default + scale * a for all 41 actuated joints. The leg
+scales are agile's exactly (0.25 * effort / stiffness, as its export
+bakes in); the new joints use the same rule. The 10 distal finger joints are
+not actuated: equality constraints make them follow their proximal joint.
+
+Gains: legs keep agile's (the policy was trained with them). The arms do
+NOT: agile held shoulders at kp 90 / kd 2, about 6x mjlab's armature-derived
+value, and an arm vibrated on the real robot while crouching on
+2026-12-02. Arms here use 40 / 2, the stiffness DWAQ ran on the real robot
+without vibration, with double its damping.
+"""
+from __future__ import annotations
+
+import copy
+
+from mjlab.actuator import BuiltinPositionActuatorCfg
+from mjlab.asset_zoo.robots import get_g1_robot_cfg
+from mjlab.asset_zoo.robots.unitree_g1.g1_constants import (
+    ACTUATOR_4010,
+    ACTUATOR_5020,
+    ACTUATOR_7520_14,
+    ACTUATOR_7520_22,
+)
+from mjlab.entity import EntityArticulationInfoCfg
+from mjlab.envs.manager_based_rl_env import ManagerBasedRlEnvCfg
+from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
+from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
+from mjlab.tasks.velocity import mdp as mjlab_mdp
+from mjlab.tasks.velocity.config.g1.env_cfgs import unitree_g1_flat_env_cfg
+from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
+from mjlab.utils.noise import UniformNoiseCfg as Unoise
+from mjlab.utils.spec_config import CollisionCfg
+
+from ..assets.g1_revo2 import ACTUATED_HAND_JOINTS, get_spec as get_g1_revo2_spec
+from . import mdp
+from .g1_edu_height_env_cfg import LEAPP_HOME_POSE
+from .grip_command import UniformVelocityHeightGripCommandCfg
+
+HISTORY = 5
+JOINT_VEL_SCALE = 0.1
+
+BODY_JOINTS = (
+    "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint",
+    "left_knee_joint", "left_ankle_pitch_joint", "left_ankle_roll_joint",
+    "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint",
+    "right_knee_joint", "right_ankle_pitch_joint", "right_ankle_roll_joint",
+    "waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint",
+    "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint",
+    "left_elbow_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint",
+    "left_wrist_yaw_joint",
+    "right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint",
+    "right_elbow_joint", "right_wrist_roll_joint", "right_wrist_pitch_joint",
+    "right_wrist_yaw_joint",
+)
+POLICY_JOINTS = BODY_JOINTS + ACTUATED_HAND_JOINTS  # 41, obs and action order
+
+HOME_POSE = {**LEAPP_HOME_POSE, r".*_(thumb|index|middle|ring|pinky)_.*_joint": 0.0}
+
+# Revo 2: ~1.47 rad of travel in <= 0.65 s (BrainCo spec). Effort is the
+# URDF's per-joint value; BrainCo publishes forces, not joint torques.
+HAND_ARMATURE = 1e-3
+
+
+def _actuators() -> tuple[BuiltinPositionActuatorCfg, ...]:
+    def group(names, stiffness, damping, effort, armature):
+        return BuiltinPositionActuatorCfg(
+            target_names_expr=names,
+            stiffness=stiffness,
+            damping=damping,
+            effort_limit=effort,
+            armature=armature,
+        )
+
+    a14, a22, a50, a40 = ACTUATOR_7520_14, ACTUATOR_7520_22, ACTUATOR_5020, ACTUATOR_4010
+    return (
+        # Legs and waist: agile's gains.
+        group((".*_hip_pitch_joint", ".*_hip_yaw_joint"), 100.0, 2.5, a14.effort_limit, a14.reflected_inertia),
+        group((".*_hip_roll_joint",), 100.0, 2.5, a22.effort_limit, a22.reflected_inertia),
+        group((".*_knee_joint",), 200.0, 5.0, a22.effort_limit, a22.reflected_inertia),
+        group(("waist_yaw_joint",), 300.0, 5.0, a14.effort_limit, a14.reflected_inertia),
+        group(("waist_roll_joint", "waist_pitch_joint"), 300.0, 5.0, 2 * a50.effort_limit, 2 * a50.reflected_inertia),
+        group((".*_ankle_pitch_joint",), 20.0, 0.2, 2 * a50.effort_limit, 2 * a50.reflected_inertia),
+        group((".*_ankle_roll_joint",), 20.0, 0.1, 2 * a50.effort_limit, 2 * a50.reflected_inertia),
+        # Arms: softer than agile (see module docstring).
+        group((".*_shoulder_pitch_joint", ".*_shoulder_roll_joint", ".*_elbow_joint"), 40.0, 2.0,
+              a50.effort_limit, a50.reflected_inertia),
+        group((".*_shoulder_yaw_joint",), 20.0, 1.0, a50.effort_limit, a50.reflected_inertia),
+        group((".*_wrist_roll_joint",), 10.0, 0.5, a50.effort_limit, a50.reflected_inertia),
+        group((".*_wrist_pitch_joint", ".*_wrist_yaw_joint"), 10.0, 0.5, a40.effort_limit, a40.reflected_inertia),
+        # Revo 2 fingers.
+        group((".*_thumb_metacarpal_joint",), 1.0, 0.05, 0.5, HAND_ARMATURE),
+        group((".*_thumb_proximal_joint",), 1.5, 0.05, 1.1, HAND_ARMATURE),
+        group((".*_(index|middle|ring|pinky)_proximal_joint",), 2.0, 0.05, 2.0, HAND_ARMATURE),
+    )
+
+
+# 0.25 * effort / stiffness for every joint, which is exactly what agile's
+# export bakes in for the legs (hip pitch 0.22, hip roll 0.3475, knee 0.17375)
+# except the ankles, where agile used 1.0. Fingers: 1.0 (action 1 ~ 1 rad).
+ACTION_SCALE = {
+    ".*_hip_pitch_joint": 0.25 * 88.0 / 100.0,
+    ".*_hip_roll_joint": 0.25 * 139.0 / 100.0,
+    ".*_hip_yaw_joint": 0.25 * 88.0 / 100.0,
+    ".*_knee_joint": 0.25 * 139.0 / 200.0,
+    ".*_ankle_.*_joint": 1.0,
+    "waist_yaw_joint": 0.25 * 88.0 / 300.0,
+    "waist_(roll|pitch)_joint": 0.25 * 50.0 / 300.0,
+    ".*_shoulder_(pitch|roll)_joint": 0.25 * 25.0 / 40.0,
+    ".*_shoulder_yaw_joint": 0.25 * 25.0 / 20.0,
+    ".*_elbow_joint": 0.25 * 25.0 / 40.0,
+    ".*_wrist_.*_joint": 0.25,
+    r".*_(thumb|index|middle|ring|pinky)_.*_joint": 1.0,
+}
+
+# Self-collision inside a hand (phalanx vs palm while closing) is noise for
+# this task; fingers still collide with the world and with other bodies'
+# geoms that have conaffinity 1.
+HAND_COLLISION = CollisionCfg(
+    geom_names_expr=(r"^(left|right)_(base|thumb|index|middle|ring|pinky).*_collision$",),
+    contype=2,
+    conaffinity=1,
+    condim=3,
+    priority=0,
+    friction=(1.0,),
+    disable_other_geoms=False,  # keep FULL_COLLISION's body/feet settings
+)
+
+
+def _hist(term: ObservationTermCfg) -> ObservationTermCfg:
+    term.history_length = HISTORY
+    term.flatten_history_dim = True
+    return term
+
+
+def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    cfg = unitree_g1_flat_env_cfg(play=play)
+
+    robot = get_g1_robot_cfg()
+    robot.spec_fn = get_g1_revo2_spec
+    robot.collisions = tuple(robot.collisions) + (HAND_COLLISION,)
+    robot.articulation = EntityArticulationInfoCfg(actuators=_actuators(), soft_joint_pos_limit_factor=0.9)
+    robot.init_state = copy.deepcopy(robot.init_state)
+    robot.init_state.joint_pos = dict(HOME_POSE)
+    cfg.scene.entities["robot"] = robot
+
+    act = cfg.actions["joint_pos"]
+    act.actuator_names = POLICY_JOINTS
+    act.preserve_order = True
+    act.scale = ACTION_SCALE
+    act.use_default_offset = True
+
+    cfg.commands["twist"] = UniformVelocityHeightGripCommandCfg(
+        entity_name="robot",
+        resampling_time_range=(7.5, 10.0),
+        rel_standing_envs=0.10,
+        rel_heading_envs=0.0,
+        rel_world_envs=0.0,
+        rel_forward_envs=0.0,
+        heading_command=False,
+        debug_vis=True,
+        ranges=UniformVelocityCommandCfg.Ranges(
+            lin_vel_x=(-0.5, 1.5), lin_vel_y=(-0.5, 0.5), ang_vel_z=(-1.0, 1.0), heading=None
+        ),
+        height_range=(0.4, 0.72),
+        default_height=0.72,
+    )
+
+    joints = SceneEntityCfg("robot", joint_names=POLICY_JOINTS, preserve_order=True)
+    # Insertion order == agile's term order (expand_policy.py relies on it).
+    cfg.observations["actor"] = ObservationGroupCfg(
+        terms={
+            "command": _hist(ObservationTermCfg(func=mjlab_mdp.generated_commands, params={"command_name": "twist"})),
+            "base_ang_vel": _hist(ObservationTermCfg(
+                func=mjlab_mdp.builtin_sensor, params={"sensor_name": "robot/imu_ang_vel"},
+                noise=Unoise(n_min=-0.2, n_max=0.2))),
+            "projected_gravity": _hist(ObservationTermCfg(
+                func=mjlab_mdp.projected_gravity, noise=Unoise(n_min=-0.05, n_max=0.05))),
+            "joint_pos": _hist(ObservationTermCfg(
+                func=mjlab_mdp.joint_pos_rel, params={"asset_cfg": joints},
+                noise=Unoise(n_min=-0.01, n_max=0.01))),
+            "joint_vel": _hist(ObservationTermCfg(
+                func=mjlab_mdp.joint_vel_rel, params={"asset_cfg": joints},
+                scale=JOINT_VEL_SCALE, noise=Unoise(n_min=-1.5, n_max=1.5))),
+            "actions": _hist(ObservationTermCfg(func=mjlab_mdp.last_action)),
+        },
+        concatenate_terms=True,
+        enable_corruption=not play,
+    )
+
+    # Body posture regularizer stays on the 29 body joints only: the fingers
+    # are driven by the grip command instead.
+    cfg.rewards["pose"].params["asset_cfg"] = SceneEntityCfg("robot", joint_names=BODY_JOINTS)
+    cfg.rewards["track_base_height"] = RewardTermCfg(
+        func=mdp.track_base_height, weight=1.0, params={"command_name": "twist", "std": 0.2}
+    )
+    cfg.rewards["track_grip"] = RewardTermCfg(
+        func=mdp.track_grip,
+        weight=1.0,
+        params={
+            "command_name": "twist",
+            "std": 0.25,
+            "asset_cfg": SceneEntityCfg("robot", joint_names=ACTUATED_HAND_JOINTS, preserve_order=True),
+        },
+    )
+    return cfg

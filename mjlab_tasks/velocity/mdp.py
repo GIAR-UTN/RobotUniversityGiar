@@ -79,3 +79,24 @@ def track_base_height(env, command_name: str, std: float = 0.2) -> torch.Tensor:
     target = term.height_command
     actual = env.scene["robot"].data.root_link_pos_w[:, 2]
     return torch.exp(-torch.square(target - actual) / std**2)
+
+
+# --- Revo 2 hands (Rugiar-G1Edu-Hands) -------------------------------------
+
+
+def hand_closure(env, asset_cfg, upper: torch.Tensor | None = None) -> torch.Tensor:
+    """Mean normalized closure (0 open .. 1 closed) of the 6 actuated joints of
+    each hand -> [N, 2] (left, right). ``asset_cfg.joint_names`` must list the
+    12 actuated hand joints, left hand first."""
+    asset = env.scene[asset_cfg.name]
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+    hi = asset.data.soft_joint_pos_limits[:, asset_cfg.joint_ids, 1]
+    closure = (q / hi.clamp(min=1e-3)).clamp(0.0, 1.0)
+    return closure.view(q.shape[0], 2, -1).mean(-1)
+
+
+def track_grip(env, command_name: str, asset_cfg, std: float) -> torch.Tensor:
+    """exp(-sum_hands (closure - grip_cmd)^2 / std^2), grip in command[:, 4:6]."""
+    target = env.command_manager.get_command(command_name)[:, 4:6]
+    err = (hand_closure(env, asset_cfg) - target).square().sum(-1)
+    return torch.exp(-err / std**2)
