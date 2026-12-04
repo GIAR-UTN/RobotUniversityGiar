@@ -357,6 +357,9 @@
   #status-block{margin-bottom:.9rem;}
   #status-block h2{margin-bottom:.4rem;}
   #active-label{font-size:1rem; font-weight:600;}
+  #active-label .policy-copy{cursor:copy; border-bottom:1px dashed var(--muted);}
+  #active-label .policy-copy:hover{color:var(--accent2);}
+  #active-label .copied-flash{font-size:.75rem; font-weight:400; color:var(--accent2); margin-left:.4rem;}
   #conn-dot{display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:.4rem;}
   #conn-dot.ok{background:var(--accent2);}
   #conn-dot.bad{background:var(--danger);}
@@ -1012,6 +1015,7 @@
         <button class="help-btn" aria-label="Help" aria-expanded="false">?</button>
         <div class="help-popover" role="dialog" hidden>
           <p>Hold to accelerate, release to decelerate smoothly back to a stop — press the opposite key or Esc to change it.</p>
+          <p>Height (policies with a height command): tap &#8595; or C to crouch and &#8593; or Space to stand up. The robot glides to that height and stays there until you press the other key, so you can walk, strafe and turn crouched. The Height slider still sets any height in between.</p>
         </div>
       </div>
       <div class="section-body">
@@ -1019,22 +1023,33 @@
           <div class="kbd-cluster" data-label="Move">
             <div class="kbd-row">
               <span class="keycap" data-key="w">W</span>
-              <span class="keycap wide" data-key="ArrowUp">&#8593;</span>
             </div>
             <div class="kbd-row">
               <span class="keycap" data-key="a">A</span>
               <span class="keycap" data-key="s">S</span>
-              <span class="keycap wide" data-key="ArrowDown">&#8595;</span>
               <span class="keycap" data-key="d">D</span>
             </div>
-            <span class="kbd-caption">W/S/&#8593;/&#8595; fwd&middot;back &middot; A/D strafe</span>
+            <span class="kbd-caption">W/S fwd&middot;back &middot; A/D strafe</span>
           </div>
-          <div class="kbd-cluster" data-label="Turn">
+          <!-- Same layout as the right stick of the robot's own remote:
+               left/right turns, up/down is the height (crouch/stand). -->
+          <div class="kbd-cluster" data-label="Turn &middot; Height">
+            <div class="kbd-row height-key">
+              <span class="keycap wide" data-key="ArrowUp" title="Stand up (stays up)">&#8593;</span>
+            </div>
             <div class="kbd-row">
               <span class="keycap wide" data-key="ArrowLeft">&#8592;</span>
+              <span class="keycap wide height-key" data-key="ArrowDown" title="Crouch (stays down)">&#8595;</span>
               <span class="keycap wide" data-key="ArrowRight">&#8594;</span>
             </div>
-            <span class="kbd-caption">turn L&middot;R</span>
+            <span class="kbd-caption">&#8592;/&#8594; turn<span class="height-key"> &middot; &#8593; stand &middot; &#8595; crouch</span></span>
+          </div>
+          <div class="kbd-cluster height-key" data-label="Crouch">
+            <div class="kbd-row">
+              <span class="keycap wide" data-key=" " title="Stand up (stays up)">Space</span>
+              <span class="keycap" data-key="c" title="Crouch (stays down)">C</span>
+            </div>
+            <span class="kbd-caption">Space stand &middot; C crouch &mdash; a tap latches, it stays there</span>
           </div>
           <div class="kbd-cluster" data-label="Policy">
             <div class="kbd-row">

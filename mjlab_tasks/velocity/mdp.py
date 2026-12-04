@@ -188,3 +188,26 @@ def contact_count(env, sensor_names, force_threshold: float = 1.0) -> torch.Tens
     from mjlab.tasks.velocity.mdp import self_collision_cost
 
     return sum(self_collision_cost(env, n, force_threshold) for n in sensor_names)
+
+
+# --- Precise velocity tracking (v4) ------------------------------------------
+
+
+def track_lin_vel_xy_fine(env, command_name: str, std: float = 0.15) -> torch.Tensor:
+    """exp(-|v_xy cmd - v_xy|^2 / std^2), body frame, xy only.
+
+    mjlab's track_linear_velocity (std 0.5, plus a z-velocity error) still
+    pays ~70% when a 0.3 m/s lateral command is ignored, which is how v3
+    lost its sidestep. This sharp, xy-only twin makes small lateral
+    commands -- and sideways drift while walking forward -- worth tracking."""
+    cmd = env.command_manager.get_command(command_name)[:, :2]
+    actual = env.scene["robot"].data.root_link_lin_vel_b[:, :2]
+    return torch.exp(-(cmd - actual).square().sum(-1) / std**2)
+
+
+def track_yaw_rate_fine(env, command_name: str, std: float = 0.25) -> torch.Tensor:
+    """exp(-(wz cmd - wz)^2 / std^2), yaw rate only (the stock term also
+    charges roll/pitch rates, which a gait always has)."""
+    cmd = env.command_manager.get_command(command_name)[:, 2]
+    actual = env.scene["robot"].data.root_link_ang_vel_b[:, 2]
+    return torch.exp(-(cmd - actual).square() / std**2)

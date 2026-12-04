@@ -229,6 +229,8 @@ class MjlabVelocityAdapter(MjlabAdapter):
     def _pin_command(self) -> None:
         term = self._term()
         term.time_left[:] = 1.0e9
+        if hasattr(term, "height_time_left"):  # height-only resample timer (v4)
+            term.height_time_left[:] = 1.0e9
         for flag in ("is_heading_env", "is_standing_env", "is_world_env", "is_forward_env"):
             buf = getattr(term, flag, None)
             if buf is not None:

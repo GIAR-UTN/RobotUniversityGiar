@@ -30,16 +30,18 @@ sh(f"{sys.executable} -m pip install -q 'mjlab==1.6.0' onnx onnxruntime pyyaml x
 env = dict(os.environ, SIMULATOR="mjlab", PYTHONPATH="")
 
 procs = {}
-# v1 (2026-12-04, 100 min): expanded agile walked and gripped (scratch learned
-# to fall), but lost the crouch to the leg pose reward. v2 (60 min, pose on
-# waist/arms only): crouches and walks, grip weak, does NOT advance crouched.
-# v3 (both from v2): half the commands crouched with their own vx/vy/wz,
-# mjlab's velocity curriculum removed, hand-leg clearance + contact
-# penalties, one-sided "don't rise above the commanded height" penalty.
-#   GPU 0: task weights as committed;  GPU 1: velocity tracking weight 3.
-V2 = f"--from_checkpoint {REPO}/policies/g1edu_hands_v2/train_checkpoint.pt"
-RUNS = [("hands_v3", V2),
-        ("hands_v3_vel3", V2 + " --reward_scale track_linear_velocity 3.0")]
+# History (2026-12-04): v1 walked+gripped but lost the crouch; v2 crouched but
+# did not advance crouched; v3 (100 min from v2) walks/turns/backs up
+# crouched with the hands off the legs, but lost the sidestep (0.00 m/s to
+# the right) and turns weaker to the right.
+# v4 (both from v3): 20% pure sidestep and 10% pure turn commands (sign
+# balanced, any height), height re-drawn every 2-5 s mid-stride, sharp
+# xy / yaw tracking terms on top of mjlab's loose ones.
+#   GPU 0: as committed (fine terms 1.0 / 0.5);  GPU 1: fine terms doubled.
+V3 = f"--from_checkpoint {REPO}/policies/g1edu_hands_v3/train_checkpoint.pt"
+RUNS = [("hands_v4", V3),
+        ("hands_v4_fine2", V3 + " --reward_scale track_lin_vel_xy_fine 2.0"
+                                 " --reward_scale track_yaw_rate_fine 1.0")]
 for gpu, (name, extra) in enumerate(RUNS):
     cmd = (f"cd {REPO} && CUDA_VISIBLE_DEVICES={gpu} {sys.executable} legged_gym/scripts/mjlab_train.py "
            f"--task Rugiar-G1Edu-Hands --name {name} --num_envs {NUM_ENVS} --device cuda:0 "

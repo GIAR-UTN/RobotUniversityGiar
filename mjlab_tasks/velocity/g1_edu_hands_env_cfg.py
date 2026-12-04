@@ -191,6 +191,17 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         # standing still but did not advance crouched (vx ~ 0 at 0.45 m).
         rel_crouch_envs=0.5,
         crouch_height_range=(0.40, 0.55),
+        # v4: the height alone is re-drawn every 2-5 s while the velocity
+        # command holds, so the policy practises crouching and standing up
+        # mid-stride (the web's crouch/stand keys do exactly that).
+        height_resampling_time_range=(2.0, 5.0),
+        # v4: v3 lost its sidestep (0.00 m/s to the right standing, ~0.07
+        # crouched) and turned weaker to the right. Dedicated, sign-balanced
+        # sidestep and turn-in-place commands, at every height.
+        rel_lateral_envs=0.2,
+        lateral_speed_range=(0.15, 0.4),
+        rel_turn_envs=0.1,
+        turn_rate_range=(0.4, 1.0),
     )
     # mjlab's stock G1 velocity curriculum sets lin_vel_x (-1, 1) and
     # ang_vel_z (-0.5, 0.5) at step 0 (then up to 3 m/s), silently overriding
@@ -283,5 +294,15 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg.rewards["hand_leg_contact"] = RewardTermCfg(
         func=mdp.contact_count, weight=-2.0,
         params={"sensor_names": ("hand_left_leg_contact", "hand_right_leg_contact"), "force_threshold": 1.0},
+    )
+
+    # v4: sharp tracking on top of mjlab's loose (std 0.5 / 0.71) terms, which
+    # still pay ~70% for ignoring a 0.3 m/s sidestep. Kept alongside the
+    # stock terms, so nothing they rewarded is dropped.
+    cfg.rewards["track_lin_vel_xy_fine"] = RewardTermCfg(
+        func=mdp.track_lin_vel_xy_fine, weight=1.0, params={"command_name": "twist", "std": 0.15}
+    )
+    cfg.rewards["track_yaw_rate_fine"] = RewardTermCfg(
+        func=mdp.track_yaw_rate_fine, weight=0.5, params={"command_name": "twist", "std": 0.25}
     )
     return cfg

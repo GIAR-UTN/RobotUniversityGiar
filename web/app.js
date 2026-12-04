@@ -58,6 +58,25 @@ const panel = $('#panel');
 const footer = $('#footer');
 const connDot = $('#conn-dot');
 const activeLabel = $('#active-label');
+function escapeHtml(v) {
+  return String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+activeLabel.addEventListener('click', async (e) => {
+  const span = e.target.closest('.policy-copy');
+  if (!span) return;
+  const name = span.dataset.name;
+  try {
+    await navigator.clipboard.writeText(name);
+  } catch {
+    // Non-secure context (page opened by LAN IP, not localhost): the
+    // Clipboard API is unavailable there, fall back to a hidden textarea.
+    const ta = document.createElement('textarea');
+    ta.value = name; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+  }
+  policyCopiedAt = performance.now();
+  span.insertAdjacentHTML('afterend', '<span class="copied-flash">copied ✓</span>');
+});
 const policyList = $('#policy-list');
 
 const chkPush = $('#chk-push');
@@ -92,6 +111,16 @@ const heightVal = $('#val-height');
 // and the plain velocity tasks) — the slider row stays hidden and
 // set_command is sent with the original three fields.
 let commandHeight = null;
+// Crouch/stand keys (keymap.json 'height' actions): a tap sets this target
+// to one end of the trained height range and frame() glides commandHeight
+// toward it at HEIGHT_GLIDE_RATE, then it STAYS there (a latch, like a
+// shooter's crouch toggle). null = no glide in progress.
+let heightRange = null;
+let heightTarget = null;
+const HEIGHT_GLIDE_RATE = 0.35; // m/s: 0.72 -> 0.40 m in ~0.9 s
+// Click-to-copy on the active policy name (Status block): when the copy
+// happened, so the ~10 Hz label re-render keeps showing the confirmation.
+let policyCopiedAt = 0;
 // Fifth/sixth channels: [left, right] hand closure (Rugiar-G1Edu-Hands).
 // null on tasks without a grip channel, so set_command never carries it.
 const gripCommandRow = $('#grip-command-row');
@@ -268,8 +297,10 @@ function applyRuntimeConfig(config) {
   // height-capable env publishes a `height` range (see
   // _command_ranges() in rugiar_driver_mjlab.py). Hide the slider row
   // rather than showing a control the server would reject.
-  const heightRange = config.command_ranges?.height || null;
+  heightRange = config.command_ranges?.height || null;
   heightCommandRow.hidden = !heightRange;
+  document.querySelectorAll('.height-key').forEach((el) => { el.hidden = !heightRange; });
+  if (!heightRange) heightTarget = null;
   if (heightRange) {
     heightSlider.min = heightRange[0];
     heightSlider.max = heightRange[1];
@@ -834,8 +865,13 @@ function applyStatus(status) {
   // policyButtonRow's `.active` class), but repeating it here removes any
   // doubt during/after a family switch or a fresh page load, when the
   // Policies list may take a moment to paint or be scrolled out of view.
-  let text = `${color} ${status.current_task ?? '—'}`;
-  if (status.active) text += ` · ${status.active}`;
+  let text = `${color} ${escapeHtml(status.current_task ?? '—')}`;
+  if (status.active) {
+    // Click to copy: policy names are long and hard to spell, and they are
+    // what you paste into a chat/issue to say "start from this one".
+    text += ` · <span class="policy-copy" data-name="${escapeHtml(status.active)}" title="Click to copy the policy name">${escapeHtml(status.active)}</span>`;
+    if (performance.now() - policyCopiedAt < 1500) text += '<span class="copied-flash">copied ✓</span>';
+  }
   if (status.paused) text += ' (paused)';
   activeLabel.innerHTML = `<span id="conn-dot" class="${connDot.className}"></span>${text}`;
 
@@ -2036,6 +2072,7 @@ speedLimitSlider.addEventListener('change', () => {
 // sends the new command once, mirroring the speed-limit slider's throttle.
 heightSlider.addEventListener('input', () => {
   if (commandHeight == null) return;
+  heightTarget = null; // the slider overrides a crouch/stand glide
   commandHeight = Number(heightSlider.value);
   heightVal.textContent = commandHeight.toFixed(2);
 });
@@ -2172,6 +2209,18 @@ function frame(now) {
     // back to the real held command instead of leaving it to drift for up
     // to a full resampling interval.
     if (heldMoveKeys.size > 0) cmdDirty = true;
+
+    if (heightTarget != null && commandHeight != null) {
+      const step = HEIGHT_GLIDE_RATE * dt;
+      const diff = heightTarget - commandHeight;
+      commandHeight = Math.abs(diff) <= step ? heightTarget : commandHeight + Math.sign(diff) * step;
+      if (commandHeight === heightTarget) heightTarget = null; // arrived: it stays here
+      if (document.activeElement !== heightSlider) {
+        heightSlider.value = commandHeight;
+        heightVal.textContent = commandHeight.toFixed(2);
+      }
+      cmdDirty = true;
+    }
   }
   // Visuals stay fluid every frame; actual WS sends stay throttled to ~10Hz
   // (matching the previous fixed-interval cadence) so we don't flood the
@@ -2387,6 +2436,14 @@ window.addEventListener('blur', () => {
   }, 0);
 });
 
+// Crouch (sign -1) / stand (sign +1): latch the target to that end of the
+// trained height range; frame() glides there and the height then stays.
+function startHeightGlide(sign) {
+  if (!heightRange || commandHeight == null) return;
+  if (!localControlEnabled || raceControlsLocked()) return;
+  heightTarget = sign > 0 ? heightRange[1] : heightRange[0];
+}
+
 // Shared by real keydown/keyup and keycap click/pointer handlers, so the
 // action-dispatch logic exists in exactly one place.
 function dispatchKeyAction(key) {
@@ -2396,7 +2453,8 @@ function dispatchKeyAction(key) {
   if (policyName) { send('request_switch', { name: policyName }); return; }
   const binding = keymap[key];
   if (!binding) return;
-  if (binding.action === 'pause_toggle') send(latestStatus?.paused ? 'resume' : 'pause');
+  if (binding.action === 'height') startHeightGlide(binding.sign);
+  else if (binding.action === 'pause_toggle') send(latestStatus?.paused ? 'resume' : 'pause');
   else if (binding.action === 'restart') $('#btn-restart').click();
 }
 
