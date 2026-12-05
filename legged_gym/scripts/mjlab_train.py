@@ -294,11 +294,36 @@ def main():
     _clamped = {"n": 0}
     _orig_step = env.step
 
+    # Observations get the same guard (2026-12-05, v7 round): a blown-up env
+    # can hand non-finite values to the obs normalizer, and one NaN there
+    # turns every weight into NaN at the next update ("normal expects all
+    # elements of std >= 0.0" -- rsl-rl already clamps std, so that error
+    # means NaN). Normal obs stay far below OBS_CLAMP; only blow-ups touch it.
+    OBS_CLAMP = 1e3
+    _clamped["obs"] = 0
+    _choreo_term = None
+    try:
+        _choreo_term = env.unwrapped.command_manager.get_term("twist")
+        if not hasattr(_choreo_term, "in_choreo"):
+            _choreo_term = None
+    except Exception:
+        pass
+    _clamped["in_choreo"] = 0
+
+    def _sanitize(t):
+        bad = ~_torch.isfinite(t) | (t.abs() > OBS_CLAMP)
+        _clamped["obs"] += bad.sum()
+        return _torch.nan_to_num(t, nan=0.0, posinf=0.0, neginf=0.0).clamp(-OBS_CLAMP, OBS_CLAMP)
+
     def _safe_step(actions):
         obs, rew, dones, extras = _orig_step(actions)
         rew = _torch.nan_to_num(rew, nan=0.0, posinf=0.0, neginf=0.0)
-        _clamped["n"] += (rew.abs() > REWARD_CLAMP).sum()  # tensor: no GPU sync per step
+        hit = rew.abs() > REWARD_CLAMP
+        _clamped["n"] += hit.sum()  # tensor: no GPU sync per step
+        if _choreo_term is not None:  # where do the blow-ups come from?
+            _clamped["in_choreo"] += (hit & _choreo_term.in_choreo).sum()
         _clamped["max"] = _torch.maximum(_clamped["max"], rew.abs().max()) if "max" in _clamped else rew.abs().max()
+        obs = obs.apply(_sanitize) if hasattr(obs, "apply") else _sanitize(obs)
         return obs, rew.clamp(-REWARD_CLAMP, REWARD_CLAMP), dones, extras
 
     env.step = _safe_step
@@ -356,11 +381,15 @@ def main():
                     terms.setdefault(key[len("Episode_Reward/"):], []).append(float(value.mean()))
         _orig_log(**kwargs)  # prints + tensorboard + clears ep_extras
         state["iteration"] = kwargs["it"]
-        n = int(_clamped["n"])
-        if n:
+        n, n_obs = int(_clamped["n"]), int(_clamped["obs"])
+        if n or n_obs:
+            src = f", {int(_clamped['in_choreo'])} in choreography envs" if _choreo_term is not None else ""
             print(f"[mjlab_train] it {kwargs['it']}: {n} step rewards clamped to +-{REWARD_CLAMP} "
-                  f"(largest {float(_clamped['max']):.3g})", flush=True)
+                  f"(largest {float(_clamped.get('max', 0)):.3g}{src}); "
+                  f"{n_obs} obs values sanitized", flush=True)
         _clamped["n"] = 0
+        _clamped["obs"] = 0
+        _clamped["in_choreo"] = 0
         _clamped.pop("max", None)
         state["noise_std"] = float(kwargs["action_std"].mean().item())
         state["reward_terms"] = {k: sum(v) / len(v) for k, v in terms.items()}
