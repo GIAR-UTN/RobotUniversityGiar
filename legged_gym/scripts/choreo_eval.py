@@ -13,6 +13,9 @@ _comment for the timing):
                                        new value (0.8 s mean, within 25 %)
   tq   peak torque, % of the motor's limit
   tilt mean sole tilt while on the ground, degrees
+  slip mean horizontal speed of a foot while it is on the ground, m/s
+  land mean ground force when a foot lands, N (the robot weighs ~35 kg:
+       standing still each foot carries ~170 N)
 A case that falls is marked FELL and scored no further.
 
 usage:
@@ -21,7 +24,7 @@ usage:
       name=path/to/policy.onnx [name=path ...]
 The first policy is the baseline. Any case another policy does worse on is
 flagged (xy/wz error up >20 % and >0.03, a new fall, t up >0.5 s,
-sole tilt up >3 deg).
+sole tilt up >3 deg, slip up >25 % and >0.02 m/s, landing force up >20 %).
 """
 from __future__ import annotations
 
@@ -76,7 +79,8 @@ def run_policy(onnx_path: str, split: str, dur_scale: float = 1.0, reps: int = 3
     n_steps = int(max(total) / env.step_dt) + 2
     obs, _ = env.reset()
     fell = np.zeros(n, dtype=bool)
-    log = []  # per sim step: [n, 14]
+    log = []  # per sim step: [n, 18]
+    was_on = torch.ones(n, 2, dtype=torch.bool)   # standing at reset: not a landing
     for k in range(n_steps):
         o = obs["actor"].numpy().astype(np.float32)
         a = np.concatenate([sess.run(None, {iname: o[i:i + 1]})[0] for i in range(n)])
@@ -90,6 +94,13 @@ def run_policy(onnx_path: str, split: str, dur_scale: float = 1.0, reps: int = 3
         tilt = torch.rad2deg(torch.asin(g[:, :2].norm(dim=-1).clamp(max=1.0))).view(n, 2)
         on = (contact.data.found > 0).float()
         tilt_on = (tilt * on).sum(-1) / on.sum(-1).clamp(min=1)
+        fv = rob.data.body_link_lin_vel_w[:, feet, :2].norm(dim=-1)            # [n, 2]
+        slip = torch.where(on.sum(-1) > 0, (fv * on).sum(-1) / on.sum(-1).clamp(min=1), torch.nan)
+        fz = contact.data.force.norm(dim=-1)                                    # [n, 2]
+        new = (on > 0) & ~was_on
+        land = (fz * new).sum(-1)
+        land = torch.where(land > 0, land, torch.nan)
+        was_on = on > 0
         tqf = rob.data.actuator_force.abs().numpy() / lim
         tq = tqf.max(-1)
         tq_mean = tqf.mean(-1)
@@ -99,11 +110,11 @@ def run_policy(onnx_path: str, split: str, dur_scale: float = 1.0, reps: int = 3
             term.case_id.numpy(), term.step_id.numpy(), term.step_time.numpy(),
             v[:, 0].numpy(), v[:, 1].numpy(), w.numpy(), z.numpy(),
             cmd[:, 0].numpy(), cmd[:, 1].numpy(), cmd[:, 2].numpy(), cmd[:, 3].numpy(),
-            tq, tilt_on.numpy(), fell.copy(), acc, tq_mean]))
+            tq, tilt_on.numpy(), fell.copy(), acc, tq_mean, slip.numpy(), land.numpy()]))
         if fell.all():
             break
     env.close()
-    return cases, np.stack(log)  # [T, n, 16]
+    return cases, np.stack(log)  # [T, n, 18]
 
 
 def score(cases, L, dur_scale=1.0):
@@ -117,7 +128,7 @@ def score(cases, L, dur_scale=1.0):
     out = {}
     for name, rs in runs.items():
         agg = {}
-        for k in ("xy", "wz", "h", "t", "tq", "tilt", "acc", "tqm", "eff", "radius"):
+        for k in ("xy", "wz", "h", "t", "tq", "tilt", "acc", "tqm", "eff", "radius", "slip", "land"):
             v = [r[k] for r in rs if r[k] is not None and r[k] != float("inf")]
             agg[k] = float(np.mean(v)) if v else None
         agg["fell"] = any(r["fell"] for r in rs)
@@ -173,7 +184,9 @@ def _score_env(c, rec, dur_scale):
                 xy=float(np.hypot(settled[:, 3] - settled[:, 7], settled[:, 4] - settled[:, 8]).mean()) if len(settled) else None,
                 wz=float(np.abs(settled[:, 5] - settled[:, 9]).mean()) if len(settled) else None,
                 h=float(np.abs(settled[:, 6] - settled[:, 10]).mean()) if len(settled) else None,
-                t=t_cmd, tq=float(r[:, 11].max()), tilt=float(r[:, 12].mean())))
+                t=t_cmd, tq=float(r[:, 11].max()), tilt=float(r[:, 12].mean()),
+                # José (2026-12-05): feet that do not slip and do not stamp.
+                slip=_nanmean(r[:, 16]), land=_nanmean(r[:, 17])))
             prev = target
         good = [s for s in steps if s and s["xy"] is not None]
         mean = lambda key: float(np.mean([s[key] for s in good])) if good else None  # noqa: E731
@@ -184,7 +197,13 @@ def _score_env(c, rec, dur_scale):
                               acc=anym("acc"), tqm=anym("tqm"), eff=anym("eff"), radius=anym("radius"),
                               t=float(np.mean(ts)) if ts else None,
                               tq=max((s["tq"] for s in steps if s), default=None), tilt=mean("tilt"),
+                              slip=anym("slip"), land=anym("land"),
                               tags=c.get("tags", []), steps=steps)
+
+
+def _nanmean(x):
+    x = x[np.isfinite(x)]
+    return float(x.mean()) if len(x) else None
 
 
 def worse(base, cand):
@@ -211,6 +230,11 @@ def worse(base, cand):
         why.append(f"turn radius {base['radius']:.2f}->{cand['radius']:.2f}m")
     if base["tilt"] is not None and cand["tilt"] is not None and cand["tilt"] - base["tilt"] > 3.0:
         why.append(f"tilt {base['tilt']:.0f}->{cand['tilt']:.0f}deg")
+    if base.get("slip") is not None and cand.get("slip") is not None \
+            and cand["slip"] > base["slip"] * 1.25 and cand["slip"] - base["slip"] > 0.02:
+        why.append(f"slip {base['slip']:.2f}->{cand['slip']:.2f}m/s")
+    if base.get("land") and cand.get("land") and cand["land"] > base["land"] * 1.2:
+        why.append(f"landing {base['land']:.0f}->{cand['land']:.0f}N")
     return why
 
 
@@ -272,7 +296,7 @@ def report(a, res):
           f" transition window; t: s to reach the command; eff: share of the change reached in the"
           f" window per mean torque share (higher = more change for less motor); acc: RMS joint"
           f" acceleration in the window; tq: peak % of motor limit; r: turning radius m on pure"
-          f" turns (0 = in place); tilt: sole deg)")
+          f" turns (0 = in place); tilt: sole deg; slip: stance-foot speed m/s; land: landing force N)")
     for case in res[names[0]]:
         print(f"\n{case}  [{', '.join(res[names[0]][case]['tags'])}]")
         for nm in names:
@@ -280,13 +304,14 @@ def report(a, res):
             flag = "" if nm == names[0] else ("  <-- " + "; ".join(worse(res[names[0]][case], r)) if worse(res[names[0]][case], r) else "")
             print(f"  {nm:22s} {('FELL%d/%d ' % (round(r['fell_rate'] * a.reps), a.reps)) if r['fell'] else '         '}xy {f(r['xy'])}  wz {f(r['wz'])}  h {f(r['h'], 3)}"
                   f"  t {f(r['t'], 1)}  eff {f(r['eff'], 1)}  acc {f(r['acc'], 0)}  tq {f(r['tq'] and 100 * r['tq'], 0)}%"
-                  f"  r {f(r['radius'])}  tilt {f(r['tilt'], 1)}{flag}")
+                  f"  r {f(r['radius'])}  tilt {f(r['tilt'], 1)}  slip {f(r.get('slip'))}  land {f(r.get('land'), 0)}{flag}")
             if a.steps:
                 for j, s in enumerate(r["steps"]):
                     if s:
                         print(f"      step {j}: xy {f(s['xy'])} wz {f(s['wz'])} h {f(s['h'], 3)} t {f(s['t'], 1)}"
                               f" reached {f(s['reached'])} eff {f(s['eff'], 1)} acc {f(s['acc'], 0)}"
-                              f" tq {100 * s['tq']:.0f}% r {f(s['radius'])} tilt {s['tilt']:.1f}")
+                              f" tq {100 * s['tq']:.0f}% r {f(s['radius'])} tilt {s['tilt']:.1f}"
+                              f" slip {f(s.get('slip'))} land {f(s.get('land'), 0)}")
     for nm in names[1:]:
         bad = [c for c in res[nm] if worse(res[names[0]][c], res[nm][c])]
         print(f"\n{nm} vs {names[0]}: {len(bad)} case(s) worse" + (": " + ", ".join(bad) if bad else ""))

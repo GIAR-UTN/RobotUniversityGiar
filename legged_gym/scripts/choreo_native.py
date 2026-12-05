@@ -128,12 +128,14 @@ class NativeChoreo:
         self.last_action = np.zeros((n_envs, len(names)))
         self.hist = None
         self.fell = np.zeros(n_envs, bool)
+        self.was_on = np.zeros((n_envs, len(self.feet)), bool)
         torch.set_num_threads(1)
         self.reset()
 
     def reset(self):
         """Back to the very same start: every policy compared on one
         NativeChoreo sees identical friction, COM offsets and start poses."""
+        self.was_on[:] = True   # standing at reset: not a landing
         for i, (m, d) in enumerate(zip(self.models, self.datas)):
             mujoco.mj_resetData(m, d)
             d.qpos[:], d.qvel[:] = self.q0[i], self.v0[i]
@@ -220,24 +222,40 @@ class NativeChoreo:
 
     # -- metrics row (same columns as choreo_eval.run_policy) ---------------
     def record(self, cmd):
-        rows = np.zeros((self.n, 16))
+        rows = np.zeros((self.n, 18))
         vel = np.zeros(6)
+        fvel = np.zeros(6)
+        cf = np.zeros(6)
         for i, d in enumerate(self.datas):
             m = self.models[i]
             mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_BODY, self.root, vel, 1)
-            tilt_sum, n_on = 0.0, 0
-            for b in self.feet:
-                on = any(m.geom_bodyid[c.geom1] == b or m.geom_bodyid[c.geom2] == b for c in d.contact[:d.ncon]
-                         if m.geom_bodyid[c.geom1] == 0 or m.geom_bodyid[c.geom2] == 0
-                         or m.body_rootid[m.geom_bodyid[c.geom1]] != m.body_rootid[m.geom_bodyid[c.geom2]])
+            tilt_sum, n_on, slip_sum, landing = 0.0, 0, 0.0, 0.0
+            for fi, b in enumerate(self.feet):
+                force = 0.0
+                on = False
+                for ci, c in enumerate(d.contact[:d.ncon]):
+                    b1, b2 = m.geom_bodyid[c.geom1], m.geom_bodyid[c.geom2]
+                    if b not in (b1, b2):
+                        continue
+                    if not (b1 == 0 or b2 == 0 or m.body_rootid[b1] != m.body_rootid[b2]):
+                        continue   # self-contact
+                    on = True
+                    mujoco.mj_contactForce(m, d, ci, cf)
+                    force += abs(cf[0])
                 if on:
                     gz = _quat_rotate_inv(d.xquat[b], np.array([0.0, 0.0, -1.0]))
                     tilt_sum += np.degrees(np.arcsin(min(1.0, np.hypot(gz[0], gz[1]))))
+                    mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_BODY, b, fvel, 0)
+                    slip_sum += np.hypot(fvel[3], fvel[4])
                     n_on += 1
+                    if not self.was_on[i, fi]:
+                        landing += force
+                self.was_on[i, fi] = on
             f = np.abs(d.actuator_force[self.ctrl_ids]) / self.lim
             acc = np.sqrt(np.mean(d.qacc[self.dadr] ** 2))
             rows[i] = [self.case_of[i], self.step_id[i], self.step_time[i], vel[3], vel[4], vel[2], d.qpos[2],
-                       *cmd[i, :4], f.max(), tilt_sum / max(n_on, 1), self.fell[i], acc, f.mean()]
+                       *cmd[i, :4], f.max(), tilt_sum / max(n_on, 1), self.fell[i], acc, f.mean(),
+                       slip_sum / n_on if n_on else np.nan, landing if landing > 0 else np.nan]
         return rows
 
 
