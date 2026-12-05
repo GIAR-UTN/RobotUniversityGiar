@@ -1,0 +1,74 @@
+"""Choreography command (mjlab_tasks/velocity/choreography.py): cases load,
+eval mode plays case i on env i from step 0 and advances after each step's
+duration, and train mode honours rel_choreo_envs. Needs SIMULATOR=mjlab."""
+import os
+
+import pytest
+
+pytest.importorskip("mjlab")
+os.environ.setdefault("SIMULATOR", "mjlab")
+
+import torch  # noqa: E402
+
+import mjlab_tasks  # noqa: F401,E402
+from mjlab.envs import ManagerBasedRlEnv  # noqa: E402
+from mjlab.tasks.registry import load_env_cfg  # noqa: E402
+from mjlab_tasks.velocity.choreography import DEFAULT_STEP_S, load_cases  # noqa: E402
+
+
+def test_cases_are_well_formed():
+    for split in ("train", "validation"):
+        cases = load_cases(split)
+        assert cases
+        for c in cases:
+            for s in c["steps"]:
+                assert len(s["cmd"]) == 4
+                assert 0.4 <= s["cmd"][3] <= 0.72
+                assert s.get("dur", DEFAULT_STEP_S) >= 3.0, f"{c['name']}: steps under 3 s only teach the transition"
+    names = [c["name"] for c in load_cases("all")]
+    assert len(names) == len(set(names))
+
+
+def _env(**twist):
+    cfg = load_env_cfg("Rugiar-G1Edu-Hands", play=True)
+    cases = load_cases(twist.get("choreo_split", "validation"))
+    cfg.scene.num_envs = len(cases)
+    for k, v in twist.items():
+        setattr(cfg.commands["twist"], k, v)
+    return ManagerBasedRlEnv(cfg=cfg, device="cpu"), cases
+
+
+def test_eval_mode_plays_each_case_in_order():
+    env, cases = _env(choreo_eval=True, choreo_split="validation")
+    try:
+        env.reset()
+        term = env.command_manager.get_term("twist")
+        assert term.case_id.tolist() == list(range(len(cases)))
+        first = cases[0]["steps"]
+        assert torch.allclose(term.command[0, :4], torch.tensor(first[0]["cmd"], dtype=torch.float32))
+        # Advance the command timers directly (no physics: a robot driven
+        # by zero actions falls and resets, which would restart the case).
+        term.compute(float(first[0].get("dur", DEFAULT_STEP_S)) + 0.01)
+        assert int(term.step_id[0]) == 1
+        assert torch.allclose(term.command[0, :4], torch.tensor(first[1]["cmd"], dtype=torch.float32))
+        last = len(first) - 1
+        for _ in range(last + 2):  # past the end: eval mode holds the last step
+            term.compute(10.0)
+        assert int(term.step_id[0]) == last
+    finally:
+        env.close()
+
+
+def test_train_mode_off_by_default_and_on_when_asked():
+    env, _ = _env()
+    try:
+        env.reset()
+        assert not env.command_manager.get_term("twist").in_choreo.any()
+    finally:
+        env.close()
+    env, _ = _env(rel_choreo_envs=1.0, choreo_split="train")
+    try:
+        env.reset()
+        assert env.command_manager.get_term("twist").in_choreo.all()
+    finally:
+        env.close()

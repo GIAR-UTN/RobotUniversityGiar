@@ -115,6 +115,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="reference-motion .npz to train against — repo-root-relative or "
                              "absolute. REQUIRED for a tracking task (its registered command "
                              "term has no default clip)")
+    parser.add_argument('--choreo', type=float, default=None,
+                        help="share of episodes (0..1) that play choreographies.json's train cases")
+    parser.add_argument('--choreo_dur_scale', type=str, default=None,
+                        help="'lo,hi': each case's step durations times a factor in [lo, hi], e.g. '0.6,1.0'")
+    parser.add_argument('--choreo_weights', type=str, default=None,
+                        help="per-tag case weights, e.g. 'lateral=3,crouch=2,cut=2'")
     parser.add_argument('--device', type=str, default='cpu',
                         help="torch/mujoco device for both the env and the runner ('cpu', 'cuda:0')")
     parser.add_argument('--from_checkpoint', type=str, default=None,
@@ -213,6 +219,24 @@ def main():
     # mjlab's rewards are a plain dict of name -> RewardTermCfg(weight=...),
     # NOT Genesis's env_cfg.rewards.scales class attributes. Applied before
     # ManagerBasedRlEnv(), since RewardManager reads weights at construction.
+    # Choreographies (mjlab_tasks/velocity/choreography.py): share of episodes
+    # that play scripted train cases, and per-tag weights for which cases.
+    if cli.choreo is not None or cli.choreo_weights or cli.choreo_dur_scale:
+        twist = env_cfg.commands.get("twist")
+        if twist is None or not hasattr(twist, "rel_choreo_envs"):
+            parser.error(f"task '{cli.task}' has no choreography command")
+        if cli.choreo is not None:
+            twist.rel_choreo_envs = cli.choreo
+        if cli.choreo_dur_scale:
+            lo, hi = (float(x) for x in cli.choreo_dur_scale.split(","))
+            twist.choreo_dur_scale = (lo, hi)
+        for item in (cli.choreo_weights or "").split(","):
+            if item.strip():
+                tag, w = item.split("=")
+                twist.choreo_tag_weights[tag.strip()] = float(w)
+        print(f"[mjlab_train] choreo share={twist.rel_choreo_envs} tag weights={twist.choreo_tag_weights} "
+              f"step duration x{twist.choreo_dur_scale}")
+
     for name, value in (cli.reward_scale or []):
         if name not in env_cfg.rewards:
             parser.error(f"unknown reward term '{name}' for mjlab task '{cli.task}' — "

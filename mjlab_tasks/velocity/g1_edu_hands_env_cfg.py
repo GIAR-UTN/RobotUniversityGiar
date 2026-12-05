@@ -57,7 +57,7 @@ from mjlab.utils.spec_config import CollisionCfg
 from ..assets.g1_revo2 import ACTUATED_HAND_JOINTS, get_spec as get_g1_revo2_spec
 from . import mdp
 from .g1_edu_height_env_cfg import LEAPP_HOME_POSE
-from .grip_command import UniformVelocityHeightGripCommandCfg
+from .choreography import ChoreographyCommandCfg
 
 HISTORY = 5
 JOINT_VEL_SCALE = 0.1
@@ -173,7 +173,7 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     act.scale = ACTION_SCALE
     act.use_default_offset = True
 
-    cfg.commands["twist"] = UniformVelocityHeightGripCommandCfg(
+    cfg.commands["twist"] = ChoreographyCommandCfg(
         entity_name="robot",
         resampling_time_range=(7.5, 10.0),
         rel_standing_envs=0.10,
@@ -204,6 +204,9 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         # v5: v4's standing right turn dropped to 0.65 of 1.0 rad/s.
         rel_turn_envs=0.15,
         turn_rate_range=(0.4, 1.0),
+        # Choreographies (choreography.py, choreographies.json): off by
+        # default; a round turns them on with --choreo / --choreo_weights.
+        rel_choreo_envs=0.0,
     )
     # mjlab's stock G1 velocity curriculum sets lin_vel_x (-1, 1) and
     # ang_vel_z (-0.5, 0.5) at step 0 (then up to 3 m/s), silently overriding
