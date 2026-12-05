@@ -1,10 +1,10 @@
 {
  "base_name": "g1edu_hands_v6",
  "major": 6,
- "minor": 6,
- "head": "policies/g1edu_hands_v6_6/train_checkpoint.pt",
- "head_onnx": "policies/g1edu_hands_v6_6/checkpoint.onnx",
- "head_name": "g1edu_hands_v6_6",
+ "minor": 7,
+ "head": "policies/g1edu_hands_v6_7/train_checkpoint.pt",
+ "head_onnx": "policies/g1edu_hands_v6_7/checkpoint.onnx",
+ "head_name": "g1edu_hands_v6_7",
  "blocks": [
   {
    "version": "6.1",
@@ -111,7 +111,23 @@
    "episode_length": 1000.0,
    "minutes": 11.2,
    "from": "g1edu_hands_v6_5"
+  },
+  {
+   "version": "6.7",
+   "name": "hands_v6_7",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_sidestep_then_turn",
+    "val_grip_and_turn",
+    "val_fast_turns_reverse"
+   ],
+   "iterations": 100,
+   "reward": 117.40713018417358,
+   "episode_length": 995.47,
+   "minutes": 11.7,
+   "from": "g1edu_hands_v6_6"
   }
  ],
- "seed": 106
+ "seed": 107
 }
