@@ -1,10 +1,10 @@
 {
  "base_name": "g1edu_hands_v6",
  "major": 6,
- "minor": 2,
- "head": "policies/g1edu_hands_v6_2/train_checkpoint.pt",
- "head_onnx": "policies/g1edu_hands_v6_2/checkpoint.onnx",
- "head_name": "g1edu_hands_v6_2",
+ "minor": 5,
+ "head": "policies/g1edu_hands_v6_5/train_checkpoint.pt",
+ "head_onnx": "policies/g1edu_hands_v6_5/checkpoint.onnx",
+ "head_name": "g1edu_hands_v6_5",
  "blocks": [
   {
    "version": "6.1",
@@ -39,7 +39,63 @@
    "episode_length": 1000.0,
    "minutes": 11.0,
    "from": "g1edu_hands_v6_1"
+  },
+  {
+   "version": "6.3",
+   "name": "hands_v6_3",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_crouch_patrol",
+    "val_reverse_turn",
+    "val_grip_and_turn",
+    "val_crouch_reverse_sidestep",
+    "val_fast_turns_reverse"
+   ],
+   "iterations": 150,
+   "reward": 121.72619255065918,
+   "episode_length": 1000.0,
+   "minutes": 10.9,
+   "from": "g1edu_hands_v6_2"
+  },
+  {
+   "version": "6.4",
+   "name": "hands_v6_4",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_crouch_patrol",
+    "val_reverse_turn",
+    "val_lateral_crouch_transitions",
+    "val_grip_and_turn",
+    "val_crouch_reverse_sidestep",
+    "val_fast_turns_reverse"
+   ],
+   "iterations": 150,
+   "reward": 121.85405509948731,
+   "episode_length": 1000.0,
+   "minutes": 10.9,
+   "from": "g1edu_hands_v6_3"
+  },
+  {
+   "version": "6.5",
+   "name": "hands_v6_5",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_sidestep_then_turn",
+    "val_crouch_patrol",
+    "val_speed_changes",
+    "val_grip_and_turn",
+    "val_crouch_reverse_sidestep",
+    "val_cut_side_step"
+   ],
+   "iterations": 150,
+   "reward": 119.6011483001709,
+   "episode_length": 1000.0,
+   "minutes": 10.9,
+   "from": "g1edu_hands_v6_4"
   }
  ],
- "seed": 102
+ "seed": 105
 }
