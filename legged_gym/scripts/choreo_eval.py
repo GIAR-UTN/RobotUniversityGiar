@@ -219,15 +219,32 @@ def main():
     ap.add_argument("--split", default="validation", choices=("validation", "train", "all"))
     ap.add_argument("--dur_scale", type=float, default=1.0,
                     help="play every step this many times its duration (e.g. 0.6 = 40 %% faster)")
-    ap.add_argument("--reps", type=int, default=3, help="runs per case, averaged")
+    ap.add_argument("--reps", type=int, default=4, help="runs per case, averaged")
+    ap.add_argument("--workers", type=int, default=6, help="parallel processes (M1 Pro: 8 performance cores)")
     ap.add_argument("--steps", action="store_true", help="also print every step")
     ap.add_argument("--json", help="write all scores here")
     a = ap.parse_args()
+    # mjlab runs on the CPU here (mujoco_warp needs CUDA; nothing runs our
+    # MJCF on the Mac's Metal GPU, and the policy is only 1-2 % of the time),
+    # so the speed-up is parallel processes: one per (policy, repetition).
+    # Measured on the M1 Pro: 6 processes ~1.8x one process's best batch.
+    import concurrent.futures as cf
+    import multiprocessing as mp
+    jobs = [(spec.split("=", 1), r) for spec in a.policies for r in range(a.reps)]
+    workers = max(1, min(a.workers, len(jobs)))
+    parts = {}
+    with cf.ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn")) as ex:
+        futs = {ex.submit(run_policy, path, a.split, a.dur_scale, 1): name for (name, path), _ in jobs}
+        for fu in cf.as_completed(futs):
+            cases, L = fu.result()
+            parts.setdefault(futs[fu], []).append(L)
     res = {}
     for spec in a.policies:
-        name, path = spec.split("=", 1)
-        cases, L = run_policy(path, a.split, a.dur_scale, a.reps)
-        res[name] = score(cases, L, a.dur_scale)
+        name = spec.split("=", 1)[0]
+        Ls = parts[name]
+        T = max(x.shape[0] for x in Ls)   # pad runs that stopped early (all fell) with their last row
+        Ls = [np.concatenate([x, np.repeat(x[-1:], T - x.shape[0], 0)]) for x in Ls]
+        res[name] = score(cases, np.concatenate(Ls, axis=1), a.dur_scale)
     names = list(res)
     f = lambda x, p=2: "  -  " if x is None else (f"{x:.{p}f}" if x != float("inf") else " nunca")  # noqa: E731
     print(f"\nsplit: {a.split}  steps x{a.dur_scale}   (xy m/s, wz rad/s, h m: mean error after the"
