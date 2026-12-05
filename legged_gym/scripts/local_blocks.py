@@ -9,10 +9,13 @@ Each block:
   1. trains with mjlab_train.py --native_physics (native MuJoCo on the CPU
      cores, ~11x mujoco_warp's CPU backend, same rewards/obs/DR) and the
      policy on the Apple GPU (--policy_device mps);
-  2. is gated on the validation choreographies (choreo_eval.py, native
-     engine) against the current head: a new fall, or more than MAX_WORSE
-     cases flagged worse, rejects the block, and the next block retries from
-     the last accepted one with another seed;
+  2. is gated twice: on the validation choreographies (choreo_eval.py,
+     native engine) against the current head -- a new fall, or more than
+     MAX_WORSE cases flagged worse, rejects it -- and on the skills table
+     (hands_skills_eval.py) against a fixed anchor policy -- a fall, a
+     commanded axis tracked more than SKILL_TOL worse, or peak torque more
+     than TORQUE_TOL above the anchor, rejects it. A rejected block is retried
+     from the last accepted one with another seed;
   3. if accepted, becomes policies/g1edu_hands_v<major>_<k>/ (checkpoint.onnx,
      train_checkpoint.pt, meta.json -- what the viewer's Refresh picks up) and
      the chain head: policies/g1edu_hands_chain/ + kaggle/chain_base.txt.
@@ -46,7 +49,8 @@ PY = sys.executable
 CHAIN = REPO / "policies" / "g1edu_hands_chain"
 CHAIN_BASE_TXT = REPO / "kaggle" / "chain_base.txt"
 TASK = "Rugiar-G1Edu-Hands"
-DEFAULT_EXTRA = "--choreo 0.6 --choreo_weights lateral=3,crouch=2,cut=2 --native_threads 5"
+# turn=2 (2026-12-05): every fine-tune so far lost turn tracking first.
+DEFAULT_EXTRA = "--choreo 0.6 --choreo_weights lateral=3,crouch=2,cut=2,turn=2 --native_threads 5"
 
 
 def sh(cmd, **kw):
@@ -67,6 +71,7 @@ def load_state():
     "head": "policies/g1edu_hands_v6/train_checkpoint.pt",
     "head_onnx": "policies/g1edu_hands_v6/checkpoint.onnx",
     "head_name": "g1edu_hands_v6", "blocks": [], "seed": 100,
+    "anchor_onnx": "policies/g1edu_hands_v6/checkpoint.onnx",
   }
 
 
@@ -76,6 +81,48 @@ def save_state(st):
 
 
 MAX_WORSE = 3
+# Skills gate vs a FIXED anchor (2026-12-05): a head-relative gate lets small
+# per-block losses add up -- the chain drifted from v6.8 (turn 1.0 rad/s ->
+# +0.85/-0.90 measured) to v6.11 (+0.64/-0.69) with every block passing, and
+# the Kaggle v7 round dropped the left turn to 0.41. The anchor only moves
+# when José promotes a policy (chain.json "anchor_onnx").
+SKILL_TOL = 0.10   # m/s or rad/s of extra tracking error on a commanded axis
+TORQUE_TOL = 0.15  # extra peak torque, share of the motor limit
+
+
+def skills(onnxs, out_json):
+  r = sh([PY, "legged_gym/scripts/hands_skills_eval.py", "--json", str(out_json)] + [str(o) for o in onnxs],
+         env=env(), capture_output=True, text=True)
+  if r.returncode != 0 or not Path(out_json).exists():
+    raise RuntimeError("skills eval failed: " + (r.stdout + r.stderr)[-400:])
+  return json.loads(Path(out_json).read_text())
+
+
+def skills_gate(st, onnx, work):
+  anchor = REPO / st["anchor_onnx"]
+  cache = work / f"skills_anchor_{st['anchor_onnx'].replace('/', '_')}.json"
+  if not cache.exists():
+    skills([anchor], cache)
+  a_rows = list(json.loads(cache.read_text()).values())[0]
+  try:
+    c_rows = list(skills([onnx], work / f"{Path(onnx).parent.name}_skills.json").values())[0]
+  except RuntimeError as e:
+    return False, str(e), []
+  bad = []
+  for a, c in zip(a_rows, c_rows):
+    if c["fell"] and not a["fell"]:
+      bad.append(f"{c['name']}: fell")
+      continue
+    for ax in ("vx", "vy", "wz"):
+      if abs(c["cmd"][ax]) < 1e-6:
+        continue
+      ea, ec = abs(a[ax] - c["cmd"][ax]), abs(c[ax] - c["cmd"][ax])
+      if ec > ea + SKILL_TOL:
+        bad.append(f"{c['name']}: {ax} {a[ax]:+.2f}->{c[ax]:+.2f}")
+    if c["torque"] > a["torque"] + TORQUE_TOL:
+      bad.append(f"{c['name']}: torque {a['torque']*100:.0f}->{c['torque']*100:.0f}%")
+  name = Path(st["anchor_onnx"]).parent.name
+  return (not bad), ("ok" if not bad else f"skills worse than anchor {name}: " + "; ".join(bad)), bad
 
 
 def gate(st, onnx, out_json):
@@ -163,9 +210,12 @@ def run_block(st, args):
   r = json.loads(res.read_text())
   p = json.loads(prog.read_text()) if prog.exists() else {}
   ok, why, worse = gate(st, r["policy_path"], work / f"{name}_choreo.json")
+  skill_bad = []
+  if ok:
+    ok, why, skill_bad = skills_gate(st, r["policy_path"], work)
   info = {
     "version": f"{st['major']}.{k}", "name": name, "accepted": ok, "why": why,
-    "worse_cases": worse, "iterations": r["iterations_done"],
+    "worse_cases": worse, "skills_worse": skill_bad, "iterations": r["iterations_done"],
     "reward": p.get("reward"), "episode_length": p.get("episode_length"),
     "minutes": round((time.time() - t0) / 60, 1), "from": st["head_name"],
   }
@@ -184,7 +234,8 @@ def run_block(st, args):
                     f"the CPU, policy on {args.policy_device}, {args.num_envs} envs, "
                     f"{args.minutes:g} min, Adam resumed)"),
     "note": (f"Chain block v{info['version']} on top of {st['head_name']}. Gate: no new falls "
-             f"and at most {MAX_WORSE} cases worse vs {st['head_name']}; cases flagged worse: "
+             f"and at most {MAX_WORSE} cases worse vs {st['head_name']}, skills table within "
+             f"{SKILL_TOL} of anchor {Path(st['anchor_onnx']).parent.name}; cases flagged worse: "
              f"{', '.join(worse) or 'none'}. Training reward {info['reward']}, episode length "
              f"{info['episode_length']}. Sim only."),
   }
@@ -225,6 +276,7 @@ def main():
   args = ap.parse_args()
 
   st = load_state()
+  st.setdefault("anchor_onnx", st["head_onnx"])
   save_state(st)
   last_push = 0.0
   n = 0

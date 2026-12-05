@@ -2,9 +2,9 @@
  "base_name": "g1edu_hands_v6",
  "major": 6,
  "minor": 12,
- "head": "policies/g1edu_hands_v6_12/train_checkpoint.pt",
- "head_onnx": "policies/g1edu_hands_v6_12/checkpoint.onnx",
- "head_name": "g1edu_hands_v6_12",
+ "head": "policies/g1edu_hands_v6_8/train_checkpoint.pt",
+ "head_onnx": "policies/g1edu_hands_v6_8/checkpoint.onnx",
+ "head_name": "g1edu_hands_v6_8",
  "blocks": [
   {
    "version": "6.1",
@@ -217,5 +217,7 @@
    "from": "g1edu_hands_v6_11"
   }
  ],
- "seed": 113
+ "seed": 113,
+ "anchor_onnx": "policies/g1edu_hands_v6_8/checkpoint.onnx",
+ "rollback": "2026-12-05: head rolled back from v6.12 to v6.8 (v6.9-v6.12 lost turn tracking, 0.85->0.64 rad/s); skills gate vs anchor added"
 }

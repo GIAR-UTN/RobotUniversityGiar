@@ -4,10 +4,16 @@ the measured vx / vy / wz, height, hand closure and peak torque (% of the
 motor limit). Run before installing a policy, next to curve_watch.py and
 choreo_eval.py (José, 2026-12-04: no skill may be lost silently).
 
-usage: SIMULATOR=mjlab python legged_gym/scripts/hands_skills_eval.py a.onnx b.onnx ...
+usage: SIMULATOR=mjlab python legged_gym/scripts/hands_skills_eval.py [--json out.json] a.onnx b.onnx ...
+  --json writes, per policy, each skill's command and measurement (local_blocks.py
+  gates chain blocks on it).
 """
 import os, sys; R = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')); sys.path.append(R)
+import json
 import numpy as np, torch, onnxruntime as ort
+JSON_OUT=None
+if "--json" in sys.argv:
+    k=sys.argv.index("--json"); JSON_OUT=sys.argv[k+1]; del sys.argv[k:k+2]
 import mjlab_tasks
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.tasks.registry import load_env_cfg
@@ -49,4 +55,8 @@ for k,(name,*_) in enumerate(SK):
         _,fell,vx,vy,wz,z,cl,cr,tq=res[o][k]
         line+=(" | CAYÓ"+" "*35) if fell else f" | {vx:+.2f} {vy:+.2f} {wz:+.2f} {z:.2f} {cl:.2f}/{cr:.2f}  {tq*100:3.0f}%"
     print(line)
+if JSON_OUT:
+    out={o:[dict(name=sk[0],cmd=dict(vx=sk[1],vy=sk[2],wz=sk[3],z=sk[4]),fell=bool(r[1]),vx=float(r[2]),vy=float(r[3]),wz=float(r[4]),z=float(r[5]),torque=float(r[8]))
+             for sk,r in zip(SK,res[o])] for o in sys.argv[1:]}
+    open(JSON_OUT,"w").write(json.dumps(out,indent=1))
 env.close()
