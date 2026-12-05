@@ -12,7 +12,7 @@ import sys
 import time
 
 BRANCH = os.environ.get("RUGIAR_BRANCH", "g1edu-hands")
-MINUTES = float(os.environ.get("RUGIAR_MINUTES", "260"))
+MINUTES = float(os.environ.get("RUGIAR_MINUTES", "90"))
 NUM_ENVS = int(os.environ.get("RUGIAR_NUM_ENVS", "4096"))
 W = "/kaggle/working"
 REPO = "/kaggle/tmp/rugiar"
@@ -37,10 +37,13 @@ env = dict(os.environ, SIMULATOR="mjlab", PYTHONPATH="")
 # learn) on BOTH T4s via torchrun -- rsl-rl all-reduces the gradients, each
 # GPU simulates NUM_ENVS envs, so every iteration sees twice the experience.
 # New terms: feet_flat and leg_joint_comfort (v4 stood on the outer edge of
-# its soles with the ankle-roll joints past their stop).
-NAME = os.environ.get("RUGIAR_NAME", "hands_v6")
-BASE = os.environ.get("RUGIAR_BASE", "policies/g1edu_hands_v5/train_checkpoint.pt")
-EXTRA = os.environ.get("RUGIAR_EXTRA", "")
+# its soles with the ankle-roll joints past their stop). v6 stands flat.
+# v7: a short round on top of v6 with the choreographies (José, 2026-12-04:
+# sidestep, and forward/sidestep while crouched, plus the cut) -- 60% of the
+# episodes play scripted cases, weighted towards lateral/crouch/cut.
+NAME = os.environ.get("RUGIAR_NAME", "hands_v7")
+BASE = os.environ.get("RUGIAR_BASE", "policies/g1edu_hands_v6/train_checkpoint.pt")
+EXTRA = os.environ.get("RUGIAR_EXTRA", "--choreo 0.6 --choreo_weights lateral=3,crouch=2,cut=2")
 NGPU = int(subprocess.run("nvidia-smi -L | wc -l", shell=True, capture_output=True, text=True).stdout.strip() or 1)
 start = time.time()
 
