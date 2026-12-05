@@ -273,6 +273,14 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg.rewards["torque_saturation"] = RewardTermCfg(
         func=mdp.torque_saturation, weight=-0.5, params={"threshold": 0.8}
     )
+    # v7 (José, 2026-12-05: "agregale lo del torque hacia adelante"): v6
+    # peaks at 77% walking forward at 1.0 m/s and 69% crouched forward,
+    # under the 0.8 threshold above, so nothing pushed them down. A second,
+    # softer band from 60%: the other skills sit at 40-65%, so it mostly
+    # bites forward walking and speed changes (93% peak in validation).
+    cfg.rewards["torque_load_soft"] = RewardTermCfg(
+        func=mdp.torque_saturation, weight=-1.0, params={"threshold": 0.6}
+    )
     cfg.rewards["joint_torques_l2"] = RewardTermCfg(func=mjlab_mdp.joint_torques_l2, weight=-1e-5)
     cfg.rewards["joint_acc_l2"] = RewardTermCfg(func=mjlab_mdp.joint_acc_l2, weight=-2.5e-7)
 
