@@ -1,0 +1,1829 @@
+{
+ "_comment": "Command choreographies for Rugiar-G1Edu-Hands (Jos\u00e9, 2026-12-04). Each case is a fixed sequence of steps, like a QA case. 'train' cases are played by a share of the training envs (ChoreographyCommand, choreography.py). 'validation' cases are never trained on: legged_gym/scripts/choreo_eval.py plays them on every candidate policy, and a policy is installed only if no case got worse. Step: cmd = [vx m/s, vy m/s, wz rad/s, pelvis height m], grip = [left, right] closure 0..1 (default open), dur = seconds (default 4). Timing: v5 needs ~0.3 s to reverse a turn, ~0.8 s to reverse a sidestep, ~1.0-1.2 s to start, stop or go from forward to back, and ~0.9 s to crouch or stand. Each step must last at least the transition into it plus 1.5 s to stabilize (choreography.min_step_s, checked by tests/test_choreography.py), so a turn reversal may take 2 s but a stop needs 2.7 s. Cases tagged 'fast' use those minimums to push quicker transitions (Jos\u00e9, 2026-12-05). The evaluator ignores the first min(1.5 s, 40%) of each step and reports that transition separately, as time-to-command.",
+ "train": [
+  {
+   "name": "sidestep_ladder",
+   "tags": [
+    "lateral"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      0.2,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0.4,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      -0.2,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      -0.4,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "sidestep_reversal",
+   "tags": [
+    "lateral"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0.4,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      -0.4,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0.3,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      -0.3,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "crouch_forward",
+   "tags": [
+    "crouch",
+    "forward"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0.4,
+      0,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0.8,
+      0,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "crouch_sidestep",
+   "tags": [
+    "crouch",
+    "lateral"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.45
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      0.3,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      -0.3,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0.2,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      -0.2,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "crouch_walk_mix",
+   "tags": [
+    "crouch",
+    "forward",
+    "lateral"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.5,
+      0,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0.4,
+      0.2,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0.3,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0.4,
+      -0.2,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "forward_ramp",
+   "tags": [
+    "forward"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.3,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.6,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      1.0,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.5,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "reverse",
+   "tags": [
+    "reverse"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      -0.3,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      -0.6,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0.5,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      -0.5,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 5
+    }
+   ]
+  },
+  {
+   "name": "turn_reversal",
+   "tags": [
+    "turn"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0.6,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      -0.6,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      1.0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      -1.0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "walk_and_turn",
+   "tags": [
+    "turn",
+    "forward"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.5,
+      0,
+      0.5,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.5,
+      0,
+      -0.5,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.8,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "crouch_turn",
+   "tags": [
+    "crouch",
+    "turn"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.45
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0.8,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      -0.8,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0.5,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.45
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "crouch_reverse",
+   "tags": [
+    "crouch",
+    "reverse"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      -0.4,
+      0,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0.5,
+      0,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      -0.5,
+      0,
+      0,
+      0.45
+     ],
+     "dur": 5
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.45
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "crouch_on_the_move",
+   "tags": [
+    "crouch",
+    "forward",
+    "lateral"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.6,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.6,
+      0,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0.6,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0.3,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0.3,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "grip_while_walking",
+   "tags": [
+    "grip",
+    "forward",
+    "lateral"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.5,
+      0,
+      0,
+      0.72
+     ],
+     "grip": [
+      1,
+      1
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0.3,
+      0,
+      0.72
+     ],
+     "grip": [
+      1,
+      0
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.45
+     ],
+     "grip": [
+      0,
+      1
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "grip": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "start_stop",
+   "tags": [
+    "start_stop",
+    "forward",
+    "reverse",
+    "lateral"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      1.0,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      -0.5,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      0.4,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "diagonals",
+   "tags": [
+    "forward",
+    "reverse",
+    "lateral"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.5,
+      0.3,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.5,
+      -0.3,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      -0.4,
+      0.3,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      -0.4,
+      -0.3,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "still_grip",
+   "tags": [
+    "grip",
+    "crouch"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "grip": [
+      1,
+      1
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "grip": [
+      0.5,
+      0
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.45
+     ],
+     "grip": [
+      1,
+      1
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.45
+     ],
+     "grip": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "cut_left",
+   "tags": [
+    "cut",
+    "crouch",
+    "turn",
+    "forward"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.8,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.4,
+      0,
+      0.8,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      1.1,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "cut_right",
+   "tags": [
+    "cut",
+    "crouch",
+    "turn",
+    "forward"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.8,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.4,
+      0,
+      -0.8,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      1.1,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "cut_zigzag",
+   "tags": [
+    "cut",
+    "crouch",
+    "turn",
+    "forward"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.9,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.4,
+      0,
+      0.8,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      1.0,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.4,
+      0,
+      -0.8,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      1.1,
+      0,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "cut_from_still",
+   "tags": [
+    "cut",
+    "crouch",
+    "turn",
+    "start_stop"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.5
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      1.0,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      1.0,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.5
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      -1.0,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      1.0,
+      0,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "reverse_turn",
+   "tags": [
+    "reverse",
+    "turn"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      -0.4,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 4
+    },
+    {
+     "cmd": [
+      -0.4,
+      0,
+      0.6,
+      0.72
+     ],
+     "dur": 4
+    },
+    {
+     "cmd": [
+      -0.4,
+      0,
+      -0.6,
+      0.72
+     ],
+     "dur": 4
+    },
+    {
+     "cmd": [
+      0.5,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 4
+    },
+    {
+     "cmd": [
+      -0.3,
+      0,
+      0.8,
+      0.72
+     ],
+     "dur": 4
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "crouch_reverse_turn",
+   "tags": [
+    "reverse",
+    "turn",
+    "crouch"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      -0.3,
+      0,
+      0,
+      0.45
+     ],
+     "dur": 4
+    },
+    {
+     "cmd": [
+      -0.3,
+      0,
+      0.6,
+      0.45
+     ],
+     "dur": 4
+    },
+    {
+     "cmd": [
+      -0.3,
+      0,
+      -0.6,
+      0.45
+     ],
+     "dur": 4
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "turn_reversal_fast",
+   "tags": [
+    "turn",
+    "fast"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0.8,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      -0.8,
+      0.72
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      1.0,
+      0.72
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      -1.0,
+      0.72
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0.6,
+      0.72
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "walk_turn_fast",
+   "tags": [
+    "turn",
+    "forward",
+    "fast"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.5,
+      0,
+      0.5,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0.5,
+      0,
+      -0.5,
+      0.72
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0.5,
+      0,
+      0.5,
+      0.72
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0.5,
+      0,
+      -0.5,
+      0.72
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "sidestep_fast",
+   "tags": [
+    "lateral",
+    "fast"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0.3,
+      0,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      -0.3,
+      0,
+      0.72
+     ],
+     "dur": 2.3
+    },
+    {
+     "cmd": [
+      0,
+      0.3,
+      0,
+      0.72
+     ],
+     "dur": 2.3
+    },
+    {
+     "cmd": [
+      0,
+      -0.4,
+      0,
+      0.72
+     ],
+     "dur": 2.3
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "crouch_turn_fast",
+   "tags": [
+    "crouch",
+    "turn",
+    "fast"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.45
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0.8,
+      0.45
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      -0.8,
+      0.45
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0.8,
+      0.45
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "reverse_fast",
+   "tags": [
+    "reverse",
+    "forward",
+    "fast"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.4,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      -0.4,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 2.5
+    },
+    {
+     "cmd": [
+      0.4,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 2.5
+    },
+    {
+     "cmd": [
+      -0.4,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 2.5
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  }
+ ],
+ "validation": [
+  {
+   "name": "val_sidestep_then_turn",
+   "tags": [
+    "lateral",
+    "turn"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      -0.35,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0.8,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0.35,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      -0.8,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "val_crouch_patrol",
+   "tags": [
+    "crouch",
+    "forward",
+    "turn",
+    "lateral"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.6,
+      0,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0.6,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0.6,
+      0,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      -0.25,
+      0,
+      0.45
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "val_reverse_turn",
+   "tags": [
+    "reverse",
+    "turn"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      -0.4,
+      0,
+      0.4,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      -0.4,
+      0,
+      -0.4,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "val_speed_changes",
+   "tags": [
+    "forward",
+    "start_stop",
+    "crouch"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.7,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.2,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.9,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.5
+     ]
+    }
+   ]
+  },
+  {
+   "name": "val_lateral_crouch_transitions",
+   "tags": [
+    "lateral",
+    "crouch"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0.3,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0.3,
+      0,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      -0.3,
+      0,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      -0.3,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "val_grip_and_turn",
+   "tags": [
+    "grip",
+    "turn",
+    "forward"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0,
+      0,
+      0.7,
+      0.72
+     ],
+     "grip": [
+      1,
+      1
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      -0.7,
+      0.72
+     ],
+     "grip": [
+      0,
+      0
+     ]
+    },
+    {
+     "cmd": [
+      0.4,
+      0,
+      0,
+      0.72
+     ],
+     "grip": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "val_crouch_reverse_sidestep",
+   "tags": [
+    "crouch",
+    "reverse",
+    "lateral"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      -0.3,
+      0,
+      0,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0.25,
+      0,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      -0.3,
+      0.2,
+      0,
+      0.5
+     ]
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  },
+  {
+   "name": "val_cut_side_step",
+   "tags": [
+    "cut",
+    "crouch",
+    "turn",
+    "lateral",
+    "forward"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      0.7,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.3,
+      0.25,
+      0.6,
+      0.48
+     ]
+    },
+    {
+     "cmd": [
+      1.0,
+      0,
+      0,
+      0.72
+     ]
+    },
+    {
+     "cmd": [
+      0.3,
+      -0.25,
+      -0.6,
+      0.48
+     ]
+    },
+    {
+     "cmd": [
+      1.0,
+      0,
+      0,
+      0.72
+     ]
+    }
+   ]
+  },
+  {
+   "name": "val_fast_turns_reverse",
+   "tags": [
+    "turn",
+    "reverse",
+    "fast"
+   ],
+   "steps": [
+    {
+     "cmd": [
+      -0.3,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      -0.3,
+      0,
+      0.7,
+      0.72
+     ],
+     "dur": 3
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      -0.9,
+      0.72
+     ],
+     "dur": 2.7
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0.9,
+      0.72
+     ],
+     "dur": 2
+    },
+    {
+     "cmd": [
+      0,
+      0,
+      0,
+      0.72
+     ],
+     "dur": 3
+    }
+   ]
+  }
+ ]
+}

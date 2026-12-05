@@ -1,0 +1,11 @@
+{
+ "task": "Rugiar-G1Edu-Hands",
+ "created_at": 1796446800.0,
+ "trained_via": "kaggle (kaggle/hands_expand_vs_scratch v9, 2x T4 via torchrun, 4096 envs per GPU, 260 min, run hands_v6)",
+ "simulator": "mjlab",
+ "category": "g1edu-mjlab-velocity",
+ "base_policy": "g1edu_hands_v5",
+ "iterations_done": 3170,
+ "reward_scales": {},
+ "note": "v6 task: feet_flat (-5, sole tilt while in contact), leg_joint_comfort (-0.25, legs away from their stops), physics_blowup termination, step rewards clamped to +-1 (3 clamped steps in the whole run). Feet: sole tilt standing 12.5 deg -> 0.3, walking 12-18 -> 4, sidestepping up to 20 -> 2.4. Skills vs v5: sidestep yaw drift -0.25 -> -0.06 rad/s, standing torque 39% -> 20%, sidestep torque 55/51% -> 45/40%, turns equal (+0.79/-0.82), crouched turn 0.66 -> 0.72. Choreography validation (native engine, 4 reps): sole tilt 10-16 deg -> 1-2 in every case, efficiency +10-40%, joint acc equal or lower; flagged: val_sidestep_then_turn time-to-command 0.7 -> 1.3 s, val_speed_changes peak torque 78 -> 93%, val_grip_and_turn wz error 0.16 -> 0.20. Higher torque walking forward 1.0 (66 -> 77%) and crouched forward (54 -> 69%): target for the next round. The training metric error_vel_yaw rose to 0.75 (v5 run ~0.1) but the scripted turns and choreography wz errors did not regress. train_checkpoint.pt is model_2853; the ONNX is the final iteration. Sim only."
+}

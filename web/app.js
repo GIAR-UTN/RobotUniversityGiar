@@ -58,6 +58,25 @@ const panel = $('#panel');
 const footer = $('#footer');
 const connDot = $('#conn-dot');
 const activeLabel = $('#active-label');
+function escapeHtml(v) {
+  return String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+activeLabel.addEventListener('click', async (e) => {
+  const span = e.target.closest('.policy-copy');
+  if (!span) return;
+  const name = span.dataset.name;
+  try {
+    await navigator.clipboard.writeText(name);
+  } catch {
+    // Non-secure context (page opened by LAN IP, not localhost): the
+    // Clipboard API is unavailable there, fall back to a hidden textarea.
+    const ta = document.createElement('textarea');
+    ta.value = name; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+  }
+  policyCopiedAt = performance.now();
+  span.insertAdjacentHTML('afterend', '<span class="copied-flash">copied ✓</span>');
+});
 const policyList = $('#policy-list');
 
 const chkPush = $('#chk-push');
@@ -84,6 +103,30 @@ const hudYaw = $('.hud-yaw');
 const speedLimitSlider = $('#speed-limit-slider');
 const speedLimitVal = $('#speed-limit-val');
 const speedLimitWarning = $('#speed-limit-warning');
+const heightCommandRow = $('#height-command-row');
+const heightSlider = $('#height-slider');
+const heightVal = $('#val-height');
+// Fourth command channel (target base height, m). null on tasks whose
+// command term has no height channel (every Genesis task, mjlab tracking,
+// and the plain velocity tasks) — the slider row stays hidden and
+// set_command is sent with the original three fields.
+let commandHeight = null;
+// Crouch/stand keys (keymap.json 'height' actions): a tap sets this target
+// to one end of the trained height range and frame() glides commandHeight
+// toward it at HEIGHT_GLIDE_RATE, then it STAYS there (a latch, like a
+// shooter's crouch toggle). null = no glide in progress.
+let heightRange = null;
+let heightTarget = null;
+const HEIGHT_GLIDE_RATE = 0.35; // m/s: 0.72 -> 0.40 m in ~0.9 s
+// Click-to-copy on the active policy name (Status block): when the copy
+// happened, so the ~10 Hz label re-render keeps showing the confirmation.
+let policyCopiedAt = 0;
+// Fifth/sixth channels: [left, right] hand closure (Rugiar-G1Edu-Hands).
+// null on tasks without a grip channel, so set_command never carries it.
+const gripCommandRow = $('#grip-command-row');
+const gripSliders = [$('#grip-left-slider'), $('#grip-right-slider')];
+const gripVals = [$('#val-grip-left'), $('#val-grip-right')];
+let commandGrip = null;
 
 // ---- transition overlay: family switch / fresh local training start ----
 // Both can make viser stall or drop its WS connection for several seconds
@@ -210,6 +253,11 @@ let mouseLookActive = false;
 // coast. Flip off whenever a different client (MCP server, gamepad, a
 // home-made controller) is the one actually driving.
 let localControlEnabled = true;
+// True while the velocity command on the server came from ANOTHER client
+// (agility_pilot.py, the rugiar MCP, a second tab) and this page has not
+// touched it since. The local decel-to-zero coast must not run then: it
+// would ramp that client's command to zero and fight it every frame.
+let commandFromElsewhere = false;
 
 function send(method, params = {}) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -248,6 +296,41 @@ function applyRuntimeConfig(config) {
   // — see SimAdapter.set_command), not an arbitrary UI guess.
   if (config.command_ranges) {
     commandRanges = config.command_ranges;
+  }
+
+  // Height is optional even within a velocity-command task: only the
+  // height-capable env publishes a `height` range (see
+  // _command_ranges() in rugiar_driver_mjlab.py). Hide the slider row
+  // rather than showing a control the server would reject.
+  heightRange = config.command_ranges?.height || null;
+  heightCommandRow.hidden = !heightRange;
+  document.querySelectorAll('.height-key').forEach((el) => { el.hidden = !heightRange; });
+  if (!heightRange) heightTarget = null;
+  if (heightRange) {
+    heightSlider.min = heightRange[0];
+    heightSlider.max = heightRange[1];
+    if (commandHeight == null) commandHeight = heightRange[1];
+    commandHeight = Math.max(heightRange[0], Math.min(heightRange[1], commandHeight));
+    if (document.activeElement !== heightSlider) {
+      heightSlider.value = commandHeight;
+      heightVal.textContent = commandHeight.toFixed(2);
+    }
+  } else {
+    commandHeight = null;
+  }
+
+  const gripRange = config.command_ranges?.grip || null;
+  gripCommandRow.hidden = !gripRange;
+  if (gripRange) {
+    if (commandGrip == null) commandGrip = [gripRange[0], gripRange[0]];
+    gripSliders.forEach((s, i) => {
+      s.min = gripRange[0];
+      s.max = gripRange[1];
+      if (document.activeElement !== s) s.value = commandGrip[i];
+      gripVals[i].textContent = Number(commandGrip[i]).toFixed(2);
+    });
+  } else {
+    commandGrip = null;
   }
 
   const cameraSection = $('#camera-section');
@@ -301,6 +384,7 @@ function connect() {
     familySwitchInFlight = false;
     refreshTrainingCatalog();
     refreshSystemInfo();
+    refreshKaggleQuota();
     refreshFamilyList();
     if (motionSupported) refreshMotionList();
     // A family/motion switch relaunches the whole server process (see
@@ -758,12 +842,165 @@ function initPolicyDrag() {
   makeSortable(policyList, '.policy-row', ':scope > .drag-handle', onPolicyReorder);
 }
 
+// ---- Factory remote panel ----
+// A drawing of the robot's factory remote (Unitree G1 wireless remote) with
+// what each control does for the ACTIVE policy, from web/remote_profiles.json
+// (by_policy -> by_task -> default). Lets you learn the remote in sim before
+// holding the real one. Drawn from a photo of the real remote (see
+// remoteSvg()).
+let remoteProfiles = null;
+let remoteRenderedKey = null;
+const REMOTE_ORDER = ['left_stick', 'right_stick_x', 'right_stick_y', 'Y', 'X', 'A', 'B',
+  'L1', 'L2', 'R1', 'R2', 'up', 'down', 'left', 'right', 'start', 'select', 'F1', 'F2'];
+const REMOTE_NAMES = {
+  left_stick: 'L stick', right_stick_x: 'R stick ↔', right_stick_y: 'R stick ↕',
+  up: 'D-pad ↑', down: 'D-pad ↓', left: 'D-pad ←', right: 'D-pad →', start: 'START', select: 'SELECT',
+  F2: 'F3',
+};
+
+function remoteSvg() {
+  // Traced from a front photo of the real remote (José, 2026-12-05): a
+  // wide handheld whose middle is a black ribbed tray holding the
+  // button-combo sticker. Left grip: stick on top, D-pad below it, SELECT
+  // and F1 under the D-pad, PG/ST LEDs. Right grip: stick on top, X/Y/A/B
+  // diamond below it, BT/DL LEDs, F3 and START. L1/L2 and R1/R2 sit on the
+  // top edge (drawn peeking above it). The SDK names the F3 key's bit F2
+  // (deploy_real/common/remote_controller.py), so its control id stays F2.
+  const key = (id, cx, cy, w, h, text) =>
+    `<g data-ctl="${id}"><rect class="ctl" x="${cx - w / 2}" y="${cy - h / 2}" width="${w}" height="${h}" rx="${Math.min(w, h) / 2.6}"/><text class="ctl-text" x="${cx}" y="${cy}">${text}</text><title></title></g>`;
+  const face = (id, cx, cy) =>
+    `<g data-ctl="${id}"><circle class="ctl" cx="${cx}" cy="${cy}" r="10"/><text class="ctl-text face" x="${cx}" y="${cy}">${id}</text><title></title></g>`;
+  const pill = (id, cx, cy, label) =>
+    `<g data-ctl="${id}"><rect class="ctl" x="${cx - 12}" y="${cy - 5.5}" width="24" height="11" rx="5.5"/><title></title></g>
+     <text class="remote-print" x="${cx}" y="${cy + 15}">${label}</text>`;
+  const shoulder = (id, x, y, w, text) =>
+    `<g data-ctl="${id}"><rect class="ctl" x="${x}" y="${y}" width="${w}" height="13" rx="5"/><text class="ctl-text" x="${x + w / 2}" y="${y + 6.5}">${text}</text><title></title></g>`;
+  const stick = (cx, cy, idX, idY) => `
+    <circle cx="${cx}" cy="${cy}" r="25" fill="#262c31" stroke="#15191c"/>
+    <circle cx="${cx}" cy="${cy}" r="21" fill="#1c2125"/>
+    <g data-ctl="${idX}"><line class="axis" x1="${cx - 19}" y1="${cy}" x2="${cx + 19}" y2="${cy}"/><title></title></g>
+    <g data-ctl="${idY}"><line class="axis" x1="${cx}" y1="${cy - 19}" x2="${cx}" y2="${cy + 19}"/><title></title></g>
+    <circle cx="${cx}" cy="${cy}" r="8" fill="#0f1215" stroke="#3a434b" stroke-dasharray="1.5 1.2" pointer-events="none"/>
+    <circle cx="${cx}" cy="${cy}" r="3" fill="#2a3138" pointer-events="none"/>`;
+  const led = (x, y, label, left) =>
+    `<rect x="${x}" y="${y - 1}" width="8" height="2" rx="1" fill="#8fb6cc" opacity=".7"/>
+     <text class="remote-print small" x="${left ? x - 4 : x + 12}" y="${y}" text-anchor="${left ? 'end' : 'start'}">${label}</text>`;
+  const sticker = [0, 1, 2, 3, 4, 5, 6, 7].map((i) =>
+    `<line x1="138" y1="${62 + i * 9}" x2="${194 - (i % 3) * 8}" y2="${62 + i * 9}" stroke="#7c858d" stroke-width="1.6"/>
+     <line x1="${206}" y1="${62 + i * 9}" x2="${260 - (i % 2) * 10}" y2="${62 + i * 9}" stroke="#7c858d" stroke-width="1.6"/>`).join('');
+  const ribs = Array.from({ length: 12 }, (_, i) =>
+    `<line x1="${119 + i * 1.1}" y1="34" x2="${119 + i * 1.1}" y2="150" stroke="#2a2f33" stroke-width=".6"/>
+     <line x1="${269 + i * 1.1}" y1="34" x2="${269 + i * 1.1}" y2="150" stroke="#2a2f33" stroke-width=".6"/>`).join('');
+  return `<svg viewBox="0 0 400 210" role="img" aria-label="Unitree G1 remote">
+    <defs>
+      <linearGradient id="remote-shell-grad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#5d656c"/><stop offset=".6" stop-color="#4b5359"/><stop offset="1" stop-color="#3b4248"/>
+      </linearGradient>
+      <marker id="remote-arrow" viewBox="0 0 6 6" refX="3" refY="3" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+        <path d="M0,0 L6,3 L0,6 z" fill="currentColor"/></marker>
+    </defs>
+    ${shoulder('L2', 30, 2, 58, 'L2')}${shoulder('L1', 40, 13, 58, 'L1')}
+    ${shoulder('R2', 312, 2, 58, 'R2')}${shoulder('R1', 302, 13, 58, 'R1')}
+    <path class="shell" d="M52,24 H348 C378,24 392,40 392,74 V150 C392,190 376,206 348,206 C322,206 308,190 294,172 C286,163 278,160 266,160 H134 C122,160 114,163 106,172 C92,190 78,206 52,206 C24,206 8,190 8,150 V74 C8,40 22,24 52,24 Z"/>
+    <rect x="114" y="30" width="172" height="124" rx="5" fill="#141719" stroke="#0b0d0e"/>
+    ${ribs}
+    <rect x="132" y="46" width="136" height="90" rx="2" fill="#0a0c0d" stroke="#8a939a" stroke-width=".8"/>
+    <line x1="200" y1="50" x2="200" y2="132" stroke="#8a939a" stroke-width=".6"/>
+    <rect x="138" y="51" width="40" height="3" fill="#c9d0d6"/><rect x="206" y="51" width="44" height="3" fill="#c9d0d6"/>
+    ${sticker}
+    <g fill="#9aa3aa">${[0, 1, 2, 3].map((i) => `<circle cx="${170 + i * 7}" cy="168" r="1.2"/>`).join('')}</g>
+    <rect x="200" y="164" width="16" height="7" rx="3" fill="#b8473f" stroke="#5e1e1a"/>
+    ${stick(58, 64, 'left_stick', 'left_stick')}
+    ${stick(342, 72, 'right_stick_x', 'right_stick_y')}
+    ${key('up', 78, 104, 15, 13, '▲')}${key('down', 78, 136, 15, 13, '▼')}${key('left', 61, 120, 15, 13, '◀')}${key('right', 95, 120, 15, 13, '▶')}
+    ${led(106, 144, 'PG', true)}${led(106, 152, 'ST', true)}
+    ${pill('select', 46, 160, 'SELECT')}${pill('F1', 82, 166, 'F1')}
+    ${face('Y', 330, 112)}${face('X', 311, 128)}${face('B', 349, 128)}${face('A', 330, 144)}
+    ${led(286, 146, 'BT', false)}${led(286, 154, 'DL', false)}
+    ${pill('F2', 318, 170, 'F3')}${pill('start', 354, 176, 'START')}
+  </svg>`;
+}
+
+function resolveRemoteProfile(status) {
+  if (!remoteProfiles) return null;
+  const id = remoteProfiles.by_policy?.[status.active]
+    || remoteProfiles.by_task?.[status.current_task] || remoteProfiles.default;
+  const prof = remoteProfiles.profiles?.[id];
+  return prof ? { id, ...prof } : null;
+}
+
+function remoteHighlight(ctl, on) {
+  document.querySelectorAll(`#remote-pad [data-ctl="${ctl}"] .ctl, #remote-pad [data-ctl="${ctl}"] .axis`)
+    .forEach((el) => el.classList.toggle('hot', on));
+  document.querySelectorAll(`#remote-legend li[data-ctl="${ctl}"]`).forEach((el) => el.classList.toggle('hot', on));
+}
+
+function renderRemotePanel(status) {
+  const pad = document.getElementById('remote-pad');
+  if (!pad || !remoteProfiles || !status) return;
+  const key = `${status.current_task}|${status.active}`;
+  if (key === remoteRenderedKey) return;
+  remoteRenderedKey = key;
+  const prof = resolveRemoteProfile(status);
+  if (!pad.firstChild) {
+    pad.innerHTML = remoteSvg();
+    pad.querySelectorAll('[data-ctl]').forEach((g) => {
+      g.addEventListener('mouseenter', () => remoteHighlight(g.dataset.ctl, true));
+      g.addEventListener('mouseleave', () => remoteHighlight(g.dataset.ctl, false));
+    });
+  }
+  const title = document.getElementById('remote-title');
+  const real = document.getElementById('remote-real');
+  const legend = document.getElementById('remote-legend');
+  if (!prof) { title.textContent = 'No remote mapping for this policy.'; real.textContent = ''; legend.innerHTML = ''; return; }
+  title.textContent = prof.title || prof.id;
+  const realText = { wired: 'on the robot', planned: 'planned', sim_only: 'sim only' }[prof.real] || prof.real;
+  real.innerHTML = `<span class="badge ${escapeHtml(prof.real)}">${escapeHtml(realText)}</span>`
+    + escapeHtml(prof.real === 'wired' ? `Runner: ${prof.runner || 'deploy_real/'}` : (prof.real_note || ''));
+  const controls = { ...prof.controls };
+  const runner = (prof.real === 'wired' || prof.real === 'planned') ? (remoteProfiles.runner || {}) : {};
+  for (const [k, v] of Object.entries(runner)) if (!controls[k]) controls[k] = { ...v, runner: true };
+  // Reset every control, then light the mapped ones.
+  pad.querySelectorAll('[data-ctl]').forEach((g) => {
+    const c = controls[g.dataset.ctl];
+    g.querySelectorAll('.ctl, .axis').forEach((el) => {
+      el.classList.toggle('on', !!c && !c.danger);
+      el.classList.toggle('danger', !!c && !!c.danger);
+    });
+    const t = g.querySelector('title');
+    if (t) t.textContent = c ? `${REMOTE_NAMES[g.dataset.ctl] || g.dataset.ctl}: ${c.label} — ${c.detail}${c.keys ? ` (keyboard: ${c.keys})` : ''}` : `${REMOTE_NAMES[g.dataset.ctl] || g.dataset.ctl}: unused by this policy`;
+  });
+  legend.innerHTML = '';
+  for (const id of REMOTE_ORDER) {
+    const c = controls[id];
+    if (!c) continue;
+    const li = document.createElement('li');
+    li.dataset.ctl = id;
+    if (c.danger) li.classList.add('danger');
+    if (c.runner) li.classList.add('runner');
+    li.title = c.detail || '';
+    li.innerHTML = `<span class="rl-ctl">${escapeHtml(REMOTE_NAMES[id] || id)}</span>`
+      + `<span class="rl-label">${escapeHtml(c.label)}</span>`
+      + (c.keys ? `<span class="rl-keys">${escapeHtml(c.keys)}</span>` : '');
+    li.addEventListener('mouseenter', () => remoteHighlight(id, true));
+    li.addEventListener('mouseleave', () => remoteHighlight(id, false));
+    legend.appendChild(li);
+  }
+  if (!legend.children.length) legend.innerHTML = '<li>The sticks and buttons do nothing with this policy.</li>';
+}
+
+fetch('/remote_profiles.json').then((r) => r.json()).then((j) => {
+  remoteProfiles = j;
+  if (latestStatus) renderRemotePanel(latestStatus);
+}).catch((e) => console.warn('remote_profiles.json unavailable:', e.message));
+
 function applyStatus(status) {
   // Captured before latestStatus is overwritten below — used just after to
   // detect an active-policy change from ANY source (row click, keyboard
   // shortcut, another connected client) and follow it in the info dock.
   const previousActive = latestStatus?.active;
   latestStatus = status;
+  renderRemotePanel(status);
 
   // Restore the last policy used on THIS family (if any) the first time we
   // see its status in this page load, then keep remembering whatever ends
@@ -787,8 +1024,13 @@ function applyStatus(status) {
   // policyButtonRow's `.active` class), but repeating it here removes any
   // doubt during/after a family switch or a fresh page load, when the
   // Policies list may take a moment to paint or be scrolled out of view.
-  let text = `${color} ${status.current_task ?? '—'}`;
-  if (status.active) text += ` · ${status.active}`;
+  let text = `${color} ${escapeHtml(status.current_task ?? '—')}`;
+  if (status.active) {
+    // Click to copy: policy names are long and hard to spell, and they are
+    // what you paste into a chat/issue to say "start from this one".
+    text += ` · <span class="policy-copy" data-name="${escapeHtml(status.active)}" title="Click to copy the policy name">${escapeHtml(status.active)}</span>`;
+    if (performance.now() - policyCopiedAt < 1500) text += '<span class="copied-flash">copied ✓</span>';
+  }
   if (status.paused) text += ' (paused)';
   activeLabel.innerHTML = `<span id="conn-dot" class="${connDot.className}"></span>${text}`;
 
@@ -918,11 +1160,28 @@ function applyStatus(status) {
   // intentionally immediate (no damping) — direct drag and server echo
   // must both feel 1:1, with no added lag; only accel/decel get smoothing.
   const activelyDriving = localControlEnabled &&
-    (draggingCommand || heldMoveKeys.size > 0 || mouseLookActive || (!auto && !isSettled()));
+    (draggingCommand || heldMoveKeys.size > 0 || mouseLookActive || (!auto && !isSettled() && !commandFromElsewhere));
   if (status.command && !activelyDriving) {
+    if (status.command.vx !== cruiseVx || status.command.vy !== cruiseVy || status.command.yaw !== cruiseYaw) {
+      commandFromElsewhere = true;
+    }
     cruiseVx = status.command.vx;
     cruiseVy = status.command.vy;
     cruiseYaw = status.command.yaw;
+    if (status.command.height != null) {
+      commandHeight = status.command.height;
+      if (document.activeElement !== heightSlider) {
+        heightSlider.value = commandHeight;
+        heightVal.textContent = commandHeight.toFixed(2);
+      }
+    }
+    if (status.command.grip != null) {
+      commandGrip = status.command.grip.slice();
+      gripSliders.forEach((s, i) => {
+        if (document.activeElement !== s) s.value = commandGrip[i];
+        gripVals[i].textContent = Number(commandGrip[i]).toFixed(2);
+      });
+    }
     updateCommandUI();
   }
 
@@ -1888,6 +2147,7 @@ function updateCommandUI() {
   $('#val-vx').textContent = cruiseVx.toFixed(2);
   $('#val-vy').textContent = cruiseVy.toFixed(2);
   $('#val-yaw').textContent = cruiseYaw.toFixed(2);
+  if (commandHeight != null) heightVal.textContent = commandHeight.toFixed(2);
 }
 
 // ---- tabs ----
@@ -1968,6 +2228,37 @@ speedLimitSlider.addEventListener('change', () => {
   send('set_operator_speed_limit', { fraction: Number(speedLimitSlider.value) / 100 });
 });
 
+// ---- height command (Command panel) ----
+// Only visible on tasks whose command term has a height channel (see
+// applyRuntimeConfig). 'input' updates the local label immediately; 'change'
+// sends the new command once, mirroring the speed-limit slider's throttle.
+heightSlider.addEventListener('input', () => {
+  if (commandHeight == null) return;
+  heightTarget = null; // the slider overrides a crouch/stand glide
+  commandHeight = Number(heightSlider.value);
+  heightVal.textContent = commandHeight.toFixed(2);
+});
+heightSlider.addEventListener('change', () => {
+  if (commandHeight == null) return;
+  commandHeight = Number(heightSlider.value);
+  heightVal.textContent = commandHeight.toFixed(2);
+  sendCruiseCommand();
+});
+
+// ---- grip command (Command panel, Rugiar-G1Edu-Hands) ----
+gripSliders.forEach((s, i) => {
+  s.addEventListener('input', () => {
+    if (commandGrip == null) return;
+    commandGrip[i] = Number(s.value);
+    gripVals[i].textContent = commandGrip[i].toFixed(2);
+  });
+  s.addEventListener('change', () => {
+    if (commandGrip == null) return;
+    commandGrip[i] = Number(s.value);
+    sendCruiseCommand();
+  });
+});
+
 // ---- stimuli: random events + manual velocity command ----
 
 function clampToRange(v, range) {
@@ -1983,7 +2274,12 @@ function sendCruiseCommand() {
   // keyboard bindings are global, so this is the one gate that catches
   // W/A/S/D too.
   if (!commandSupported) return;
-  send('set_command', { vx: cruiseVx, vy: cruiseVy, yaw: cruiseYaw });
+  const params = { vx: cruiseVx, vy: cruiseVy, yaw: cruiseYaw };
+  // Only include height when this task has a height channel; older
+  // servers/adapters would reject an unexpected parameter.
+  if (commandHeight != null) params.height = commandHeight;
+  if (commandGrip != null) params.grip = commandGrip;
+  send('set_command', params);
 }
 
 function engageManualIfNeeded() {
@@ -2044,7 +2340,8 @@ function frame(now) {
   // with local accel/decel. Same when local control is switched off: skip
   // the whole held-key/decel-coast loop so this page never sends its own
   // set_command while another client is driving.
-  if (localControlEnabled && latestStatus?.random_events?.auto_commands !== true) {
+  if (heldMoveKeys.size > 0 || draggingCommand || mouseLookActive) commandFromElsewhere = false;
+  if (localControlEnabled && latestStatus?.random_events?.auto_commands !== true && !commandFromElsewhere) {
     const dvx = heldDirection('vx');
     const dvy = heldDirection('vy');
     const dyaw = heldDirection('yaw');
@@ -2075,6 +2372,18 @@ function frame(now) {
     // back to the real held command instead of leaving it to drift for up
     // to a full resampling interval.
     if (heldMoveKeys.size > 0) cmdDirty = true;
+
+    if (heightTarget != null && commandHeight != null) {
+      const step = HEIGHT_GLIDE_RATE * dt;
+      const diff = heightTarget - commandHeight;
+      commandHeight = Math.abs(diff) <= step ? heightTarget : commandHeight + Math.sign(diff) * step;
+      if (commandHeight === heightTarget) heightTarget = null; // arrived: it stays here
+      if (document.activeElement !== heightSlider) {
+        heightSlider.value = commandHeight;
+        heightVal.textContent = commandHeight.toFixed(2);
+      }
+      cmdDirty = true;
+    }
   }
   // Visuals stay fluid every frame; actual WS sends stay throttled to ~10Hz
   // (matching the previous fixed-interval cadence) so we don't flood the
@@ -2290,6 +2599,14 @@ window.addEventListener('blur', () => {
   }, 0);
 });
 
+// Crouch (sign -1) / stand (sign +1): latch the target to that end of the
+// trained height range; frame() glides there and the height then stays.
+function startHeightGlide(sign) {
+  if (!heightRange || commandHeight == null) return;
+  if (!localControlEnabled || raceControlsLocked()) return;
+  heightTarget = sign > 0 ? heightRange[1] : heightRange[0];
+}
+
 // Shared by real keydown/keyup and keycap click/pointer handlers, so the
 // action-dispatch logic exists in exactly one place.
 function dispatchKeyAction(key) {
@@ -2299,8 +2616,23 @@ function dispatchKeyAction(key) {
   if (policyName) { send('request_switch', { name: policyName }); return; }
   const binding = keymap[key];
   if (!binding) return;
-  if (binding.action === 'pause_toggle') send(latestStatus?.paused ? 'resume' : 'pause');
+  if (binding.action === 'height') startHeightGlide(binding.sign);
+  else if (binding.action === 'pause_toggle') send(latestStatus?.paused ? 'resume' : 'pause');
   else if (binding.action === 'restart') $('#btn-restart').click();
+  else if (binding.action === 'grip') setHandGrip(binding.hand, binding.sign);
+}
+
+// Q/Z and E/C (web/keymap.json): the remote's L1/L2 and R1/R2 on the hands
+// task -- a tap opens (sign -1) or closes (sign +1) one hand fully and it
+// stays there, like the shoulder buttons. hand 0 = left, 1 = right.
+function setHandGrip(hand, sign) {
+  if (commandGrip == null) return;  // task without a grip channel
+  if (!localControlEnabled || raceControlsLocked()) return;
+  const s = gripSliders[hand];
+  commandGrip[hand] = Number(sign > 0 ? s.max : s.min);
+  s.value = commandGrip[hand];
+  gripVals[hand].textContent = commandGrip[hand].toFixed(2);
+  sendCruiseCommand();
 }
 
 function setKeycapActive(key, active) {
@@ -2593,6 +2925,12 @@ function restorePanelOrder() {
     const s = panel.querySelector(`.panel-section[data-section="${name}"]`);
     if (s) panel.appendChild(s);
   });
+  // A section added after this order was saved (e.g. 'remote') goes where it
+  // was designed to sit -- the Remote panel right above the Keyboard one --
+  // instead of wherever appendChild left it.
+  const remote = panel.querySelector('.panel-section[data-section="remote"]');
+  const keys = panel.querySelector('.panel-section[data-section="keys"]');
+  if (remote && keys && !order.includes('remote')) panel.insertBefore(remote, keys);
   updateMoveButtonStates();
 }
 
@@ -2779,7 +3117,13 @@ function renderHardwarePanel(info) {
     p.textContent = 'No ~/.kaggle/kaggle.json found on the server — the Kaggle backend isn\'t set up on this machine.';
     kaggle.appendChild(p);
   }
+  if (info.kaggle_available) {
+    const quota = document.createElement('div');
+    quota.id = 'kaggle-quota-panel';
+    kaggle.insertBefore(quota, kaggle.children[1] || null);
+  }
   hardwarePanel.appendChild(kaggle);
+  renderKaggleQuota();
 
   const choose = document.createElement('div');
   choose.innerHTML = '<h2>Choosing where to train</h2>';
@@ -2844,6 +3188,95 @@ function updateEnvsHint() {
   }
 }
 
+// ---- Kaggle weekly GPU budget ----
+// Live numbers from Kaggle's own API (ControlService.kaggle_quota ->
+// backends/kaggle.py::kaggle_quota, cached server-side for a minute; asking
+// costs nothing, it doesn't start a kernel). Only Kaggle gets a meter: local
+// training spends no budget, so there's nothing to count there.
+const kaggleChip = $('#kaggle-quota-chip');
+let kaggleQuota = null;
+let kaggleQuotaRetry = null;
+
+function fmtHoursMinutes(seconds) {
+  const m = Math.max(0, Math.round(seconds / 60));
+  const h = Math.floor(m / 60);
+  return h ? `${h} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
+}
+function fmtResetsIn(iso) {
+  if (!iso) return '';
+  const t = new Date(iso);
+  const ms = t - Date.now();
+  const when = t.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  return ms > 0 ? `resets ${when} (in ${fmtHoursMinutes(ms / 1000)})` : `reset due ${when}`;
+}
+
+function renderKaggleQuota() {
+  const q = kaggleQuota;
+  const show = !!(q && q.available);
+  if (kaggleChip) kaggleChip.hidden = !show;
+  const panel = document.getElementById('kaggle-quota-panel');
+  if (!show) {
+    if (panel) panel.innerHTML = '';
+    return;
+  }
+  const g = q.gpu;
+  if (q.state !== 'ok' || !g) {
+    kaggleChip.querySelector('.kq-left').textContent = q.state === 'error' ? 'unavailable' : '…';
+    kaggleChip.querySelector('.kq-sub').textContent = '';
+    kaggleChip.title = q.error ? `Kaggle quota unavailable: ${q.error}` : 'Asking Kaggle…';
+    if (panel) panel.innerHTML = `<p>${q.state === 'error' ? 'Could not read the quota from Kaggle: ' + escapeHtml(q.error || '') : 'Asking Kaggle for this week\'s quota…'}</p>`;
+    return;
+  }
+  const usedPct = g.allowed_s ? Math.min(100, 100 * g.used_s / g.allowed_s) : 0;
+  const resPct = g.allowed_s ? Math.min(100 - usedPct, 100 * g.reserved_s / g.allowed_s) : 0;
+  const leftFrac = g.allowed_s ? g.remaining_s / g.allowed_s : 0;
+  const resets = fmtResetsIn(q.resets_at);
+  kaggleChip.classList.toggle('low', leftFrac < 0.3 && leftFrac >= 0.1);
+  kaggleChip.classList.toggle('out', leftFrac < 0.1);
+  kaggleChip.querySelector('.kq-used').style.width = `${usedPct}%`;
+  kaggleChip.querySelector('.kq-reserved').style.width = `${resPct}%`;
+  kaggleChip.querySelector('.kq-left').textContent = `${fmtHoursMinutes(g.remaining_s)} left`;
+  kaggleChip.querySelector('.kq-sub').textContent = `of ${g.allowed_h} h`;
+  kaggleChip.title = `Kaggle GPU this week: ${fmtHoursMinutes(g.used_s)} used`
+    + (g.reserved_s ? `, ${fmtHoursMinutes(g.reserved_s)} reserved by running kernels` : '')
+    + `, ${fmtHoursMinutes(g.remaining_s)} left of ${g.allowed_h} h. ${resets}.`
+    + (q.error ? ` (last refresh failed: ${q.error})` : '') + ' Click for details.';
+  if (panel) {
+    const tpu = q.tpu && q.tpu.allowed_s ? `<dt>TPU</dt><dd>${fmtHoursMinutes(q.tpu.remaining_s)} left of ${q.tpu.allowed_h} h (unused by RUgiar)</dd>` : '';
+    panel.innerHTML = `
+      <h3 style="margin:.2rem 0 0">This week's GPU budget <span class="hw-badge">live from Kaggle</span></h3>
+      <div class="kq-panel-bar"><span class="kq-used" style="width:${usedPct}%"></span><span class="kq-reserved" style="width:${resPct}%"></span></div>
+      <dl>
+        <dt>Left</dt><dd><strong>${fmtHoursMinutes(g.remaining_s)}</strong> of ${g.allowed_h} h</dd>
+        <dt>Used</dt><dd>${fmtHoursMinutes(g.used_s)}</dd>
+        <dt>Running now</dt><dd>${g.reserved_s ? fmtHoursMinutes(g.reserved_s) + ' reserved by running kernels' : 'nothing'}</dd>
+        <dt>Resets</dt><dd>${escapeHtml(resets)}</dd>
+        ${tpu}
+      </dl>
+      <p>Kaggle counts wall-clock time while a GPU kernel runs, including its setup. One kernel trains two variants side by side on its two GPUs, so a 100-minute round costs about 1 h 45 min of this budget: ${Math.floor(g.remaining_s / 6300)} more rounds like that fit before the reset. Unused hours do not carry over.</p>`;
+  }
+  if (typeof trainBackendHint !== 'undefined' && trainBackend === 'kaggle') {
+    const base = 'Runs on a free Kaggle GPU kernel instead of this machine’s CPU — much faster, and there’s no live iteration count while it runs. Clone-from uploads the base checkpoint to Kaggle automatically (as a private Dataset) before the kernel starts.';
+    const mins = Number(trainMinutes && trainMinutes.value) || 0;
+    const short = mins && mins * 60 > g.remaining_s ? ` ⚠ This job asks for ${mins} min but only ${fmtHoursMinutes(g.remaining_s)} are left.` : '';
+    trainBackendHint.textContent = `${base} Budget: ${fmtHoursMinutes(g.remaining_s)} of ${g.allowed_h} h left this week (${resets}).${short}`;
+  }
+}
+
+function refreshKaggleQuota(force = false) {
+  call('kaggle_quota', force ? { force: true } : {}).then((q) => {
+    kaggleQuota = q;
+    renderKaggleQuota();
+    clearTimeout(kaggleQuotaRetry);
+    // The server answers at once and fetches in the background, so the
+    // very first answer is 'loading' — ask again shortly instead of waiting
+    // a full minute.
+    if (q.available && q.state === 'loading') kaggleQuotaRetry = setTimeout(refreshKaggleQuota, 3000);
+  }).catch((e) => console.warn('kaggle_quota unavailable:', e.message));
+}
+setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) refreshKaggleQuota(); }, 60000);
+if (kaggleChip) kaggleChip.addEventListener('click', () => { refreshKaggleQuota(true); if (openDrawerName !== 'hardware') openDrawer('hardware'); });
+
 function refreshSystemInfo() {
   call('system_info').then((info) => {
     systemInfo = info;
@@ -2894,6 +3327,7 @@ const trainTargetVarsGroup = $('#train-target-vars-group');
 const trainPushRow = $('#train-push-row');
 const trainIters = $('#train-iters');
 const trainMinutes = $('#train-minutes');
+trainMinutes.addEventListener('input', () => { if (trainBackend === 'kaggle') renderKaggleQuota(); });
 const trainEnvs = $('#train-envs');
 const trainEnvsHint = $('#train-envs-hint');
 const trainVxLo = $('#train-vx-lo'), trainVxHi = $('#train-vx-hi');
@@ -3412,6 +3846,7 @@ function setTrainBackend(value) {
   trainBackendHint.textContent = trainBackend === 'kaggle'
     ? 'Runs on a free Kaggle GPU kernel instead of this machine’s CPU — much faster, and there’s no live iteration count while it runs. Clone-from uploads the base checkpoint to Kaggle automatically (as a private Dataset) before the kernel starts.'
     : '';
+  renderKaggleQuota();
   refreshCloneFromMismatchWarning();
 }
 

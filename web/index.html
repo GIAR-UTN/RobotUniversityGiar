@@ -87,6 +87,56 @@
   nav button.active{background:var(--bg); color:var(--ink); border-color:var(--line); font-weight:600;}
   nav button:disabled{opacity:.45; cursor:not-allowed;}
 
+  /* Factory remote panel (renderRemotePanel() in app.js). */
+  .remote-title{font-size:.8rem; font-weight:600; color:var(--ink);}
+  .remote-real{font-size:.7rem; color:var(--muted); margin:.15rem 0 .35rem;}
+  .remote-real .badge{display:inline-block; padding:0 .45rem; border-radius:1rem; border:1px solid var(--line); margin-right:.35rem; font-weight:600;}
+  .remote-real .badge.wired{color:#3f9d5a; border-color:#3f9d5a;}
+  .remote-real .badge.planned{color:#d9a13b; border-color:#d9a13b;}
+  .remote-real .badge.sim_only{color:var(--muted);}
+  #remote-pad svg{width:100%; height:auto; display:block;}
+  #remote-pad .shell{fill:url(#remote-shell-grad); stroke:#11161b; stroke-width:1.5;}
+  #remote-pad .ctl{fill:#2b333b; stroke:#0d1114; stroke-width:1; transition:fill .12s;}
+  #remote-pad .remote-print{font:600 7px sans-serif; fill:#c9d0d6; text-anchor:middle; dominant-baseline:central; pointer-events:none; letter-spacing:.04em;}
+  #remote-pad .remote-print.small{font-size:5.5px; fill:#aab3ba;}
+  #remote-pad .ctl-text.face{font:500 10px sans-serif; fill:#b8c7d3;}
+  #remote-pad .ctl-text{font:600 9px ui-monospace,monospace; fill:#9aa6b1; pointer-events:none; text-anchor:middle; dominant-baseline:central;}
+  #remote-pad .ctl.on{fill:#3a6f8f;}
+  #remote-pad .ctl.on + .ctl-text, #remote-pad .ctl-text.on{fill:#e9f3fa;}
+  #remote-pad .ctl.danger{fill:#7a2f2f;}
+  #remote-pad .ctl.hot{fill:var(--accent2, #e0a43a) !important;}
+  #remote-pad .axis{stroke:#9aa6b1; color:#9aa6b1; stroke-width:2; opacity:.25; marker-end:url(#remote-arrow); marker-start:url(#remote-arrow);}
+  #remote-pad .axis.on{opacity:.95; stroke:#7fc3ea; color:#7fc3ea;}
+  #remote-pad .axis.hot{stroke:var(--accent2, #e0a43a); opacity:1;}
+  #remote-legend{list-style:none; margin:.4rem 0 0; padding:0; font-size:.74rem;}
+  #remote-legend li{display:flex; gap:.45rem; padding:.12rem .25rem; border-radius:4px; cursor:default;}
+  #remote-legend li.hot{background:var(--bg);}
+  #remote-legend .rl-ctl{flex:none; min-width:4.6rem; font:600 .7rem ui-monospace,monospace; color:var(--ink-soft);}
+  #remote-legend .rl-keys{margin-left:auto; color:var(--muted); font-family:ui-monospace,monospace; white-space:nowrap;}
+  #remote-legend li.danger .rl-label{color:#d9534f;}
+  #remote-legend li.runner{opacity:.75;}
+
+  /* Kaggle weekly GPU budget (live, see refreshKaggleQuota() in app.js). Local
+     training has no budget to count, so only Kaggle gets a meter. */
+  #kaggle-quota-chip{
+    margin-left:auto; display:flex; align-items:center; gap:.55rem; cursor:pointer;
+    border:1px solid var(--line); border-radius:999px; padding:.3rem .8rem;
+    background:var(--bg); color:var(--ink); font:inherit; font-size:.78rem; white-space:nowrap;
+  }
+  #kaggle-quota-chip[hidden]{display:none;}
+  #kaggle-quota-chip .kq-bar{
+    width:90px; height:7px; border-radius:4px; background:var(--line); overflow:hidden; display:flex;
+  }
+  #kaggle-quota-chip .kq-used{background:var(--muted); height:100%;}
+  #kaggle-quota-chip .kq-reserved{background:#d9a13b; height:100%;}
+  #kaggle-quota-chip .kq-left{font-weight:700; font-variant-numeric:tabular-nums;}
+  #kaggle-quota-chip.low .kq-left{color:#d9a13b;}
+  #kaggle-quota-chip.out .kq-left{color:#d9534f;}
+  #kaggle-quota-chip .kq-sub{color:var(--muted);}
+  .kq-panel-bar{height:12px; border-radius:6px; background:var(--line); overflow:hidden; display:flex; margin:.5rem 0 .3rem;}
+  .kq-panel-bar .kq-used{background:var(--muted);}
+  .kq-panel-bar .kq-reserved{background:#d9a13b;}
+
   main{flex:1; display:flex; min-height:0;}
   /* The Simulator is a permanent base layer — it is mounted once and never
      hidden, resized, or torn down again. Earlier attempts that swapped it
@@ -357,6 +407,9 @@
   #status-block{margin-bottom:.9rem;}
   #status-block h2{margin-bottom:.4rem;}
   #active-label{font-size:1rem; font-weight:600;}
+  #active-label .policy-copy{cursor:copy; border-bottom:1px dashed var(--muted);}
+  #active-label .policy-copy:hover{color:var(--accent2);}
+  #active-label .copied-flash{font-size:.75rem; font-weight:400; color:var(--accent2); margin-left:.4rem;}
   #conn-dot{display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:.4rem;}
   #conn-dot.ok{background:var(--accent2);}
   #conn-dot.bad{background:var(--danger);}
@@ -887,6 +940,12 @@
     <button data-drawer="docs">Docs</button>
     <button data-drawer="real" disabled title="requires hardware">Real robot</button>
   </nav>
+  <button type="button" id="kaggle-quota-chip" hidden title="Kaggle weekly GPU budget — click for details">
+    <span>☁️ Kaggle GPU</span>
+    <span class="kq-bar"><span class="kq-used"></span><span class="kq-reserved"></span></span>
+    <span class="kq-left">…</span>
+    <span class="kq-sub"></span>
+  </button>
 </header>
 
 <main>
@@ -1005,6 +1064,25 @@
       <div id="active-label"><span id="conn-dot"></span>—</div>
     </div>
 
+    <section class="panel-section" data-section="remote">
+      <div class="section-head">
+        <span class="drag-handle" aria-label="Reorder" title="Drag to reorder">&#10088;&#8942;&#8942;&#10089;</span>
+        <h2>Remote</h2>
+        <button class="help-btn" aria-label="Help" aria-expanded="false">?</button>
+        <div class="help-popover" role="dialog" hidden>
+          <p>The robot's factory remote (Unitree G1), and what each control does with the policy that is active right now. It changes with the policy: the mapping lives in web/remote_profiles.json.</p>
+          <p>Hover a control or a row to see its full description and the keyboard key that does the same here. "On the robot" says whether the real runner (deploy_real/) already implements it.</p>
+          <p>START, A, SELECT and L2+B belong to the real runner's safety sequence (ramp, run, emergency stop) and no policy reuses them.</p>
+        </div>
+      </div>
+      <div class="section-body">
+        <div id="remote-title" class="remote-title">&hellip;</div>
+        <div id="remote-real" class="remote-real"></div>
+        <div id="remote-pad"></div>
+        <ul id="remote-legend"></ul>
+      </div>
+    </section>
+
     <section class="panel-section" data-section="keys">
       <div class="section-head">
         <span class="drag-handle" aria-label="Reorder" title="Drag to reorder">&#10088;&#8942;&#8942;&#10089;</span>
@@ -1012,6 +1090,7 @@
         <button class="help-btn" aria-label="Help" aria-expanded="false">?</button>
         <div class="help-popover" role="dialog" hidden>
           <p>Hold to accelerate, release to decelerate smoothly back to a stop — press the opposite key or Esc to change it.</p>
+          <p>Height (policies with a height command): tap &#8595; to crouch and &#8593; to stand up (the arrow keys mirror the remote's right stick: left/right turn, up/down height). The robot glides to that height and stays there until you press the other key, so you can walk, strafe and turn crouched. The Height slider still sets any height in between.</p>
         </div>
       </div>
       <div class="section-body">
@@ -1019,22 +1098,26 @@
           <div class="kbd-cluster" data-label="Move">
             <div class="kbd-row">
               <span class="keycap" data-key="w">W</span>
-              <span class="keycap wide" data-key="ArrowUp">&#8593;</span>
             </div>
             <div class="kbd-row">
               <span class="keycap" data-key="a">A</span>
               <span class="keycap" data-key="s">S</span>
-              <span class="keycap wide" data-key="ArrowDown">&#8595;</span>
               <span class="keycap" data-key="d">D</span>
             </div>
-            <span class="kbd-caption">W/S/&#8593;/&#8595; fwd&middot;back &middot; A/D strafe</span>
+            <span class="kbd-caption">W/S fwd&middot;back &middot; A/D strafe</span>
           </div>
-          <div class="kbd-cluster" data-label="Turn">
+          <!-- Same layout as the right stick of the robot's own remote:
+               left/right turns, up/down is the height (crouch/stand). -->
+          <div class="kbd-cluster" data-label="Turn &middot; Height">
+            <div class="kbd-row height-key">
+              <span class="keycap wide" data-key="ArrowUp" title="Stand up (stays up)">&#8593;</span>
+            </div>
             <div class="kbd-row">
               <span class="keycap wide" data-key="ArrowLeft">&#8592;</span>
+              <span class="keycap wide height-key" data-key="ArrowDown" title="Crouch (stays down)">&#8595;</span>
               <span class="keycap wide" data-key="ArrowRight">&#8594;</span>
             </div>
-            <span class="kbd-caption">turn L&middot;R</span>
+            <span class="kbd-caption">&#8592;/&#8594; turn<span class="height-key"> &middot; &#8593; stand &middot; &#8595; crouch (a tap latches)</span></span>
           </div>
           <div class="kbd-cluster" data-label="Policy">
             <div class="kbd-row">
@@ -1185,6 +1268,17 @@
             </div>
             <span class="hud-end">RIGHT &#9654;</span>
           </div>
+        </div>
+        <div class="field-row" id="height-command-row" hidden>
+          <label for="height-slider">Target height <span class="hud-val" id="val-height">0.72</span> m</label>
+          <input type="range" id="height-slider" min="0.40" max="0.72" step="0.01" value="0.72">
+          <p class="field-hint">Base-height command for height-capable policies (e.g. Rugiar-G1Edu-Velocity-Height). Shown only when the running task's command term has a height channel; sent with every <code>set_command</code> call and clamped server-side to the trained range.</p>
+        </div>
+        <div class="field-row" id="grip-command-row" hidden>
+          <label for="grip-left-slider">Grip left <span class="hud-val" id="val-grip-left">0.00</span> · right <span class="hud-val" id="val-grip-right">0.00</span></label>
+          <input type="range" id="grip-left-slider" min="0" max="1" step="0.05" value="0">
+          <input type="range" id="grip-right-slider" min="0" max="1" step="0.05" value="0">
+          <p class="field-hint">Hand closure for whole-body + hands policies (Rugiar-G1Edu-Hands): 0 = open, 1 = closed, one slider per hand. Shown only when the running task's command term has a grip channel.</p>
         </div>
         <div id="look-pad">click + drag to turn <span class="hint-inline">(yaw, same as &#8592;/&#8594;)</span></div>
         <label class="toggle-row"><input type="checkbox" id="chk-local-control" checked> Keyboard/mouse control on this page</label>

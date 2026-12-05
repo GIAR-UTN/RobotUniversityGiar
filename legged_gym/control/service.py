@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import math
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -298,8 +299,17 @@ class ControlService:
         # command/random_events properties). Absent entirely for adapters
         # that don't support manual velocity/stimulus control.
         if hasattr(self.adapter, "command"):
-            vx, vy, yaw = self.adapter.command
-            s["command"] = {"vx": vx, "vy": vy, "yaw": yaw}
+            command = self.adapter.command
+            s["command"] = {"vx": command[0], "vy": command[1], "yaw": command[2]}
+            if len(command) > 3:
+                # Height-capable tasks (MjlabVelocityAdapter over
+                # UniformVelocityHeightCommand) append the 4th channel; the
+                # web UI shows its height slider only when this key exists.
+                s["command"]["height"] = command[3]
+            grip = getattr(self.adapter, "grip", None)
+            if grip is not None:
+                # Rugiar-G1Edu-Hands: [left, right] closure, 0 open .. 1 closed.
+                s["command"]["grip"] = grip
         if hasattr(self.adapter, "random_events"):
             s["random_events"] = self.adapter.random_events
         if hasattr(self.adapter, "episode_timeout_s"):
@@ -330,7 +340,19 @@ class ControlService:
         def vec3(t):
             return [float(x) for x in t[0]] if t is not None else None
 
+        yaw = None
+        if getattr(self.adapter, "base_quat_order", None) == "wxyz" and state.base_quat is not None:
+            w, x, y, z = (float(v) for v in state.base_quat[0])
+            yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
         return {
+            "base_yaw": {
+                "value": yaw, "unit": "rad", "source": "sim_ground_truth",
+                "label": "Heading (yaw)",
+                "note": "World-frame heading from the simulator's base orientation; lets a "
+                        "client pilot a course (agility_pilot.py). None where the backend's "
+                        "quaternion order isn't declared.",
+            },
             "base_height": {
                 "value": scalar(state.base_height), "unit": "m", "source": "sim_ground_truth",
                 "label": "Base height",
@@ -577,6 +599,14 @@ class ControlService:
         if self.training is None:
             raise NotImplementedError("no TrainingManager configured for this ControlService")
         return self.training.task_defaults(task)
+
+    def kaggle_quota(self, force: bool = False) -> dict:
+        """Weekly Kaggle GPU/TPU budget: used, reserved by running kernels,
+        allowed, remaining, and when it resets. Non-blocking (cached, refreshed
+        on a background thread) — see backends/kaggle.py::kaggle_quota. Local
+        training has no such budget, so there is no local counterpart."""
+        from .backends import kaggle as kaggle_backend
+        return kaggle_backend.kaggle_quota(force=bool(force))
 
     def system_info(self) -> dict:
         """What this server's machine actually is — CPU, RAM, GPU
@@ -854,16 +884,31 @@ class ControlService:
             raise NotImplementedError(f"{type(self.adapter).__name__} does not support set_operator_speed_limit")
         fn(fraction)
 
-    def set_command(self, vx: float, vy: float, yaw: float) -> None:
-        """Directly commands a target walking velocity (m/s, m/s, rad/s),
-        overriding whatever domain-randomization command resampling would
-        otherwise pick — see SimAdapter.set_command for the clamping and
-        heading_command interaction. Raises if the current adapter doesn't
-        support manual commands (e.g. a not-yet-built RealAdapter path)."""
+    def set_command(self, vx: float, vy: float, yaw: float,
+                    height: Optional[float] = None, grip: Optional[list] = None) -> None:
+        """Directly commands a target walking velocity (m/s, m/s, rad/s) and,
+        on height-capable tasks, a target base height (m), overriding
+        whatever domain-randomization command resampling would otherwise
+        pick — see SimAdapter/MjlabVelocityAdapter.set_command for the
+        clamping and heading_command interaction. Raises if the current
+        adapter doesn't support manual commands (e.g. a not-yet-built
+        RealAdapter path), or if `height` is given to an adapter whose
+        command term has no height channel."""
         set_command_fn = getattr(self.adapter, "set_command", None)
         if set_command_fn is None:
             raise NotImplementedError(f"{type(self.adapter).__name__} does not support set_command")
-        set_command_fn(vx, vy, yaw)
+        supports_height = len(getattr(self.adapter, "command", ())) > 3
+        if height is not None and not supports_height:
+            raise NotImplementedError(
+                f"{type(self.adapter).__name__} does not support a height command"
+            )
+        if grip is not None and getattr(self.adapter, "grip", None) is None:
+            raise NotImplementedError(f"{type(self.adapter).__name__} does not support a grip command")
+        extra = {"grip": grip} if grip is not None else {}
+        if supports_height:
+            set_command_fn(vx, vy, yaw, height=height, **extra)
+        else:
+            set_command_fn(vx, vy, yaw, **extra)
 
     def set_random_events(self, push_robots: bool, auto_commands: bool,
                            push_dir: Optional[str] = None) -> None:

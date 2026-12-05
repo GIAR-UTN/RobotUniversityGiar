@@ -1,0 +1,120 @@
+<mujoco model="revo2_right">
+  <compiler angle="radian" meshdir="meshes/" />
+
+  <asset>
+    <mesh name="right_base2_link" file="right_base2_link.STL" />
+    <mesh name="right_base_link" file="right_base_link.STL" />
+    <mesh name="right_thumb_metacarpal_link" file="right_thumb_metacarpal_link.STL" />
+    <mesh name="right_index_proximal_link" file="right_index_proximal_link.STL" />
+    <mesh name="right_middle_proximal_link" file="right_middle_proximal_link.STL" />
+    <mesh name="right_ring_proximal_link" file="right_ring_proximal_link.STL" />
+    <mesh name="right_pinky_proximal_link" file="right_pinky_proximal_link.STL" />
+    <mesh name="right_pinky_distal_link" file="right_pinky_distal_link.STL" />
+    <mesh name="right_ring_distal_link" file="right_ring_distal_link.STL" />
+    <mesh name="right_middle_distal_link" file="right_middle_distal_link.STL" />
+    <mesh name="right_index_distal_link" file="right_index_distal_link.STL" />
+    <mesh name="right_thumb_proximal_link" file="right_thumb_proximal_link.STL" />
+    <mesh name="right_thumb_distal_link" file="right_thumb_distal_link.STL" />
+  </asset>
+
+  <worldbody>
+    <body name="right_base2_link" pos="0.0415 0 0">
+        <inertial pos="-0.002834 0 1.45e-06" mass="0.0228063" diaginertia="7.68e-06 5.8e-06 4.27e-06" />
+        <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.7 0.7 0.7 1" mesh="right_base2_link" />
+      </body>
+      <body name="right_base_link" pos="0.0591 0 0" quat="0.5 0.5 0.5 0.5">
+        <inertial pos="-0.0047721 -0.00143683 0.0505187" quat="0.995998 -0.087297 -0.00665504 0.0179641" mass="0.238" diaginertia="2.22769e-05 1.57527e-05 8.35933e-06" />
+        <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_base_link" />
+        <geom name="right_base_collision" size="0.0127272 0.0303493 0.0417615" pos="-0.00442818 0.000211745 0.0421776" quat="0.999597 -0.0152366 -0.0230611 0.00649038" type="box" group="3" mass="0" />
+        <body name="right_thumb_metacarpal_link" pos="0.005619 0.019867 0.027825" quat="-3.26287e-07 0.0888291 0.996047 -3.65868e-06">
+          <inertial pos="-1.51106e-05 0.00707243 0.00420847" quat="0.882807 0.0586743 -0.0302438 0.465075" mass="0.01" diaginertia="1.66115e-07 1.56006e-07 4.9387e-08" />
+          <joint name="right_thumb_metacarpal_joint" pos="0 0 0" axis="0 0 1" range="0 1.5184" actuatorfrcrange="-0.5 0.5" />
+          <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_thumb_metacarpal_link" />
+          <geom name="right_thumb_metacarpal_collision" size="0.00681595 0.0126862" pos="-5.2458e-05 0.00641288 0.00389982" quat="0.969855 0.057497 -0.0140141 0.236389" type="capsule" group="3" mass="0" />
+          <body name="right_thumb_proximal_link" pos="0 0.014227 0" quat="0.124805 -0.0726357 -0.986555 0.0765254">
+            <inertial pos="-4.57221e-07 0.025009 -0.00175049" quat="0.504451 0.49554 -0.495532 0.504398" mass="0.05" diaginertia="3.40018e-06 3.2332e-06 5.6361e-07" />
+            <joint name="right_thumb_proximal_joint" pos="0 0 0" axis="1 0 0" range="0 1.0472" actuatorfrcrange="-1.1 1.1" />
+            <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_thumb_proximal_link" />
+            <geom name="right_thumb_proximal_collision" size="0.00704642 0.0235907" pos="-7.73073e-07 0.0255897 -0.00185005" quat="0.508137 0.491728 -0.491728 0.508137" type="capsule" group="3" mass="0" />
+            <body name="right_thumb_distal_link" pos="0 0.052 0">
+              <inertial pos="-5.88258e-09 0.0117545 1.13324e-05" quat="0.528527 0.469685 -0.46966 0.528654" mass="0.01" diaginertia="2.21036e-07 1.67794e-07 1.13879e-07" />
+              <joint name="right_thumb_distal_joint" pos="0 0 0" axis="1 0 0" range="0 1.0472" actuatorfrcrange="-1.1 1.1" />
+              <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_thumb_distal_link" />
+              <geom name="right_thumb_distal_collision" size="0.00676539 0.00714081" pos="5.71854e-06 0.0118575 -0.000121269" quat="0.492673 0.507221 -0.507221 0.492673" type="capsule" group="3" mass="0" />
+              <body name="right_thumb_tip" pos="0 0.026529 -0.0017734" quat="0.999443 -0.0333688 0 0">
+                <inertial pos="0 -8.79922e-05 0" mass="0.001" diaginertia="1.63625e-07 1.63625e-07 1.63625e-07" />
+              </body>
+            </body>
+          </body>
+        </body>
+        <body name="right_index_proximal_link" pos="-0.0021181 0.029568 0.080876" quat="0.992147 -0.0522807 0.0783652 -0.0822789">
+          <inertial pos="-0.00223495 3.15875e-06 0.0176402" quat="0.9998 0.000578854 0.0200071 0.00015863" mass="0.009" diaginertia="2.52201e-07 2.36436e-07 9.27798e-08" />
+          <joint name="right_index_proximal_joint" pos="0 0 0" axis="0 1 0" range="0 1.4661" actuatorfrcrange="-2 2" />
+          <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_index_proximal_link" />
+          <geom name="right_index_proximal_collision" size="0.00669545 0.011386" pos="-0.00210973 7.63064e-07 0.0174335" quat="0.999852 0 0.0172136 0" type="capsule" group="3" mass="0" />
+          <body name="right_index_distal_link" pos="0 0 0.032">
+            <inertial pos="0.00418341 1.1643e-07 0.0153643" quat="0.986156 -4.0576e-05 0.165822 -0.000200921" mass="0.009" diaginertia="4.00697e-07 3.96973e-07 6.9577e-08" />
+            <joint name="right_index_distal_joint" pos="0 0 0" axis="0 1 0" range="0 1.693" actuatorfrcrange="-2 2" />
+            <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_index_distal_link" />
+            <geom name="right_index_distal_collision" size="0.00489089 0.0163573" pos="0.00410807 -1.27373e-07 0.0148418" quat="0.982082 0 0.188456 0" type="capsule" group="3" mass="0" />
+            <body name="right_index_tip" pos="0.011097 0 0.035739" quat="0.971859 0 0.235565 0">
+              <inertial pos="0 0 0" mass="0.001" diaginertia="1.63625e-07 1.63625e-07 1.63625e-07" />
+            </body>
+          </body>
+        </body>
+        <body name="right_middle_proximal_link" pos="-0.0045767 0.010051 0.084993" quat="0.996681 -0.0175235 0.0746069 -0.0274369">
+          <inertial pos="-0.00222511 5.25632e-06 0.0203008" quat="0.999816 0.00054813 0.0191911 0.000563992" mass="0.009" diaginertia="3.67373e-07 3.52646e-07 1.11857e-07" />
+          <joint name="right_middle_proximal_joint" pos="0 0 0" axis="0 1 0" range="0 1.4661" actuatorfrcrange="-2 2" />
+          <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_middle_proximal_link" />
+          <geom name="right_middle_proximal_collision" size="0.00674893 0.0133817" pos="-0.0021465 7.0199e-07 0.0200857" quat="0.999853 0 0.0171677 0" type="capsule" group="3" mass="0" />
+          <body name="right_middle_distal_link" pos="0 0 0.037">
+            <inertial pos="0.00498635 3.208e-07 0.017821" quat="0.986136 -1.20347e-05 0.165938 2.02509e-06" mass="0.009" diaginertia="6.10342e-07 6.07133e-07 8.92806e-08" />
+            <joint name="right_middle_distal_joint" pos="0 0 0" axis="0 1 0" range="0 1.693" actuatorfrcrange="-2 2" />
+            <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_middle_distal_link" />
+            <geom name="right_middle_distal_collision" size="0.00505721 0.0184305" pos="0.00484476 -2.53559e-07 0.0172146" quat="0.694761 0.131554 0.131554 0.694761" type="capsule" group="3" mass="0" />
+            <body name="right_middle_tip" pos="0.012558 0 0.040442" quat="0.971859 0 0.235565 0">
+              <inertial pos="0 0 0" mass="0.001" diaginertia="1.63625e-07 1.63625e-07 1.63625e-07" />
+            </body>
+          </body>
+        </body>
+        <body name="right_ring_proximal_link" pos="-0.0046709 -0.010037 0.083982" quat="0.996722 0.0175386 0.0740633 0.0274276">
+          <inertial pos="-0.00234495 5.87955e-06 0.0191774" quat="0.999831 0.000632097 0.0183324 0.000717657" mass="0.009" diaginertia="3.14463e-07 2.97613e-07 1.01829e-07" />
+          <joint name="right_ring_proximal_joint" pos="0 0 0" axis="0 1 0" range="0 1.4661" actuatorfrcrange="-2 2" />
+          <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_ring_proximal_link" />
+          <geom name="right_ring_proximal_collision" size="0.00667592 0.0126479" pos="-0.00224004 -3.1642e-07 0.0189748" quat="0.999865 0 0.0164109 0" type="capsule" group="3" mass="0" />
+          <body name="right_ring_distal_link" pos="0 0 0.035">
+            <inertial pos="0.00471282 -2.41852e-08 0.0172487" quat="0.98595 -3.85804e-05 0.16704 -0.000198513" mass="0.009" diaginertia="5.60993e-07 5.56818e-07 8.24719e-08" />
+            <joint name="right_ring_distal_joint" pos="0 0 0" axis="0 1 0" range="0 1.693" actuatorfrcrange="-2 2" />
+            <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_ring_distal_link" />
+            <geom name="right_ring_distal_collision" size="0.00496754 0.017997" pos="0.00459789 -3.30678e-08 0.0166661" quat="0.982528 0 0.186114 0" type="capsule" group="3" mass="0" />
+            <body name="right_ring_tip" pos="0.012266 0 0.039501" quat="0.971859 0 0.235565 0">
+              <inertial pos="0 0 0" mass="0.001" diaginertia="1.63625e-07 1.63625e-07 1.63625e-07" />
+            </body>
+          </body>
+        </body>
+        <body name="right_pinky_proximal_link" pos="-0.0023566 -0.029366 0.078694" quat="0.992245 0.052387 0.0771065 0.0822136">
+          <inertial pos="-0.00213212 7.75039e-06 0.0160672" quat="0.999803 0.000555178 0.0198191 0.000562874" mass="0.009" diaginertia="1.97745e-07 1.82023e-07 8.19805e-08" />
+          <joint name="right_pinky_proximal_joint" pos="0 0 0" axis="0 1 0" range="0 1.4661" actuatorfrcrange="-2 2" />
+          <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_pinky_proximal_link" />
+          <geom name="right_pinky_proximal_collision" size="0.00667885 0.0101984" pos="-0.00197533 -2.90235e-07 0.015824" quat="0.999878 0 0.0156398 0" type="capsule" group="3" mass="0" />
+          <body name="right_pinky_distal_link" pos="0 0 0.029">
+            <inertial pos="0.00398576 -1.18733e-07 0.0141074" quat="0.98606 6.65939e-06 0.166391 -1.12373e-06" mass="0.009" diaginertia="3.15321e-07 3.10873e-07 6.42597e-08" />
+            <joint name="right_pinky_distal_joint" pos="0 0 0" axis="0 1 0" range="0 1.693" actuatorfrcrange="-2 2" />
+            <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" rgba="1 1 1 1" mesh="right_pinky_distal_link" />
+            <geom name="right_pinky_distal_collision" size="0.00489078 0.0150353" pos="0.00386764 -3.4534e-07 0.0135722" quat="0.981144 0 0.193279 0" type="capsule" group="3" mass="0" />
+            <body name="right_pinky_tip" pos="0.010221 0 0.032918" quat="0.971859 0 0.235565 0">
+              <inertial pos="0 0 0" mass="0.001" diaginertia="1.63625e-07 1.63625e-07 1.63625e-07" />
+            </body>
+          </body>
+        </body>
+      </body>
+    </worldbody>
+
+  <equality>
+    <joint name="right_pinky_distal_joint_coupling" joint1="right_pinky_distal_joint" joint2="right_pinky_proximal_joint" polycoef="0 1.155 0 0 0" />
+    <joint name="right_ring_distal_joint_coupling" joint1="right_ring_distal_joint" joint2="right_ring_proximal_joint" polycoef="0 1.155 0 0 0" />
+    <joint name="right_middle_distal_joint_coupling" joint1="right_middle_distal_joint" joint2="right_middle_proximal_joint" polycoef="0 1.155 0 0 0" />
+    <joint name="right_index_distal_joint_coupling" joint1="right_index_distal_joint" joint2="right_index_proximal_joint" polycoef="0 1.155 0 0 0" />
+    <joint name="right_thumb_distal_joint_coupling" joint1="right_thumb_distal_joint" joint2="right_thumb_proximal_joint" polycoef="0 1 0 0 0" />
+  </equality>
+</mujoco>

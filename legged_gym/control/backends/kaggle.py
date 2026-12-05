@@ -80,6 +80,114 @@ def kaggle_credentials_available() -> bool:
     return (Path.home() / ".kaggle" / "kaggle.json").is_file()
 
 
+# ---- weekly accelerator quota (live, from Kaggle's own API) ----
+#
+# Kaggle's free tier gives each account a weekly GPU budget (30 h at the time
+# of writing) and a separate TPU one. The same numbers its Settings page
+# shows come from this endpoint (kagglesdk's
+# KernelsApiService.GetAcceleratorQuotaStatistics); calling it is free — it
+# does not start a kernel. It is hit with plain urllib + the kaggle.json
+# credentials so the control server doesn't need the `kaggle` package in its
+# own venv (the mjlab venv doesn't have it).
+QUOTA_URL = "https://api.kaggle.com/v1/kernels.KernelsApiService/GetAcceleratorQuotaStatistics"
+QUOTA_TTL_S = 60          # re-ask Kaggle at most once a minute
+QUOTA_HTTP_TIMEOUT_S = 15
+
+_quota_lock = threading.Lock()
+_quota_state = {"data": None, "error": None, "fetched_at": 0.0, "inflight": False}
+
+
+def _kaggle_basic_auth() -> Optional[str]:
+    import base64
+    user, key = os.environ.get("KAGGLE_USERNAME"), os.environ.get("KAGGLE_KEY")
+    if not (user and key):
+        try:
+            creds = json.loads((Path.home() / ".kaggle" / "kaggle.json").read_text())
+            user, key = creds.get("username"), creds.get("key")
+        except (OSError, ValueError):
+            return None
+    if not (user and key):
+        return None
+    return "Basic " + base64.b64encode(f"{user}:{key}".encode()).decode()
+
+
+def _duration_s(value) -> float:
+    """Kaggle serializes protobuf Durations as strings like '22683.197s'."""
+    if value is None:
+        return 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    return float(str(value).rstrip("s") or 0)
+
+
+def parse_quota_response(raw: dict) -> dict:
+    """Kaggle's JSON -> {resets_at, gpu: {...}, tpu: {...}} in seconds/hours.
+    Pure function (no network) so tests can feed it a recorded response."""
+    out = {"resets_at": raw.get("quotaRefreshTime")}
+    for name, field in (("gpu", "gpuQuota"), ("tpu", "tpuQuota")):
+        q = raw.get(field) or {}
+        used = _duration_s(q.get("timeUsed"))
+        reserved = _duration_s(q.get("timeReserved"))
+        allowed = _duration_s(q.get("totalTimeAllowed"))
+        remaining = max(0.0, allowed - used - reserved)
+        out[name] = {
+            "used_s": used, "reserved_s": reserved, "allowed_s": allowed,
+            "remaining_s": remaining,
+            "used_h": round(used / 3600, 2), "reserved_h": round(reserved / 3600, 2),
+            "allowed_h": round(allowed / 3600, 2), "remaining_h": round(remaining / 3600, 2),
+        }
+    return out
+
+
+def _fetch_quota_blocking() -> dict:
+    import urllib.request
+    auth = _kaggle_basic_auth()
+    if auth is None:
+        raise RuntimeError("no Kaggle credentials (~/.kaggle/kaggle.json)")
+    req = urllib.request.Request(QUOTA_URL, data=b"{}", method="POST", headers={
+        "Content-Type": "application/json", "Authorization": auth})
+    with urllib.request.urlopen(req, timeout=QUOTA_HTTP_TIMEOUT_S) as resp:
+        return parse_quota_response(json.loads(resp.read().decode()))
+
+
+def _refresh_quota_in_background() -> None:
+    try:
+        data, err = _fetch_quota_blocking(), None
+    except Exception as e:  # noqa: BLE001 - a status widget must never crash the server
+        data, err = None, f"{type(e).__name__}: {e}"
+    with _quota_lock:
+        if data is not None:
+            _quota_state["data"] = data
+        _quota_state["error"] = err
+        _quota_state["fetched_at"] = time.time()
+        _quota_state["inflight"] = False
+
+
+def kaggle_quota(force: bool = False) -> dict:
+    """Non-blocking snapshot of the account's weekly Kaggle quota.
+
+    ControlService runs every call on the sim thread, so this never touches
+    the network itself: it returns the cached answer at once and, when that
+    is older than QUOTA_TTL_S (or `force`), refreshes it on a daemon thread.
+    The very first call therefore returns state='loading'; the web asks again
+    a few seconds later. On an error the last good numbers are kept and
+    `error` says why they may be stale."""
+    if not kaggle_credentials_available() and not os.environ.get("KAGGLE_KEY"):
+        return {"available": False, "state": "not_configured"}
+    with _quota_lock:
+        st = dict(_quota_state)
+        stale = force or (time.time() - st["fetched_at"] > QUOTA_TTL_S)
+        if stale and not st["inflight"]:
+            _quota_state["inflight"] = True
+            threading.Thread(target=_refresh_quota_in_background, daemon=True,
+                             name="kaggle-quota").start()
+    if st["data"] is None:
+        return {"available": True, "state": "error" if st["error"] else "loading",
+                "error": st["error"]}
+    return {"available": True, "state": "ok", "error": st["error"],
+            "fetched_at": st["fetched_at"], **st["data"]}
+
+
 def _build_kernel_script(train_flags: List[str], branch: str,
                           has_base_checkpoint: bool = False) -> str:
     """The actual Python program Kaggle executes. Bootstraps a Python 3.8
