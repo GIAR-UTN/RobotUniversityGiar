@@ -27,7 +27,7 @@ when it starts).
 
 usage:
   python legged_gym/scripts/local_blocks.py [--blocks 0] [--minutes 10] \\
-      [--num_envs 1024] [--push] [--extra "--choreo 0.6 ..."]
+      [--num_envs 512] [--push] [--extra "--choreo 0.6 ..."]
   --blocks 0 = run until a file named STOP appears in the chain folder.
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ PY = sys.executable
 CHAIN = REPO / "policies" / "g1edu_hands_chain"
 CHAIN_BASE_TXT = REPO / "kaggle" / "chain_base.txt"
 TASK = "Rugiar-G1Edu-Hands"
-DEFAULT_EXTRA = "--choreo 0.6 --choreo_weights lateral=3,crouch=2,cut=2"
+DEFAULT_EXTRA = "--choreo 0.6 --choreo_weights lateral=3,crouch=2,cut=2 --native_threads 5"
 
 
 def sh(cmd, **kw):
@@ -77,7 +77,8 @@ def save_state(st):
 
 def gate(st, onnx, out_json):
   base_onnx = REPO / f"policies/{st['base_name']}/checkpoint.onnx"
-  r = sh([PY, "legged_gym/scripts/choreo_eval.py", "--reps", "2", "--json", str(out_json),
+  r = sh([PY, "legged_gym/scripts/choreo_eval.py", "--reps", "2", "--workers", "2",
+          "--threads", "4", "--json", str(out_json),
           f"base={base_onnx}", f"cand={onnx}"], env=env(), capture_output=True, text=True)
   text = r.stdout + r.stderr
   if r.returncode != 0:
@@ -101,6 +102,24 @@ def gate(st, onnx, out_json):
   return True, "ok", worse
 
 
+def free_pct():
+  """macOS memory_pressure's free percentage (100 if unavailable)."""
+  try:
+    out = subprocess.run(["memory_pressure"], capture_output=True, text=True, timeout=30).stdout
+    for line in out.splitlines():
+      if "free percentage" in line:
+        return int(line.rsplit(":", 1)[1].strip().rstrip("%"))
+  except Exception:
+    pass
+  return 100
+
+
+def wait_for_memory(args):
+  while (f := free_pct()) < args.min_free_pct:
+    print(f"[chain] memory free {f}% < {args.min_free_pct}%, waiting", flush=True)
+    time.sleep(60)
+
+
 def run_block(st, args):
   k = st["minor"] + 1
   name = f"hands_v{st['major']}_{k}"
@@ -116,8 +135,19 @@ def run_block(st, args):
          "--seed", str(st["seed"]), "--from_checkpoint", str(REPO / st["head"]),
          "--result_path", str(res), "--progress_path", str(prog)] + args.extra.split()
   t0 = time.time()
+  # 2026-12-05: 1024 envs ran the 16 GB Mac out of memory (macOS "out of
+  # application memory" with other apps open). 512 envs / 5 threads peak at
+  # ~3.3 GB; a watchdog also kills the block if free memory drops too low.
+  print("+", " ".join(map(str, cmd)), flush=True)
   with open(log, "w") as f:
-    rc = sh(cmd, env=env(), stdout=f, stderr=subprocess.STDOUT).returncode
+    p = subprocess.Popen(cmd, cwd=REPO, env=env(), stdout=f, stderr=subprocess.STDOUT)
+    while p.poll() is None:
+      time.sleep(15)
+      if free_pct() < args.kill_free_pct:
+        p.kill()
+        p.wait()
+        return None, f"killed: memory free below {args.kill_free_pct}%"
+    rc = p.returncode
   if rc != 0 or not res.exists():
     return None, f"training failed (rc {rc}), see {log}"
   r = json.loads(res.read_text())
@@ -175,7 +205,9 @@ def main():
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   ap.add_argument("--blocks", type=int, default=0, help="number of blocks (0 = until STOP file)")
   ap.add_argument("--minutes", type=float, default=10)
-  ap.add_argument("--num_envs", type=int, default=1024)
+  ap.add_argument("--num_envs", type=int, default=512)
+  ap.add_argument("--min_free_pct", type=int, default=25, help="wait before a block until this much memory is free")
+  ap.add_argument("--kill_free_pct", type=int, default=15, help="kill a running block below this")
   ap.add_argument("--policy_device", default="mps")
   ap.add_argument("--extra", default=DEFAULT_EXTRA, help="extra mjlab_train.py flags (same as the cloud round)")
   ap.add_argument("--push", action="store_true")
@@ -190,6 +222,7 @@ def main():
     if (CHAIN / "STOP").exists():
       print("STOP file found, ending the chain", flush=True)
       break
+    wait_for_memory(args)
     info, why = run_block(st, args)
     n += 1
     if info:
