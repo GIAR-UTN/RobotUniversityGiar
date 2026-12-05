@@ -1,0 +1,207 @@
+"""Chain short local training blocks (v6.1, v6.2, ...) while the cloud queues.
+
+José (2026-12-05): a Kaggle round once waited 3.5 h, another 9+ h, in the
+queue. Instead of idling, the Mac trains in 10-minute blocks, each one
+continuing the last (same task, same choreography mix, Adam state carried
+over), and the chain head is pushed so the next cloud round starts from it.
+
+Each block:
+  1. trains with mjlab_train.py --native_physics (native MuJoCo on the CPU
+     cores, ~11x mujoco_warp's CPU backend, same rewards/obs/DR) and the
+     policy on the Apple GPU (--policy_device mps);
+  2. is gated on the validation choreographies (choreo_eval.py, native
+     engine) against the chain's base policy: a case that falls where the
+     base did not rejects the block, and the next block retries from the last
+     accepted one with another seed;
+  3. if accepted, becomes policies/g1edu_hands_v<major>_<k>/ (checkpoint.onnx,
+     train_checkpoint.pt, meta.json -- what the viewer's Refresh picks up) and
+     the chain head: policies/g1edu_hands_chain/ + kaggle/chain_base.txt.
+  4. with --push, the chain head is committed and pushed at most every
+     --push_every_min minutes (each checkpoint is ~11 MB with its Adam state;
+     pushing every block would bloat the repo).
+
+On Kaggle, mjlab_train.py replaces the kernel's default base checkpoint by
+kaggle/chain_base.txt when that file exists, so a kernel that was queued
+before the chain advanced still starts from its head (it clones the branch
+when it starts).
+
+usage:
+  python legged_gym/scripts/local_blocks.py [--blocks 0] [--minutes 10] \\
+      [--num_envs 1024] [--push] [--extra "--choreo 0.6 ..."]
+  --blocks 0 = run until a file named STOP appears in the chain folder.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+PY = sys.executable
+CHAIN = REPO / "policies" / "g1edu_hands_chain"
+CHAIN_BASE_TXT = REPO / "kaggle" / "chain_base.txt"
+TASK = "Rugiar-G1Edu-Hands"
+DEFAULT_EXTRA = "--choreo 0.6 --choreo_weights lateral=3,crouch=2,cut=2"
+
+
+def sh(cmd, **kw):
+  print("+", cmd if isinstance(cmd, str) else " ".join(map(str, cmd)), flush=True)
+  return subprocess.run(cmd, cwd=REPO, **kw)
+
+
+def env():
+  return dict(os.environ, SIMULATOR="mjlab", PYTHONPATH="")
+
+
+def load_state():
+  f = CHAIN / "chain.json"
+  if f.exists():
+    return json.loads(f.read_text())
+  return {
+    "base_name": "g1edu_hands_v6", "major": 6, "minor": 0,
+    "head": "policies/g1edu_hands_v6/train_checkpoint.pt",
+    "head_onnx": "policies/g1edu_hands_v6/checkpoint.onnx",
+    "head_name": "g1edu_hands_v6", "blocks": [], "seed": 100,
+  }
+
+
+def save_state(st):
+  CHAIN.mkdir(parents=True, exist_ok=True)
+  (CHAIN / "chain.json").write_text(json.dumps(st, indent=1))
+
+
+def gate(st, onnx, out_json):
+  base_onnx = REPO / f"policies/{st['base_name']}/checkpoint.onnx"
+  r = sh([PY, "legged_gym/scripts/choreo_eval.py", "--reps", "2", "--json", str(out_json),
+          f"base={base_onnx}", f"cand={onnx}"], env=env(), capture_output=True, text=True)
+  text = r.stdout + r.stderr
+  if r.returncode != 0:
+    return False, "eval failed: " + text[-400:], []
+  falls, worse = [], []
+  case = None
+  for line in text.splitlines():
+    if line and not line.startswith(" ") and "[" in line:
+      case = line.split()[0]
+    s = line.strip()
+    if s.startswith("base") and "FELL" in s:
+      falls.append((case, "base"))
+    if s.startswith("cand") and "FELL" in s:
+      falls.append((case, "cand"))
+    if s.startswith("cand vs base"):
+      worse = s.split("worse:", 1)[1].strip().split(", ") if "worse:" in s else []
+  base_fell = {c for c, who in falls if who == "base"}
+  new_falls = sorted({c for c, who in falls if who == "cand"} - base_fell)
+  if new_falls:
+    return False, f"new falls in {', '.join(new_falls)}", worse
+  return True, "ok", worse
+
+
+def run_block(st, args):
+  k = st["minor"] + 1
+  name = f"hands_v{st['major']}_{k}"
+  work = CHAIN / "work"
+  work.mkdir(parents=True, exist_ok=True)
+  res = work / f"{name}_result.json"
+  prog = work / f"{name}_progress.json"
+  log = work / f"{name}.log"
+  st["seed"] += 1
+  cmd = [PY, "legged_gym/scripts/mjlab_train.py", "--task", TASK, "--name", name,
+         "--num_envs", str(args.num_envs), "--device", "cpu", "--native_physics",
+         "--policy_device", args.policy_device, "--max_minutes", str(args.minutes),
+         "--seed", str(st["seed"]), "--from_checkpoint", str(REPO / st["head"]),
+         "--result_path", str(res), "--progress_path", str(prog)] + args.extra.split()
+  t0 = time.time()
+  with open(log, "w") as f:
+    rc = sh(cmd, env=env(), stdout=f, stderr=subprocess.STDOUT).returncode
+  if rc != 0 or not res.exists():
+    return None, f"training failed (rc {rc}), see {log}"
+  r = json.loads(res.read_text())
+  p = json.loads(prog.read_text()) if prog.exists() else {}
+  ok, why, worse = gate(st, r["policy_path"], work / f"{name}_choreo.json")
+  info = {
+    "version": f"{st['major']}.{k}", "name": name, "accepted": ok, "why": why,
+    "worse_cases": worse, "iterations": r["iterations_done"],
+    "reward": p.get("reward"), "episode_length": p.get("episode_length"),
+    "minutes": round((time.time() - t0) / 60, 1), "from": st["head_name"],
+  }
+  if not ok:
+    return info, why
+  pname = f"g1edu_hands_v{st['major']}_{k}"
+  dst = REPO / "policies" / pname
+  dst.mkdir(parents=True, exist_ok=True)
+  shutil.copy(r["policy_path"], dst / "checkpoint.onnx")
+  shutil.copy(r["train_checkpoint_path"], dst / "train_checkpoint.pt")
+  meta = {
+    "task": TASK, "created_at": time.time(), "simulator": "mjlab",
+    "category": "g1edu-mjlab-velocity", "base_policy": st["head_name"],
+    "iterations_done": r["iterations_done"], "reward_scales": {},
+    "trained_via": (f"local block v{info['version']} (local_blocks.py: native MuJoCo physics on "
+                    f"the CPU, policy on {args.policy_device}, {args.num_envs} envs, "
+                    f"{args.minutes:g} min, Adam resumed)"),
+    "note": (f"Chain block v{info['version']} on top of {st['head_name']}. Gate: no new falls "
+             f"in the validation choreographies vs {st['base_name']}; cases flagged worse: "
+             f"{', '.join(worse) or 'none'}. Training reward {info['reward']}, episode length "
+             f"{info['episode_length']}. Sim only."),
+  }
+  (dst / "meta.json").write_text(json.dumps(meta, indent=1))
+  # chain head
+  CHAIN.mkdir(parents=True, exist_ok=True)
+  for fn in ("checkpoint.onnx", "train_checkpoint.pt", "meta.json"):
+    shutil.copy(dst / fn, CHAIN / fn)
+  st.update(minor=k, head=str((dst / "train_checkpoint.pt").relative_to(REPO)),
+            head_onnx=str((dst / "checkpoint.onnx").relative_to(REPO)), head_name=pname)
+  CHAIN_BASE_TXT.write_text("policies/g1edu_hands_chain/train_checkpoint.pt\n")
+  return info, "accepted"
+
+
+def push(st):
+  files = ["policies/g1edu_hands_chain", "kaggle/chain_base.txt"]
+  sh(["git", "add", "-f"] + files)
+  msg = (f"Local chain head v{st['major']}.{st['minor']} ({st['head_name']})\n\n"
+         f"Blocks so far: {len(st['blocks'])}, accepted "
+         f"{sum(b['accepted'] for b in st['blocks'])}. See policies/g1edu_hands_chain/chain.json.\n\n"
+         "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
+         "Claude-Session: https://claude.ai/code/session_01BVfhP3WPXKyjVwaaQSSVt8")
+  if sh(["git", "commit", "-q", "-m", msg, "--"] + files).returncode == 0:
+    sh(["git", "push", "-q", "giar", "HEAD"])
+
+
+def main():
+  ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+  ap.add_argument("--blocks", type=int, default=0, help="number of blocks (0 = until STOP file)")
+  ap.add_argument("--minutes", type=float, default=10)
+  ap.add_argument("--num_envs", type=int, default=1024)
+  ap.add_argument("--policy_device", default="mps")
+  ap.add_argument("--extra", default=DEFAULT_EXTRA, help="extra mjlab_train.py flags (same as the cloud round)")
+  ap.add_argument("--push", action="store_true")
+  ap.add_argument("--push_every_min", type=float, default=30)
+  args = ap.parse_args()
+
+  st = load_state()
+  save_state(st)
+  last_push = 0.0
+  n = 0
+  while args.blocks == 0 or n < args.blocks:
+    if (CHAIN / "STOP").exists():
+      print("STOP file found, ending the chain", flush=True)
+      break
+    info, why = run_block(st, args)
+    n += 1
+    if info:
+      st["blocks"].append(info)
+    save_state(st)
+    print(f"[chain] block {n}: {why}; head = {st['head_name']}", flush=True)
+    if args.push and info and info["accepted"] and time.time() - last_push >= args.push_every_min * 60:
+      push(st)
+      last_push = time.time()
+  if args.push and st["blocks"] and time.time() - last_push > 0 and last_push == 0.0:
+    push(st)
+
+
+if __name__ == "__main__":
+  main()

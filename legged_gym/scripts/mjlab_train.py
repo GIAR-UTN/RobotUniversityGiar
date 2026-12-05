@@ -123,6 +123,18 @@ def build_parser() -> argparse.ArgumentParser:
                         help="per-tag case weights, e.g. 'lateral=3,crouch=2,cut=2'")
     parser.add_argument('--device', type=str, default='cpu',
                         help="torch/mujoco device for both the env and the runner ('cpu', 'cuda:0')")
+    parser.add_argument('--native_physics', action='store_true', default=False,
+                        help="step the physics with native MuJoCo on a CPU thread pool instead of "
+                             "mujoco_warp (env must be on cpu): ~11x faster on a Mac, same "
+                             "rewards/obs/DR (mjlab_tasks/native_physics.py)")
+    parser.add_argument('--native_threads', type=int, default=None,
+                        help="worker threads for --native_physics (default: cores - 2)")
+    parser.add_argument('--policy_device', type=str, default=None,
+                        help="device for the policy/PPO update when it differs from the env's, "
+                             "e.g. 'mps' (Apple GPU) with a cpu env; default: --device")
+    parser.add_argument('--fresh_optimizer', action='store_true', default=False,
+                        help="with --from_checkpoint, start Adam from scratch at the config's "
+                             "learning rate instead of resuming the checkpoint's optimizer")
     parser.add_argument('--from_checkpoint', type=str, default=None,
                         help="fine-tune from this checkpoint's weights (optimizer state NOT "
                              "carried over, and the iteration counter is NOT resumed — this "
@@ -248,6 +260,19 @@ def main():
     # simulates its own num_envs on cuda:LOCAL_RANK and rsl-rl all-reduces
     # the gradients (it reads WORLD_SIZE/RANK itself and inits NCCL). Only
     # rank 0 logs, saves, exports and writes progress/result files.
+    # Local chain (legged_gym/scripts/local_blocks.py): a Kaggle kernel embeds
+    # its base checkpoint when it is pushed, but clones the branch when it
+    # starts -- hours later, after the Mac may have trained several blocks.
+    # kaggle/chain_base.txt names the chain head; on Kaggle, a hands
+    # fine-tune starts from it instead of the kernel's stale default.
+    chain_txt = os.path.join(REPO_ROOT, "kaggle", "chain_base.txt")
+    if (os.environ.get("KAGGLE_KERNEL_RUN_TYPE") and cli.from_checkpoint
+            and cli.task == "Rugiar-G1Edu-Hands" and os.path.isfile(chain_txt)):
+        head = os.path.join(REPO_ROOT, open(chain_txt).read().strip())
+        if os.path.isfile(head):
+            print(f"[chain] starting from the local chain head {head} "
+                  f"instead of {cli.from_checkpoint}")
+            cli.from_checkpoint = head
     world = int(os.environ.get("WORLD_SIZE", "1"))
     rank = int(os.environ.get("RANK", "0"))
     if world > 1:
@@ -282,6 +307,10 @@ def main():
 
     configure_torch_backends()
     env = ManagerBasedRlEnv(cfg=env_cfg, device=cli.device)
+    if cli.native_physics:
+        from mjlab_tasks.native_physics import enable_native_physics
+        nat = enable_native_physics(env, cli.native_threads)
+        print(f"[mjlab_train] native MuJoCo physics on {len(nat.chunks)} threads")
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
     # 2026-12-04: hands_v5_guard2 died at iteration 5 with "Mean value loss:
     # inf" -> NaN action std, hands_v5 survived a 1e27 value loss at
@@ -329,12 +358,30 @@ def main():
     env.step = _safe_step
     # registry_name deliberately not passed — MotionTrackingOnPolicyRunner
     # defaults it to None, which is what we want (no wandb registry).
-    runner = runner_cls(env, asdict(agent_cfg), log_dir, cli.device)
+    # rsl-rl moves obs/rewards to its own device and actions back to the
+    # env's, so the policy can live on the Apple GPU while the env is on cpu.
+    policy_device = cli.policy_device or cli.device
+    runner = runner_cls(env, asdict(agent_cfg), log_dir, policy_device)
 
     if cli.from_checkpoint:
-        print(f"Fine-tuning from: {cli.from_checkpoint} (optimizer state NOT carried over)")
+        # 2026-12-05: fine-tunes used to restart Adam at the config's 1e-3,
+        # while v6 had converged to 5e-5 (the adaptive KL schedule). 20x the
+        # step size on fresh moments wrecked v6 in 3 iterations (it fell in
+        # every validation choreography, warp or native physics alike) and a
+        # long run had to spend its first stretch recovering. Resuming the
+        # checkpoint's optimizer (moments + learning rate) keeps the policy
+        # intact: 0 falls after the same 3 iterations.
+        import torch as _t
+        has_opt = "optimizer_state_dict" in _t.load(
+            cli.from_checkpoint, map_location="cpu", weights_only=False)
+        resume_opt = has_opt and not cli.fresh_optimizer
+        print(f"Fine-tuning from: {cli.from_checkpoint} (optimizer state "
+              f"{'resumed' if resume_opt else 'NOT carried over'})")
         runner.load(cli.from_checkpoint, load_cfg={
-            "actor": True, "critic": True, "optimizer": False, "iteration": False, "rnd": True})
+            "actor": True, "critic": True, "optimizer": resume_opt,
+            "iteration": False, "rnd": True}, map_location=policy_device)
+        if resume_opt:
+            print(f"  learning rate resumed at {runner.alg.learning_rate:.2e}")
 
     start_time = time.time()
     deadline = start_time + cli.max_minutes * 60 if cli.max_minutes is not None else None
@@ -405,7 +452,7 @@ def main():
         late = deadline is not None and time.time() >= deadline
         if world > 1:  # every rank must stop on the same chunk, or the all-reduce hangs
             import torch
-            flag = torch.tensor([1.0 if late else 0.0], device=cli.device)
+            flag = torch.tensor([1.0 if late else 0.0], device=policy_device)
             torch.distributed.broadcast(flag, src=0)
             late = bool(flag.item())
         return late
