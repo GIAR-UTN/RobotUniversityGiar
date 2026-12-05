@@ -1,0 +1,7 @@
+{
+ "task": "Rugiar-G1Edu-Hands", "simulator": "mjlab", "category": "g1edu-mjlab-velocity",
+ "base_policy": "g1edu_hands_chain (local chain head at kernel start)",
+ "iterations_done": 1050, "reward_scales": {},
+ "trained_via": "Kaggle 2xT4 torchrun, 90 min, choreo 0.6 lateral=3,crouch=2,cut=2, Adam resumed",
+ "note": "CANDIDATE, not promoted. vs v6: height tracking 2-3x better, xy better, torque similar, no falls; but left turn 1.0 rad/s measured +0.41 (v6 +0.82), yaw error up in turn choreographies, landing forces +40-50 N. Sim only."
+}
