@@ -367,6 +367,18 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     # limit (mjlab's dof_pos_limits at -1.0 per rad of excess was too weak).
     cfg.rewards["feet_flat"] = RewardTermCfg(
         func=mdp.feet_flat, weight=-5.0, params={"sensor_name": "feet_ground_contact"})
+    # v7 (José, 2026-12-05: "veo que los pies resbalan mucho... que no pise
+    # fuerte"). mjlab's foot_slip (-0.1) and soft_landing (-1e-5) were
+    # token weights: in v6 they cost -0.02 and -0.0005 per step while the
+    # stance foot slid at 0.16 m/s on average and landed at ~225 N. x5 and
+    # x50: the slip term then weighs about like feet_flat (~-0.1), the
+    # landing term a quarter of that (~-0.025) -- enough to soften the
+    # footfalls without teaching it to shuffle.
+    cfg.rewards["foot_slip"].weight = -0.5
+    cfg.rewards["soft_landing"].weight = -5e-4
+    # Tight turning circle (José: "mientras más chico el radio mejor").
+    cfg.rewards["turn_in_place"] = RewardTermCfg(
+        func=mdp.turn_in_place, weight=-2.0, params={"command_name": "twist"})
     # -0.25: with v4's ankles past the stop this already costs ~1.2/step,
     # about half of what tracking pays -- strong, without swamping it.
     cfg.rewards["leg_joint_comfort"] = RewardTermCfg(

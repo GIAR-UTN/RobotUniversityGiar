@@ -13,7 +13,7 @@ import torch  # noqa: E402
 import mjlab_tasks  # noqa: F401,E402
 from mjlab.envs import ManagerBasedRlEnv  # noqa: E402
 from mjlab.tasks.registry import load_env_cfg  # noqa: E402
-from mjlab_tasks.velocity.choreography import DEFAULT_STEP_S, load_cases  # noqa: E402
+from mjlab_tasks.velocity.choreography import DEFAULT_STEP_S, load_cases, min_step_s  # noqa: E402
 
 
 def test_cases_are_well_formed():
@@ -21,10 +21,17 @@ def test_cases_are_well_formed():
         cases = load_cases(split)
         assert cases
         for c in cases:
-            for s in c["steps"]:
+            # A case loops (train mode draws the next case from its first
+            # step), so the first step comes from a stop: start/stop timing.
+            prev = None
+            for i, s in enumerate(c["steps"]):
                 assert len(s["cmd"]) == 4
                 assert 0.4 <= s["cmd"][3] <= 0.72
-                assert s.get("dur", DEFAULT_STEP_S) >= 3.0, f"{c['name']}: steps under 3 s only teach the transition"
+                need = min_step_s(prev, s["cmd"])
+                assert s.get("dur", DEFAULT_STEP_S) >= need - 1e-6, (
+                    f"{c['name']} step {i}: {s.get('dur', DEFAULT_STEP_S)} s leaves no time to stabilize "
+                    f"after the transition (needs {need:.1f} s)")
+                prev = s["cmd"]
     names = [c["name"] for c in load_cases("all")]
     assert len(names) == len(set(names))
 

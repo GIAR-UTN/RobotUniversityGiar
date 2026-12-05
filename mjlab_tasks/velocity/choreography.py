@@ -34,6 +34,36 @@ from .grip_command import UniformVelocityHeightGripCommand, UniformVelocityHeigh
 CHOREO_FILE = os.path.join(os.path.dirname(__file__), "choreographies.json")
 DEFAULT_STEP_S = 4.0
 
+# Measured on v5 (2026-12-04): seconds to complete each kind of change.
+TRANSITION_S = {"turn": 0.4, "sidestep": 0.8, "fwd_back": 1.0, "start_stop": 1.2, "height": 0.9}
+SETTLE_S = 1.5   # after the transition: let the previous move's effect die out
+
+
+def transition_s(prev: list[float] | None, cmd: list[float]) -> float:
+    """Time the robot needs to go from command ``prev`` to ``cmd`` (the
+    slowest kind of change involved). José (2026-12-05): steps may get
+    faster, but each one must still leave room for the transition plus a
+    window to stabilize."""
+    if prev is None:
+        return TRANSITION_S["start_stop"]
+    t = 0.0
+    moving = lambda c: abs(c[0]) + abs(c[1]) > 0.05
+    if moving(prev) != moving(cmd):
+        t = max(t, TRANSITION_S["start_stop"])
+    if prev[0] * cmd[0] < 0:
+        t = max(t, TRANSITION_S["fwd_back"])
+    if prev[1] * cmd[1] < 0:
+        t = max(t, TRANSITION_S["sidestep"])
+    if (prev[2] * cmd[2] < 0) or ((abs(prev[2]) > 0.05) != (abs(cmd[2]) > 0.05)):
+        t = max(t, TRANSITION_S["turn"])
+    if abs(prev[3] - cmd[3]) > 0.05:
+        t = max(t, TRANSITION_S["height"])
+    return t
+
+
+def min_step_s(prev: list[float] | None, cmd: list[float]) -> float:
+    return transition_s(prev, cmd) + SETTLE_S
+
 
 def load_cases(split: str = "train", path: str = CHOREO_FILE) -> list[dict]:
     with open(path) as f:

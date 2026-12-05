@@ -358,3 +358,16 @@ def physics_blowup(env, max_joint_vel: float = 100.0, max_root_vel: float = 15.0
     bad |= jv.abs().nan_to_num(0.0).max(-1).values > max_joint_vel
     bad |= rv.norm(dim=-1).nan_to_num(0.0) > max_root_vel
     return bad
+
+
+def turn_in_place(env, command_name: str, wz_min: float = 0.3, vxy_max: float = 0.05,
+                  asset_name: str = "robot") -> torch.Tensor:
+    """Squared base xy speed while the command is a pure turn.
+
+    José (2026-12-05): the smaller the turning circle the better. v6 turns in
+    place with a 0.06-0.10 m radius; the plain velocity tracking barely sees
+    that drift, this term looks only at it."""
+    cmd = env.command_manager.get_command(command_name)
+    pure = (cmd[:, :2].norm(dim=-1) < vxy_max) & (cmd[:, 2].abs() > wz_min)
+    v = env.scene[asset_name].data.root_link_lin_vel_b[:, :2]
+    return v.square().sum(-1) * pure.float()
