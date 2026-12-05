@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import math
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -339,7 +340,19 @@ class ControlService:
         def vec3(t):
             return [float(x) for x in t[0]] if t is not None else None
 
+        yaw = None
+        if getattr(self.adapter, "base_quat_order", None) == "wxyz" and state.base_quat is not None:
+            w, x, y, z = (float(v) for v in state.base_quat[0])
+            yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
         return {
+            "base_yaw": {
+                "value": yaw, "unit": "rad", "source": "sim_ground_truth",
+                "label": "Heading (yaw)",
+                "note": "World-frame heading from the simulator's base orientation; lets a "
+                        "client pilot a course (agility_pilot.py). None where the backend's "
+                        "quaternion order isn't declared.",
+            },
             "base_height": {
                 "value": scalar(state.base_height), "unit": "m", "source": "sim_ground_truth",
                 "label": "Base height",

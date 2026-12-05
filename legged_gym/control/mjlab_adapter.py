@@ -49,6 +49,9 @@ class MjlabAdapter:
     """
 
     backend_name = "mjlab"
+    # RobotState.base_quat is w,x,y,z here (MuJoCo's order), which lets
+    # ControlService._telemetry() report the heading (base_yaw).
+    base_quat_order = "wxyz"
     # "motion": True gates the web UI's Motion panel — see
     # ControlService.status()'s docstring on capabilities being
     # adapter-declared, not UI-hardcoded, and web/app.js's applyStatus(),

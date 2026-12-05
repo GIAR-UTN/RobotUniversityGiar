@@ -253,6 +253,11 @@ let mouseLookActive = false;
 // coast. Flip off whenever a different client (MCP server, gamepad, a
 // home-made controller) is the one actually driving.
 let localControlEnabled = true;
+// True while the velocity command on the server came from ANOTHER client
+// (agility_pilot.py, the rugiar MCP, a second tab) and this page has not
+// touched it since. The local decel-to-zero coast must not run then: it
+// would ramp that client's command to zero and fight it every frame.
+let commandFromElsewhere = false;
 
 function send(method, params = {}) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -1155,8 +1160,11 @@ function applyStatus(status) {
   // intentionally immediate (no damping) — direct drag and server echo
   // must both feel 1:1, with no added lag; only accel/decel get smoothing.
   const activelyDriving = localControlEnabled &&
-    (draggingCommand || heldMoveKeys.size > 0 || mouseLookActive || (!auto && !isSettled()));
+    (draggingCommand || heldMoveKeys.size > 0 || mouseLookActive || (!auto && !isSettled() && !commandFromElsewhere));
   if (status.command && !activelyDriving) {
+    if (status.command.vx !== cruiseVx || status.command.vy !== cruiseVy || status.command.yaw !== cruiseYaw) {
+      commandFromElsewhere = true;
+    }
     cruiseVx = status.command.vx;
     cruiseVy = status.command.vy;
     cruiseYaw = status.command.yaw;
@@ -2332,7 +2340,8 @@ function frame(now) {
   // with local accel/decel. Same when local control is switched off: skip
   // the whole held-key/decel-coast loop so this page never sends its own
   // set_command while another client is driving.
-  if (localControlEnabled && latestStatus?.random_events?.auto_commands !== true) {
+  if (heldMoveKeys.size > 0 || draggingCommand || mouseLookActive) commandFromElsewhere = false;
+  if (localControlEnabled && latestStatus?.random_events?.auto_commands !== true && !commandFromElsewhere) {
     const dvx = heldDirection('vx');
     const dvy = heldDirection('vy');
     const dyaw = heldDirection('yaw');
@@ -2610,6 +2619,20 @@ function dispatchKeyAction(key) {
   if (binding.action === 'height') startHeightGlide(binding.sign);
   else if (binding.action === 'pause_toggle') send(latestStatus?.paused ? 'resume' : 'pause');
   else if (binding.action === 'restart') $('#btn-restart').click();
+  else if (binding.action === 'grip') setHandGrip(binding.hand, binding.sign);
+}
+
+// Q/Z and E/C (web/keymap.json): the remote's L1/L2 and R1/R2 on the hands
+// task -- a tap opens (sign -1) or closes (sign +1) one hand fully and it
+// stays there, like the shoulder buttons. hand 0 = left, 1 = right.
+function setHandGrip(hand, sign) {
+  if (commandGrip == null) return;  // task without a grip channel
+  if (!localControlEnabled || raceControlsLocked()) return;
+  const s = gripSliders[hand];
+  commandGrip[hand] = Number(sign > 0 ? s.max : s.min);
+  s.value = commandGrip[hand];
+  gripVals[hand].textContent = commandGrip[hand].toFixed(2);
+  sendCruiseCommand();
 }
 
 function setKeycapActive(key, active) {

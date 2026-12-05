@@ -19,10 +19,10 @@
         "right_stick_y": {"label": "Crouch / stand", "detail": "Flick down = crouch, flick up = stand. It latches: the robot stays at that height until you flick the other way, so you can walk, strafe and turn crouched.", "keys": "↑ ↓"},
         "Y": {"label": "Stand", "detail": "Stand up to full height (latched). Same as flicking the right stick up.", "keys": "↑"},
         "X": {"label": "Crouch", "detail": "Crouch to the lowest trained height (latched). Same as flicking the right stick down.", "keys": "↓"},
-        "L2": {"label": "Close left hand", "detail": "Tap: the left hand closes and stays closed. (A tap, not a hold, so L2 + B is never pressed by accident.)"},
-        "L1": {"label": "Open left hand", "detail": "Tap: the left hand opens and stays open."},
-        "R2": {"label": "Close right hand", "detail": "Tap: the right hand closes and stays closed."},
-        "R1": {"label": "Open right hand", "detail": "Tap: the right hand opens and stays open."}
+        "L2": {"label": "Close left hand", "detail": "Tap: the left hand closes and stays closed. (A tap, not a hold, so L2 + B is never pressed by accident.)", "keys": "Z"},
+        "L1": {"label": "Open left hand", "detail": "Tap: the left hand opens and stays open.", "keys": "Q"},
+        "R2": {"label": "Close right hand", "detail": "Tap: the right hand closes and stays closed.", "keys": "C"},
+        "R1": {"label": "Open right hand", "detail": "Tap: the right hand opens and stays open.", "keys": "E"}
       }
     },
     "velocity_height": {
