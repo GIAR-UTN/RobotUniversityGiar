@@ -133,7 +133,7 @@ def wait_for_memory(args):
 def run_block(st, args):
   k = st["minor"] + 1
   name = f"hands_v{st['major']}_{k}"
-  work = CHAIN / "work"
+  work = REPO / "logs" / "local_chain"  # logs/ is gitignored
   work.mkdir(parents=True, exist_ok=True)
   res = work / f"{name}_result.json"
   prog = work / f"{name}_progress.json"
