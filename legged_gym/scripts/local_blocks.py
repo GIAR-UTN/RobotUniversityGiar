@@ -10,9 +10,9 @@ Each block:
      cores, ~11x mujoco_warp's CPU backend, same rewards/obs/DR) and the
      policy on the Apple GPU (--policy_device mps);
   2. is gated on the validation choreographies (choreo_eval.py, native
-     engine) against the chain's base policy: a case that falls where the
-     base did not rejects the block, and the next block retries from the last
-     accepted one with another seed;
+     engine) against the current head: a new fall, or more than MAX_WORSE
+     cases flagged worse, rejects the block, and the next block retries from
+     the last accepted one with another seed;
   3. if accepted, becomes policies/g1edu_hands_v<major>_<k>/ (checkpoint.onnx,
      train_checkpoint.pt, meta.json -- what the viewer's Refresh picks up) and
      the chain head: policies/g1edu_hands_chain/ + kaggle/chain_base.txt.
@@ -75,8 +75,16 @@ def save_state(st):
   (CHAIN / "chain.json").write_text(json.dumps(st, indent=1))
 
 
+MAX_WORSE = 3
+
+
 def gate(st, onnx, out_json):
-  base_onnx = REPO / f"policies/{st['base_name']}/checkpoint.onnx"
+  # Against the current head, not the chain's base: v6.2-v6.5 passed a
+  # falls-only gate vs v6 while 4-7 of 9 validation cases got worse (yaw
+  # tracking +0.02-0.05 rad/s, two turn transitions 0.7 -> 1.4 s), even as
+  # height tracking improved 2-3x. Each block may now cost at most MAX_WORSE
+  # flagged cases vs the block before it.
+  base_onnx = REPO / st["head_onnx"]
   r = sh([PY, "legged_gym/scripts/choreo_eval.py", "--reps", "2", "--workers", "2",
           "--threads", "4", "--json", str(out_json),
           f"base={base_onnx}", f"cand={onnx}"], env=env(), capture_output=True, text=True)
@@ -99,6 +107,8 @@ def gate(st, onnx, out_json):
   new_falls = sorted({c for c, who in falls if who == "cand"} - base_fell)
   if new_falls:
     return False, f"new falls in {', '.join(new_falls)}", worse
+  if len(worse) > MAX_WORSE:
+    return False, f"{len(worse)} cases worse than {st['head_name']}", worse
   return True, "ok", worse
 
 
@@ -174,7 +184,7 @@ def run_block(st, args):
                     f"the CPU, policy on {args.policy_device}, {args.num_envs} envs, "
                     f"{args.minutes:g} min, Adam resumed)"),
     "note": (f"Chain block v{info['version']} on top of {st['head_name']}. Gate: no new falls "
-             f"in the validation choreographies vs {st['base_name']}; cases flagged worse: "
+             f"and at most {MAX_WORSE} cases worse vs {st['head_name']}; cases flagged worse: "
              f"{', '.join(worse) or 'none'}. Training reward {info['reward']}, episode length "
              f"{info['episode_length']}. Sim only."),
   }
