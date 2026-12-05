@@ -72,3 +72,17 @@ def test_train_mode_off_by_default_and_on_when_asked():
         assert env.command_manager.get_term("twist").in_choreo.all()
     finally:
         env.close()
+
+
+def test_native_engine_matches_mjlab():
+    """choreo_native.py re-implements the actor observation, the action
+    mapping (finger joints are interleaved with passive ones) and the physics
+    loop on plain MuJoCo. Same reset, same policy: it must track mjlab to
+    float precision for the first steps (measured 1e-5 at step 10)."""
+    import sys
+    repo = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    sys.path.append(os.path.join(repo, "legged_gym", "scripts"))
+    from choreo_native import check_parity
+    diffs = check_parity(os.path.join(repo, "policies", "g1edu_hands_v5", "checkpoint.onnx"), n_steps=10, verbose=False)
+    assert diffs[0] < 1e-6
+    assert max(diffs) < 1e-3, diffs

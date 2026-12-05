@@ -31,6 +31,7 @@ import os
 import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(REPO)  # append: the repo's own rsl_rl/ must not shadow the pip one
 
 import numpy as np  # noqa: E402
@@ -220,6 +221,9 @@ def main():
     ap.add_argument("--dur_scale", type=float, default=1.0,
                     help="play every step this many times its duration (e.g. 0.6 = 40 %% faster)")
     ap.add_argument("--reps", type=int, default=4, help="runs per case, averaged")
+    ap.add_argument("--engine", default="native", choices=("native", "mjlab"),
+                    help="native: plain MuJoCo, threaded (default, ~20x faster on a Mac); mjlab: the original")
+    ap.add_argument("--threads", type=int, default=8, help="native engine physics threads")
     ap.add_argument("--workers", type=int, default=6, help="parallel processes (M1 Pro: 8 performance cores)")
     ap.add_argument("--steps", action="store_true", help="also print every step")
     ap.add_argument("--json", help="write all scores here")
@@ -228,6 +232,19 @@ def main():
     # MJCF on the Mac's Metal GPU, and the policy is only 1-2 % of the time),
     # so the speed-up is parallel processes: one per (policy, repetition).
     # Measured on the M1 Pro: 6 processes ~1.8x one process's best batch.
+    if a.engine == "native":
+        # choreo_native.py: plain MuJoCo on 8 threads, checked against mjlab
+        # step by step (check_parity: 1e-5 after 50 steps). ~20x physics.
+        # One sim for all policies: identical friction, COM and start poses.
+        from choreo_native import make_sim, run_policy_native
+        sim = make_sim(a.split, a.dur_scale, a.reps, a.threads)
+        res = {}
+        for spec in a.policies:
+            name, path = spec.split("=", 1)
+            cases, L = run_policy_native(path, sim)
+            res[name] = score(cases, L, a.dur_scale)
+        sim.close()
+        return report(a, res)
     import concurrent.futures as cf
     import multiprocessing as mp
     jobs = [(spec.split("=", 1), r) for spec in a.policies for r in range(a.reps)]
@@ -245,6 +262,10 @@ def main():
         T = max(x.shape[0] for x in Ls)   # pad runs that stopped early (all fell) with their last row
         Ls = [np.concatenate([x, np.repeat(x[-1:], T - x.shape[0], 0)]) for x in Ls]
         res[name] = score(cases, np.concatenate(Ls, axis=1), a.dur_scale)
+    return report(a, res)
+
+
+def report(a, res):
     names = list(res)
     f = lambda x, p=2: "  -  " if x is None else (f"{x:.{p}f}" if x != float("inf") else " nunca")  # noqa: E731
     print(f"\nsplit: {a.split}  steps x{a.dur_scale}   (xy m/s, wz rad/s, h m: mean error after the"
