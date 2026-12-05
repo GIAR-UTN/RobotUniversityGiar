@@ -1,11 +1,11 @@
 {
  "task": "Rugiar-G1Edu-Hands",
- "created_at": 1796499846.844838,
+ "created_at": 1796501926.095413,
  "simulator": "mjlab",
  "category": "g1edu-mjlab-velocity",
- "base_policy": "g1edu_hands_v6_6",
+ "base_policy": "g1edu_hands_v6_8",
  "iterations_done": 100,
  "reward_scales": {},
- "trained_via": "local block v6.7 (local_blocks.py: native MuJoCo physics on the CPU, policy on mps, 1024 envs, 10 min, Adam resumed)",
- "note": "Chain block v6.7 on top of g1edu_hands_v6_6. Gate: no new falls and at most 3 cases worse vs g1edu_hands_v6_6; cases flagged worse: val_sidestep_then_turn, val_grip_and_turn, val_fast_turns_reverse. Training reward 117.40713018417358, episode length 995.47. Sim only."
+ "trained_via": "local block v6.9 (local_blocks.py: native MuJoCo physics on the CPU, policy on mps, 1024 envs, 10 min, Adam resumed)",
+ "note": "Chain block v6.9 on top of g1edu_hands_v6_8. Gate: no new falls and at most 3 cases worse vs g1edu_hands_v6_8; cases flagged worse: val_sidestep_then_turn, val_grip_and_turn. Training reward 120.77319046020507, episode length 1000.0. Sim only."
 }
