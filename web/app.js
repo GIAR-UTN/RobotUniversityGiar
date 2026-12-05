@@ -841,8 +841,8 @@ function initPolicyDrag() {
 // A drawing of the robot's factory remote (Unitree G1 wireless remote) with
 // what each control does for the ACTIVE policy, from web/remote_profiles.json
 // (by_policy -> by_task -> default). Lets you learn the remote in sim before
-// holding the real one. Schematic: real layout (sticks on top, D-pad and
-// A/B/X/Y below, two shoulder buttons per side), not to scale.
+// holding the real one. Drawn from a photo of the real remote (see
+// remoteSvg()).
 let remoteProfiles = null;
 let remoteRenderedKey = null;
 const REMOTE_ORDER = ['left_stick', 'right_stick_x', 'right_stick_y', 'Y', 'X', 'A', 'B',
@@ -850,38 +850,69 @@ const REMOTE_ORDER = ['left_stick', 'right_stick_x', 'right_stick_y', 'Y', 'X', 
 const REMOTE_NAMES = {
   left_stick: 'L stick', right_stick_x: 'R stick ↔', right_stick_y: 'R stick ↕',
   up: 'D-pad ↑', down: 'D-pad ↓', left: 'D-pad ←', right: 'D-pad →', start: 'START', select: 'SELECT',
+  F2: 'F3',
 };
 
 function remoteSvg() {
-  const btn = (id, cx, cy, r, text) =>
-    `<g data-ctl="${id}"><circle class="ctl" cx="${cx}" cy="${cy}" r="${r}"/><text class="ctl-text" x="${cx}" y="${cy}">${text}</text><title></title></g>`;
-  const pill = (id, x, y, w, h, text) =>
-    `<g data-ctl="${id}"><rect class="ctl" x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}"/><text class="ctl-text" x="${x + w / 2}" y="${y + h / 2}">${text}</text><title></title></g>`;
+  // Traced from a front photo of the real remote (José, 2026-12-05): a
+  // wide handheld whose middle is a black ribbed tray holding the
+  // button-combo sticker. Left grip: stick on top, D-pad below it, SELECT
+  // and F1 under the D-pad, PG/ST LEDs. Right grip: stick on top, X/Y/A/B
+  // diamond below it, BT/DL LEDs, F3 and START. L1/L2 and R1/R2 sit on the
+  // top edge (drawn peeking above it). The SDK names the F3 key's bit F2
+  // (deploy_real/common/remote_controller.py), so its control id stays F2.
+  const key = (id, cx, cy, w, h, text) =>
+    `<g data-ctl="${id}"><rect class="ctl" x="${cx - w / 2}" y="${cy - h / 2}" width="${w}" height="${h}" rx="${Math.min(w, h) / 2.6}"/><text class="ctl-text" x="${cx}" y="${cy}">${text}</text><title></title></g>`;
+  const face = (id, cx, cy) =>
+    `<g data-ctl="${id}"><circle class="ctl" cx="${cx}" cy="${cy}" r="10"/><text class="ctl-text face" x="${cx}" y="${cy}">${id}</text><title></title></g>`;
+  const pill = (id, cx, cy, label) =>
+    `<g data-ctl="${id}"><rect class="ctl" x="${cx - 12}" y="${cy - 5.5}" width="24" height="11" rx="5.5"/><title></title></g>
+     <text class="remote-print" x="${cx}" y="${cy + 15}">${label}</text>`;
   const shoulder = (id, x, y, w, text) =>
-    `<g data-ctl="${id}"><rect class="ctl" x="${x}" y="${y}" width="${w}" height="15" rx="6"/><text class="ctl-text" x="${x + w / 2}" y="${y + 7.5}">${text}</text><title></title></g>`;
+    `<g data-ctl="${id}"><rect class="ctl" x="${x}" y="${y}" width="${w}" height="13" rx="5"/><text class="ctl-text" x="${x + w / 2}" y="${y + 6.5}">${text}</text><title></title></g>`;
   const stick = (cx, cy, idX, idY) => `
-    <circle cx="${cx}" cy="${cy}" r="27" fill="#161b20" stroke="#0d1114"/>
-    <g data-ctl="${idX}"><line class="axis" x1="${cx - 22}" y1="${cy}" x2="${cx + 22}" y2="${cy}"/><title></title></g>
-    <g data-ctl="${idY}"><line class="axis" x1="${cx}" y1="${cy - 22}" x2="${cx}" y2="${cy + 22}"/><title></title></g>
-    <circle cx="${cx}" cy="${cy}" r="13" fill="#323b44" stroke="#0d1114" pointer-events="none"/>`;
-  return `<svg viewBox="0 0 360 230" role="img" aria-label="Unitree G1 remote">
+    <circle cx="${cx}" cy="${cy}" r="25" fill="#262c31" stroke="#15191c"/>
+    <circle cx="${cx}" cy="${cy}" r="21" fill="#1c2125"/>
+    <g data-ctl="${idX}"><line class="axis" x1="${cx - 19}" y1="${cy}" x2="${cx + 19}" y2="${cy}"/><title></title></g>
+    <g data-ctl="${idY}"><line class="axis" x1="${cx}" y1="${cy - 19}" x2="${cx}" y2="${cy + 19}"/><title></title></g>
+    <circle cx="${cx}" cy="${cy}" r="8" fill="#0f1215" stroke="#3a434b" stroke-dasharray="1.5 1.2" pointer-events="none"/>
+    <circle cx="${cx}" cy="${cy}" r="3" fill="#2a3138" pointer-events="none"/>`;
+  const led = (x, y, label, left) =>
+    `<rect x="${x}" y="${y - 1}" width="8" height="2" rx="1" fill="#8fb6cc" opacity=".7"/>
+     <text class="remote-print small" x="${left ? x - 4 : x + 12}" y="${y}" text-anchor="${left ? 'end' : 'start'}">${label}</text>`;
+  const sticker = [0, 1, 2, 3, 4, 5, 6, 7].map((i) =>
+    `<line x1="138" y1="${62 + i * 9}" x2="${194 - (i % 3) * 8}" y2="${62 + i * 9}" stroke="#7c858d" stroke-width="1.6"/>
+     <line x1="${206}" y1="${62 + i * 9}" x2="${260 - (i % 2) * 10}" y2="${62 + i * 9}" stroke="#7c858d" stroke-width="1.6"/>`).join('');
+  const ribs = Array.from({ length: 12 }, (_, i) =>
+    `<line x1="${119 + i * 1.1}" y1="34" x2="${119 + i * 1.1}" y2="150" stroke="#2a2f33" stroke-width=".6"/>
+     <line x1="${269 + i * 1.1}" y1="34" x2="${269 + i * 1.1}" y2="150" stroke="#2a2f33" stroke-width=".6"/>`).join('');
+  return `<svg viewBox="0 0 400 210" role="img" aria-label="Unitree G1 remote">
     <defs>
       <linearGradient id="remote-shell-grad" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#4a535c"/><stop offset=".55" stop-color="#2e353c"/><stop offset="1" stop-color="#1f252a"/>
+        <stop offset="0" stop-color="#5d656c"/><stop offset=".6" stop-color="#4b5359"/><stop offset="1" stop-color="#3b4248"/>
       </linearGradient>
       <marker id="remote-arrow" viewBox="0 0 6 6" refX="3" refY="3" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
         <path d="M0,0 L6,3 L0,6 z" fill="currentColor"/></marker>
     </defs>
-    ${shoulder('L2', 38, 6, 70, 'L2')}${shoulder('L1', 46, 23, 70, 'L1')}
-    ${shoulder('R2', 252, 6, 70, 'R2')}${shoulder('R1', 244, 23, 70, 'R1')}
-    <path class="shell" d="M60,38 H300 C338,38 352,70 352,110 C352,165 340,222 304,222 C278,222 268,196 250,186 H110 C92,196 82,222 56,222 C20,222 8,165 8,110 C8,70 22,38 60,38 Z"/>
-    ${stick(92, 92, 'left_stick', 'left_stick')}
-    ${stick(268, 92, 'right_stick_x', 'right_stick_y')}
-    ${pill('select', 148, 72, 28, 11, 'SEL')}${pill('start', 184, 72, 28, 11, 'STA')}
-    ${pill('F1', 148, 94, 28, 11, 'F1')}${pill('F2', 184, 94, 28, 11, 'F2')}
-    <text x="180" y="128" text-anchor="middle" style="font:700 9px sans-serif; fill:#7b8792; letter-spacing:.2em">UNITREE</text>
-    ${btn('up', 92, 146, 9, '▲')}${btn('down', 92, 182, 9, '▼')}${btn('left', 74, 164, 9, '◀')}${btn('right', 110, 164, 9, '▶')}
-    ${btn('Y', 268, 144, 10, 'Y')}${btn('A', 268, 184, 10, 'A')}${btn('X', 248, 164, 10, 'X')}${btn('B', 288, 164, 10, 'B')}
+    ${shoulder('L2', 30, 2, 58, 'L2')}${shoulder('L1', 40, 13, 58, 'L1')}
+    ${shoulder('R2', 312, 2, 58, 'R2')}${shoulder('R1', 302, 13, 58, 'R1')}
+    <path class="shell" d="M52,24 H348 C378,24 392,40 392,74 V150 C392,190 376,206 348,206 C322,206 308,190 294,172 C286,163 278,160 266,160 H134 C122,160 114,163 106,172 C92,190 78,206 52,206 C24,206 8,190 8,150 V74 C8,40 22,24 52,24 Z"/>
+    <rect x="114" y="30" width="172" height="124" rx="5" fill="#141719" stroke="#0b0d0e"/>
+    ${ribs}
+    <rect x="132" y="46" width="136" height="90" rx="2" fill="#0a0c0d" stroke="#8a939a" stroke-width=".8"/>
+    <line x1="200" y1="50" x2="200" y2="132" stroke="#8a939a" stroke-width=".6"/>
+    <rect x="138" y="51" width="40" height="3" fill="#c9d0d6"/><rect x="206" y="51" width="44" height="3" fill="#c9d0d6"/>
+    ${sticker}
+    <g fill="#9aa3aa">${[0, 1, 2, 3].map((i) => `<circle cx="${170 + i * 7}" cy="168" r="1.2"/>`).join('')}</g>
+    <rect x="200" y="164" width="16" height="7" rx="3" fill="#b8473f" stroke="#5e1e1a"/>
+    ${stick(58, 64, 'left_stick', 'left_stick')}
+    ${stick(342, 72, 'right_stick_x', 'right_stick_y')}
+    ${key('up', 78, 104, 15, 13, '▲')}${key('down', 78, 136, 15, 13, '▼')}${key('left', 61, 120, 15, 13, '◀')}${key('right', 95, 120, 15, 13, '▶')}
+    ${led(106, 144, 'PG', true)}${led(106, 152, 'ST', true)}
+    ${pill('select', 46, 160, 'SELECT')}${pill('F1', 82, 166, 'F1')}
+    ${face('Y', 330, 112)}${face('X', 311, 128)}${face('B', 349, 128)}${face('A', 330, 144)}
+    ${led(286, 146, 'BT', false)}${led(286, 154, 'DL', false)}
+    ${pill('F2', 318, 170, 'F3')}${pill('start', 354, 176, 'START')}
   </svg>`;
 }
 
