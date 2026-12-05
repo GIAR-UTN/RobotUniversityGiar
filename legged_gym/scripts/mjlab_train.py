@@ -115,6 +115,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="reference-motion .npz to train against — repo-root-relative or "
                              "absolute. REQUIRED for a tracking task (its registered command "
                              "term has no default clip)")
+    parser.add_argument('--choreo', type=float, default=None,
+                        help="share of episodes (0..1) that play choreographies.json's train cases")
+    parser.add_argument('--choreo_dur_scale', type=str, default=None,
+                        help="'lo,hi': each case's step durations times a factor in [lo, hi], e.g. '0.6,1.0'")
+    parser.add_argument('--choreo_weights', type=str, default=None,
+                        help="per-tag case weights, e.g. 'lateral=3,crouch=2,cut=2'")
     parser.add_argument('--device', type=str, default='cpu',
                         help="torch/mujoco device for both the env and the runner ('cpu', 'cuda:0')")
     parser.add_argument('--from_checkpoint', type=str, default=None,
@@ -213,13 +219,42 @@ def main():
     # mjlab's rewards are a plain dict of name -> RewardTermCfg(weight=...),
     # NOT Genesis's env_cfg.rewards.scales class attributes. Applied before
     # ManagerBasedRlEnv(), since RewardManager reads weights at construction.
+    # Choreographies (mjlab_tasks/velocity/choreography.py): share of episodes
+    # that play scripted train cases, and per-tag weights for which cases.
+    if cli.choreo is not None or cli.choreo_weights or cli.choreo_dur_scale:
+        twist = env_cfg.commands.get("twist")
+        if twist is None or not hasattr(twist, "rel_choreo_envs"):
+            parser.error(f"task '{cli.task}' has no choreography command")
+        if cli.choreo is not None:
+            twist.rel_choreo_envs = cli.choreo
+        if cli.choreo_dur_scale:
+            lo, hi = (float(x) for x in cli.choreo_dur_scale.split(","))
+            twist.choreo_dur_scale = (lo, hi)
+        for item in (cli.choreo_weights or "").split(","):
+            if item.strip():
+                tag, w = item.split("=")
+                twist.choreo_tag_weights[tag.strip()] = float(w)
+        print(f"[mjlab_train] choreo share={twist.rel_choreo_envs} tag weights={twist.choreo_tag_weights} "
+              f"step duration x{twist.choreo_dur_scale}")
+
     for name, value in (cli.reward_scale or []):
         if name not in env_cfg.rewards:
             parser.error(f"unknown reward term '{name}' for mjlab task '{cli.task}' — "
                          f"valid terms: {', '.join(sorted(env_cfg.rewards))}")
         env_cfg.rewards[name].weight = float(value)
 
+    # Multi-GPU (José, 2026-12-04: one training line, both Kaggle T4s on it).
+    # Launched as `torchrun --nproc_per_node=N mjlab_train.py ...`: each rank
+    # simulates its own num_envs on cuda:LOCAL_RANK and rsl-rl all-reduces
+    # the gradients (it reads WORLD_SIZE/RANK itself and inits NCCL). Only
+    # rank 0 logs, saves, exports and writes progress/result files.
+    world = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("RANK", "0"))
+    if world > 1:
+        cli.device = f"cuda:{int(os.environ.get('LOCAL_RANK', '0'))}"
+        os.environ["MUJOCO_EGL_DEVICE_ID"] = os.environ.get("LOCAL_RANK", "0")
     seed = cli.seed if cli.seed is not None else agent_cfg.seed
+    seed += rank  # different rollouts per rank
     agent_cfg.seed = seed
     env_cfg.seed = seed
     # The registered default is "wandb", which would require a login on a
@@ -238,6 +273,8 @@ def main():
     log_dir = os.path.join(
         REPO_ROOT, "logs", "rsl_rl", agent_cfg.experiment_name,
         datetime.now().strftime("%Y-%m-%d_%H-%M-%S") + f"_{cli.name}")
+    if rank != 0:  # rsl-rl disables its logger on these ranks; keep them out of rank 0's dir
+        log_dir = os.path.join(REPO_ROOT, "logs", "rsl_rl", "_rank_scratch", f"{cli.name}_rank{rank}")
     os.makedirs(log_dir, exist_ok=True)
 
     print(f"[mjlab_train] task={cli.task!r} num_envs={cli.num_envs} device={cli.device} "
@@ -246,6 +283,50 @@ def main():
     configure_torch_backends()
     env = ManagerBasedRlEnv(cfg=env_cfg, device=cli.device)
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
+    # 2026-12-04: hands_v5_guard2 died at iteration 5 with "Mean value loss:
+    # inf" -> NaN action std, hands_v5 survived a 1e27 value loss at
+    # iteration 3, and hands_v6 died at iteration 18 after 4e6: one env's
+    # step reward blows up (a physics spike) right after a fine-tune starts.
+    # mjlab scales rewards by dt, so a healthy step total is ~0.1 in size:
+    # zero non-finite values and clamp to +-1 (10x anything legitimate).
+    import torch as _torch
+    REWARD_CLAMP = 1.0
+    _clamped = {"n": 0}
+    _orig_step = env.step
+
+    # Observations get the same guard (2026-12-05, v7 round): a blown-up env
+    # can hand non-finite values to the obs normalizer, and one NaN there
+    # turns every weight into NaN at the next update ("normal expects all
+    # elements of std >= 0.0" -- rsl-rl already clamps std, so that error
+    # means NaN). Normal obs stay far below OBS_CLAMP; only blow-ups touch it.
+    OBS_CLAMP = 1e3
+    _clamped["obs"] = 0
+    _choreo_term = None
+    try:
+        _choreo_term = env.unwrapped.command_manager.get_term("twist")
+        if not hasattr(_choreo_term, "in_choreo"):
+            _choreo_term = None
+    except Exception:
+        pass
+    _clamped["in_choreo"] = 0
+
+    def _sanitize(t):
+        bad = ~_torch.isfinite(t) | (t.abs() > OBS_CLAMP)
+        _clamped["obs"] += bad.sum()
+        return _torch.nan_to_num(t, nan=0.0, posinf=0.0, neginf=0.0).clamp(-OBS_CLAMP, OBS_CLAMP)
+
+    def _safe_step(actions):
+        obs, rew, dones, extras = _orig_step(actions)
+        rew = _torch.nan_to_num(rew, nan=0.0, posinf=0.0, neginf=0.0)
+        hit = rew.abs() > REWARD_CLAMP
+        _clamped["n"] += hit.sum()  # tensor: no GPU sync per step
+        if _choreo_term is not None:  # where do the blow-ups come from?
+            _clamped["in_choreo"] += (hit & _choreo_term.in_choreo).sum()
+        _clamped["max"] = _torch.maximum(_clamped["max"], rew.abs().max()) if "max" in _clamped else rew.abs().max()
+        obs = obs.apply(_sanitize) if hasattr(obs, "apply") else _sanitize(obs)
+        return obs, rew.clamp(-REWARD_CLAMP, REWARD_CLAMP), dones, extras
+
+    env.step = _safe_step
     # registry_name deliberately not passed — MotionTrackingOnPolicyRunner
     # defaults it to None, which is what we want (no wandb registry).
     runner = runner_cls(env, asdict(agent_cfg), log_dir, cli.device)
@@ -264,7 +345,7 @@ def main():
     stopped_reason = "max_iterations" if cli.max_minutes is None else "max_minutes"
 
     def write_progress():
-        if not cli.progress_path:
+        if not cli.progress_path or rank != 0:
             return
         # Best-effort — a failed write must not kill a training run that's
         # otherwise fine; the parent just misses this update and reads the
@@ -300,6 +381,16 @@ def main():
                     terms.setdefault(key[len("Episode_Reward/"):], []).append(float(value.mean()))
         _orig_log(**kwargs)  # prints + tensorboard + clears ep_extras
         state["iteration"] = kwargs["it"]
+        n, n_obs = int(_clamped["n"]), int(_clamped["obs"])
+        if n or n_obs:
+            src = f", {int(_clamped['in_choreo'])} in choreography envs" if _choreo_term is not None else ""
+            print(f"[mjlab_train] it {kwargs['it']}: {n} step rewards clamped to +-{REWARD_CLAMP} "
+                  f"(largest {float(_clamped.get('max', 0)):.3g}{src}); "
+                  f"{n_obs} obs values sanitized", flush=True)
+        _clamped["n"] = 0
+        _clamped["obs"] = 0
+        _clamped["in_choreo"] = 0
+        _clamped.pop("max", None)
         state["noise_std"] = float(kwargs["action_std"].mean().item())
         state["reward_terms"] = {k: sum(v) / len(v) for k, v in terms.items()}
         if runner.logger.rewbuffer:
@@ -310,8 +401,17 @@ def main():
 
     runner.logger.log = _log_and_report
 
+    def past_deadline():
+        late = deadline is not None and time.time() >= deadline
+        if world > 1:  # every rank must stop on the same chunk, or the all-reduce hangs
+            import torch
+            flag = torch.tensor([1.0 if late else 0.0], device=cli.device)
+            torch.distributed.broadcast(flag, src=0)
+            late = bool(flag.item())
+        return late
+
     while True:
-        if deadline is not None and time.time() >= deadline:
+        if past_deadline():
             stopped_reason = "max_minutes"
             break
         if cli.max_iterations is not None and state["iterations_done"] >= cli.max_iterations:
@@ -326,11 +426,19 @@ def main():
         # deliberately not copied.)
         runner.learn(num_learning_iterations=chunk,
                      init_at_random_ep_len=(state["iterations_done"] == 0))
+        if world > 1 and state["iterations_done"] == 0:
+            # learn() re-broadcasts rank 0's weights on every call; from the
+            # second chunk on that load_state_dict hits the obs normalizer's
+            # inference-mode tensors and raises (hands_v6, Kaggle). The ranks
+            # stay in sync anyway: same start, all-reduced gradients.
+            runner.alg.broadcast_parameters = lambda: None
         state["iterations_done"] += chunk
         write_progress()
 
     iterations_done = state["iterations_done"]
     print(f"Stopped after {iterations_done} iterations ({stopped_reason}).")
+    if rank != 0:
+        return
 
     # The tracking runner's save() auto-exports a 2-input/7-output ONNX next
     # to the checkpoints; that file is NOT usable as a policy_path (see the

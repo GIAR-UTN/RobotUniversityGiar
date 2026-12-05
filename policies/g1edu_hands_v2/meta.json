@@ -1,0 +1,10 @@
+{
+ "task": "Rugiar-G1Edu-Hands",
+ "created_at": 1796364000.0,
+ "trained_via": "kaggle (kaggle/hands_expand_vs_scratch v3, T4, 4096 envs, 60 min)",
+ "simulator": "mjlab",
+ "category": "g1edu-mjlab-velocity",
+ "base_policy": "unitree_g1_velocity_height_history (expanded with mjlab_tasks/velocity/expand_policy.py)",
+ "iterations_done": 800,
+ "note": "v2 reward (pose on waist/arms only, track_base_height w2 std 0.1). Scripted sim eval: tracks height 0.72 -> 0.45 m and walks 0.4-0.5 m/s with no falls, every motor under 62% of rated torque; grip still weak (closes to ~0.6, no per-hand split yet). Sim only."
+}
