@@ -45,6 +45,7 @@ from mjlab.entity import EntityArticulationInfoCfg
 from mjlab.envs.manager_based_rl_env import ManagerBasedRlEnvCfg
 from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.termination_manager import TerminationTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.tasks.velocity import mdp as mjlab_mdp
@@ -361,4 +362,6 @@ def rugiar_g1_edu_hands_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         func=mdp.joint_range_comfort, weight=-0.25,
         params={"threshold": 0.8,
                 "asset_cfg": SceneEntityCfg("robot", joint_names=(r".*_(hip|knee|ankle)_.*_joint", r".*_knee_joint"))})
+    # Physics blow-ups (see mdp.physics_blowup): end that episode at once.
+    cfg.terminations["physics_blowup"] = TerminationTermCfg(func=mdp.physics_blowup)
     return cfg

@@ -341,3 +341,20 @@ def feet_flat(env, sensor_name: str = "feet_ground_contact", asset_name: str = "
     env.extras.setdefault("log", {})["Metrics/foot_tilt_deg"] = torch.rad2deg(
         torch.asin(tilt_sq.clamp(max=1.0).sqrt())).mean()
     return cost
+
+
+def physics_blowup(env, max_joint_vel: float = 100.0, max_root_vel: float = 15.0,
+                   asset_name: str = "robot") -> torch.Tensor:
+    """Termination: an env whose physics exploded (non-finite state, joint
+    speeds far beyond any motor's, the base flying off). hands_v5/v6 on
+    Kaggle saw step rewards of 1e9-1e31 from such envs, which poisoned the
+    critic and the obs normaliser and ended the run within minutes. Ending
+    the episode resets that env on this very step, so its garbage never
+    reaches the next observation."""
+    asset = env.scene[asset_name]
+    jv = asset.data.joint_vel
+    rv = asset.data.root_link_lin_vel_w
+    bad = ~torch.isfinite(jv).all(-1) | ~torch.isfinite(rv).all(-1) | ~torch.isfinite(asset.data.joint_pos).all(-1)
+    bad |= jv.abs().nan_to_num(0.0).max(-1).values > max_joint_vel
+    bad |= rv.norm(dim=-1).nan_to_num(0.0) > max_root_vel
+    return bad
