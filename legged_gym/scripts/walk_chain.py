@@ -34,12 +34,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 PY = sys.executable
-# Curriculum stages: task, gate script, policy name prefix.
+# Curriculum stages of the ONE antagonist task: gate script, policy name prefix.
+TASK = "Rugiar-G1Edu-Antagonist"
 STAGES = {
-    "walk": ("Rugiar-G1Edu-Antagonist-Walk", "legged_gym/scripts/walk_cursor_eval.py", "g1edu_antagonist_walk"),
-    "stand": ("Rugiar-G1Edu-Antagonist-Stand", "legged_gym/scripts/stand_eval.py", "g1edu_antagonist_stand"),
+    "walk": ("legged_gym/scripts/walk_cursor_eval.py", "g1edu_antagonist_walk"),
+    "stand": ("legged_gym/scripts/stand_eval.py", "g1edu_antagonist_stand"),
 }
-CHAIN = TASK = GATE = PREFIX = None
+CHAIN = GATE = PREFIX = None
 VIEWER_REPO = REPO.parent / "RobotUniversityGiar-hands"  # the live viewer runs from there
 
 
@@ -81,8 +82,8 @@ def main():
                     help="on each accept, write kaggle/<stage>_chain_base.txt, commit the new policy and "
                          "push the branch, so a queued Kaggle kernel starts from the chain head")
     a = ap.parse_args()
-    global CHAIN, TASK, GATE, PREFIX
-    TASK, GATE, PREFIX = STAGES[a.stage]
+    global CHAIN, GATE, PREFIX
+    GATE, PREFIX = STAGES[a.stage]
     CHAIN = REPO / "policies" / f"{PREFIX}_chain"
     os.chdir(REPO)
     CHAIN.mkdir(parents=True, exist_ok=True)
@@ -109,7 +110,7 @@ def main():
         st["seed"] += 1
         name = f"{a.stage}_b{len(st['blocks']) + 1}"
         res, prog, blog = work / f"{name}_result.json", work / f"{name}_progress.json", work / f"{name}.log"
-        cmd = [PY, "legged_gym/scripts/mjlab_train.py", "--task", TASK, "--name", name,
+        cmd = [PY, "legged_gym/scripts/mjlab_train.py", "--task", TASK, "--stage", a.stage, "--name", name,
                "--num_envs", str(a.num_envs), "--native_physics", "--native_threads", str(a.threads),
                "--policy_device", "mps", "--max_minutes", str(a.minutes), "--seed", str(st["seed"]),
                "--from_checkpoint", st["head"], "--learning_rate", str(a.lr),
@@ -149,7 +150,7 @@ def main():
             dst.mkdir(parents=True, exist_ok=True)
             shutil.copy(r["policy_path"], dst / "checkpoint.onnx")
             shutil.copy(r["train_checkpoint_path"], dst / "train_checkpoint.pt")
-            meta = {"task": TASK, "simulator": "mjlab", "category": "g1edu-mjlab-antagonist",
+            meta = {"task": TASK, "stage": a.stage, "simulator": "mjlab", "category": "g1edu-mjlab-antagonist",
                     "base_policy": st["head_name"], "trained_via": f"walk_chain.py --stage {a.stage} (RL block, {os.path.basename(GATE)} gate)",
                     "gate": ev, "previous_score": st["head_eval"]["score"], "block": name}
             (dst / "meta.json").write_text(json.dumps(meta, indent=1))

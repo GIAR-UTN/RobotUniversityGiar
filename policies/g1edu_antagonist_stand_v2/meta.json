@@ -1,5 +1,5 @@
 {
- "task": "Rugiar-G1Edu-Antagonist-Stand",
+ "task": "Rugiar-G1Edu-Antagonist",
  "simulator": "mjlab",
  "category": "g1edu-mjlab-antagonist",
  "base_policy": "g1edu_antagonist_stand_v1",
@@ -2298,5 +2298,6 @@
    "feet_flat": -0.2808,
    "angular_momentum": -0.0148
   }
- }
+ },
+ "stage": "stand"
 }

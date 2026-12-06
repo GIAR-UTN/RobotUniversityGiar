@@ -287,7 +287,8 @@ def surgery(old_sd: dict, new_sd: dict, lay: Layout, std: float = 0.3) -> dict:
 # ---------------------------------------------------------------- distillation
 
 
-def build(num_envs: int, device: str, native_threads: int | None, task: str = "Rugiar-G1Edu-Antagonist"):
+def build(num_envs: int, device: str, native_threads: int | None, task: str = "Rugiar-G1Edu-Antagonist",
+          stage: str | None = None):
     from mjlab.envs import ManagerBasedRlEnv
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
     from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
@@ -295,6 +296,9 @@ def build(num_envs: int, device: str, native_threads: int | None, task: str = "R
     import mjlab_tasks  # noqa: F401
 
     cfg = load_env_cfg(task)
+    if stage is not None:
+        from .g1_edu_antagonist_env_cfg import rugiar_g1_edu_antagonist_env_cfg
+        cfg = rugiar_g1_edu_antagonist_env_cfg(stage=stage)
     cfg.scene.num_envs = num_envs
     rl = load_rl_cfg(task)
     env = ManagerBasedRlEnv(cfg=cfg, device=device)

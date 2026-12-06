@@ -1,5 +1,5 @@
 {
- "task": "Rugiar-G1Edu-Antagonist-Walk",
+ "task": "Rugiar-G1Edu-Antagonist",
  "simulator": "mjlab",
  "category": "g1edu-mjlab-antagonist",
  "base_policy": "g1edu_antagonist_walk_v0",
@@ -2118,5 +2118,6 @@
    "torque_saturation": -0.0015,
    "hands_rest": 0.4645
   }
- }
+ },
+ "stage": "walk"
 }

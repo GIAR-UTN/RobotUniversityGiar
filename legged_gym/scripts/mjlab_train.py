@@ -139,6 +139,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="start PPO at this learning rate (overrides the config's AND a "
                              "resumed optimizer's). For a grafted checkpoint (graft_policy.py), "
                              "whose Adam is fresh, use ~1e-4: 1e-3 on fresh moments wrecked v6")
+    parser.add_argument('--stage', type=str, default=None,
+                        help="training stage of a family that has them (Rugiar-G1Edu-Antagonist: "
+                             "stand | walk). Same network and task; only the command, reward "
+                             "weights and pushes used while training change")
     parser.add_argument('--critic_warmup', type=int, default=0,
                         help="iterations with the actor frozen before training starts, so a "
                              "fresh critic learns the value of an inherited actor first (not "
@@ -216,6 +220,11 @@ def main():
     validate_cli(parser, cli)
 
     env_cfg = registry.load_env_cfg(cli.task)
+    if cli.stage is not None:
+        if cli.task != "Rugiar-G1Edu-Antagonist":
+            parser.error("--stage only applies to Rugiar-G1Edu-Antagonist")
+        from mjlab_tasks.antagonist import rugiar_g1_edu_antagonist_env_cfg
+        env_cfg = rugiar_g1_edu_antagonist_env_cfg(stage=cli.stage)
     agent_cfg = registry.load_rl_cfg(cli.task)
     runner_cls = registry.load_runner_cls(cli.task) or MjlabOnPolicyRunner
 
@@ -273,11 +282,10 @@ def main():
     # starts -- hours later, after the Mac may have trained several blocks.
     # kaggle/chain_base.txt names the chain head; on Kaggle, a hands
     # fine-tune starts from it instead of the kernel's stale default.
-    # Same for the antagonist stand stage (kaggle/stand_chain_base.txt).
-    chain_txt = os.path.join(REPO_ROOT, "kaggle", {
-        "Rugiar-G1Edu-Hands": "chain_base.txt",
-        "Rugiar-G1Edu-Antagonist-Stand": "stand_chain_base.txt",
-    }.get(cli.task, "-"))
+    # Same for the antagonist family's stages (kaggle/<stage>_chain_base.txt).
+    chain_txt = os.path.join(REPO_ROOT, "kaggle",
+                             "chain_base.txt" if cli.task == "Rugiar-G1Edu-Hands"
+                             else f"{cli.stage}_chain_base.txt" if cli.stage else "-")
     if (os.environ.get("KAGGLE_KERNEL_RUN_TYPE") and cli.from_checkpoint
             and os.path.isfile(chain_txt)):
         head = os.path.join(REPO_ROOT, open(chain_txt).read().strip())

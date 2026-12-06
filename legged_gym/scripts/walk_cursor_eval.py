@@ -1,5 +1,5 @@
 """Headless gate for the antagonist family's walking policy
-(Rugiar-G1Edu-Antagonist-Walk): does the robot go where the cursor says?
+(Rugiar-G1Edu-Antagonist, stage walk): does the robot go where the cursor says?
 
 Cases: a point 1 m away in 8 directions (magnitude 1 and 0.5 ahead), and
 "stay" (the point under the robot). K envs per case, 6 s each, policy
@@ -40,7 +40,7 @@ def evaluate(checkpoint: str, k: int = 8, seconds: float = 6.0, threads: int = 4
 
     n = k * len(CASES)
     torch.manual_seed(seed)  # same pushes / DR draws for every checkpoint compared
-    env, wrapped, runner = build(n, "cpu", threads, "Rugiar-G1Edu-Antagonist-Walk")
+    env, wrapped, runner = build(n, "cpu", threads, "Rugiar-G1Edu-Antagonist", stage="walk")
     torch.manual_seed(seed)
     sd = torch.load(checkpoint, map_location="cpu", weights_only=False)
     runner.alg.actor.load_state_dict(sd["actor_state_dict"])

@@ -99,7 +99,10 @@ def _body_terms(noise: bool) -> dict[str, ObservationTermCfg]:
     }
 
 
-def rugiar_g1_edu_antagonist_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+def _body_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """The structure (body, muscles, sensors, 8-wide target input) plus the
+    reach rewards the first graft used. Not a task by itself: every
+    stage below builds on it."""
     cfg = rugiar_g1_edu_hands_env_cfg(play=play)
 
     robot = cfg.scene.entities["robot"]
@@ -146,8 +149,8 @@ def rugiar_g1_edu_antagonist_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg
     return cfg
 
 
-def rugiar_g1_edu_antagonist_walk_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-    """Rugiar-G1Edu-Antagonist-Walk: the family's FIRST policy, walking only
+def _walk_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """Stage "walk": the family's FIRST policy, walking only
     (José, 2026-12-05: "la primer policy será para caminar, para que el
     cuerpo se coordine, la usaremos para construir sobre esta").
 
@@ -158,7 +161,7 @@ def rugiar_g1_edu_antagonist_walk_env_cfg(play: bool = False) -> ManagerBasedRlE
     velocity towards the point facing forward (no turning), stopping on it,
     and carrying the hands in guard.
     """
-    cfg = rugiar_g1_edu_antagonist_env_cfg(play=play)
+    cfg = _body_cfg(play=play)
     cfg.commands = {mdp.COMMAND: HandTargetCommandCfg(resampling_time_range=(4.0, 8.0), debug_vis=True,
                                                       walk_axis=True)}
     for name in ("palm_reach", "palm_reach_fine", "approach_target", "stand_still", "idle_hand_rest"):
@@ -172,16 +175,16 @@ def rugiar_g1_edu_antagonist_walk_env_cfg(play: bool = False) -> ManagerBasedRlE
     return cfg
 
 
-def rugiar_g1_edu_antagonist_stand_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-    """Rugiar-G1Edu-Antagonist-Stand: the curriculum's first stage (José,
+def _stand_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """Stage "stand": the curriculum's first stage (José,
     2026-12-06). Before walking: stand still on the spot and take the
     training pushes without falling, without excess torque, without big
     recovery motions, soles flat and not slipping, fingers at mid-range.
 
-    Same inputs/outputs as the walk task (the goal point is always under
-    the robot, so the same network continues into walking next).
+    Only the training differs from "walk" (command, reward weights,
+    pushes); the network is the same one.
     """
-    cfg = rugiar_g1_edu_antagonist_walk_env_cfg(play=play)
+    cfg = _walk_cfg(play=play)
     cfg.commands[mdp.COMMAND].rel_stand = 1.0
     r = cfg.rewards
     r["walk_track"].weight = 1.0          # asked velocity is 0: don't drift
@@ -210,3 +213,21 @@ def rugiar_g1_edu_antagonist_stand_env_cfg(play: bool = False) -> ManagerBasedRl
                        "start_scale": 0.3, "ramp_steps": 24000}
         push.interval_range_s = (1.5, 3.5)
     return cfg
+
+
+# ONE family, ONE task (José, 2026-12-06): Rugiar-G1Edu-Antagonist is a
+# single structure -- body, 82 muscle outputs, body-only sensors, the 8-wide
+# target input -- and every policy of the family runs on it. Movements
+# (stand, walk, later grasp/kick...) are training STAGES of that same
+# network: they change the command, reward weights and pushes used while
+# training, never the observation/action space. Never register a stage as
+# a task of its own: the viewer lists a session's policies by task, so a
+# per-stage task hides the family's policies from each other.
+STAGES = {"walk": _walk_cfg, "stand": _stand_cfg}
+DEFAULT_STAGE = "walk"
+
+
+def rugiar_g1_edu_antagonist_env_cfg(play: bool = False, stage: str = DEFAULT_STAGE) -> ManagerBasedRlEnvCfg:
+    if stage not in STAGES:
+        raise ValueError(f"unknown antagonist stage {stage!r}; known: {sorted(STAGES)}")
+    return STAGES[stage](play=play)

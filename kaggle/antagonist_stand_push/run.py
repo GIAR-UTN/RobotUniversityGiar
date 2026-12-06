@@ -1,4 +1,4 @@
-"""Kaggle trainer for Rugiar-G1Edu-Antagonist-Stand, the push round (José,
+"""Kaggle trainer for Rugiar-G1Edu-Antagonist, stage stand: the push round (José,
 2026-12-06: "una postura más estable ... empujones más fuertes laterales y
 de todas las direcciones, 1 hora en kaggle").
 
@@ -21,9 +21,9 @@ BRANCH = os.environ.get("RUGIAR_BRANCH", "g1edu-antagonist")
 MINUTES = float(os.environ.get("RUGIAR_MINUTES", "60"))
 NUM_ENVS = int(os.environ.get("RUGIAR_NUM_ENVS", "4096"))
 NAME = os.environ.get("RUGIAR_NAME", "stand_push")
-BASE = os.environ.get("RUGIAR_BASE", "policies/g1edu_antagonist_stand_v2/train_checkpoint.pt")
+BASE = os.environ.get("RUGIAR_BASE", "policies/g1edu_antagonist_stand_v3/train_checkpoint.pt")
 EXTRA = os.environ.get("RUGIAR_EXTRA", "--learning_rate 0.0001")
-TASK = "Rugiar-G1Edu-Antagonist-Stand"
+TASK = "Rugiar-G1Edu-Antagonist"
 W = "/kaggle/working"
 REPO = "/kaggle/tmp/rugiar"
 
@@ -46,7 +46,7 @@ def launch(ngpu, minutes, tag):
     runner = (f"{sys.executable} -m torch.distributed.run --standalone --nproc_per_node={ngpu}"
               if ngpu > 1 else f"CUDA_VISIBLE_DEVICES=0 {sys.executable}")
     cmd = (f"cd {REPO} && {runner} legged_gym/scripts/mjlab_train.py "
-           f"--task {TASK} --name {NAME} --num_envs {NUM_ENVS} --device cuda:0 "
+           f"--task {TASK} --stage stand --name {NAME} --num_envs {NUM_ENVS} --device cuda:0 "
            f"--max_minutes {minutes:.1f} --seed 7 --from_checkpoint {REPO}/{BASE} {EXTRA} "
            f"--result_path {W}/{NAME}_result.json --progress_path {W}/{NAME}_progress.json "
            f"> {W}/{NAME}_{tag}.log 2>&1")

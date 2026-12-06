@@ -1,5 +1,5 @@
 {
- "task": "Rugiar-G1Edu-Antagonist-Stand",
+ "task": "Rugiar-G1Edu-Antagonist",
  "simulator": "mjlab",
  "category": "g1edu-mjlab-antagonist",
  "base_policy": "g1edu_antagonist_walk_v0",
@@ -17,5 +17,6 @@
   "impact_Ns": 69.06
  },
  "previous_score": 1.3627,
- "block": "stand_b1"
+ "block": "stand_b1",
+ "stage": "stand"
 }

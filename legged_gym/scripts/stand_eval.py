@@ -1,8 +1,8 @@
 """Headless gate for the curriculum's first stage
-(Rugiar-G1Edu-Antagonist-Stand, José 2026-12-06): stand on the spot and
+(Rugiar-G1Edu-Antagonist, stage stand, José 2026-12-06): stand on the spot and
 take pushes cleanly.
 
-N envs, 10 s, the task's training env (its pushes at full strength, friction
+N envs, 10 s, the stand stage's training env (its pushes at full strength, friction
 and mass randomisation), deterministic policy, fixed seed so every
 checkpoint compared gets the same pushes. Per env (QualityMeter samples
 every physics substep):
@@ -35,7 +35,7 @@ os.environ.setdefault("SIMULATOR", "mjlab")
 
 import torch  # noqa: E402
 
-TASK = "Rugiar-G1Edu-Antagonist-Stand"
+TASK = "Rugiar-G1Edu-Antagonist"
 
 
 def evaluate(checkpoint: str, n: int = 48, seconds: float = 10.0, threads: int = 4, seed: int = 0) -> dict:
@@ -45,7 +45,7 @@ def evaluate(checkpoint: str, n: int = 48, seconds: float = 10.0, threads: int =
     from mjlab_tasks.antagonist.graft_policy import build
 
     torch.manual_seed(seed)
-    env, wrapped, runner = build(n, "cpu", threads, TASK)
+    env, wrapped, runner = build(n, "cpu", threads, TASK, stage="stand")
     push = env.event_manager.get_term_cfg("push_robot")
     if "ramp_steps" in push.params:
         push.params["ramp_steps"] = 0  # the gate always pushes at full strength
