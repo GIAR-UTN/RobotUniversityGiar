@@ -135,6 +135,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--fresh_optimizer', action='store_true', default=False,
                         help="with --from_checkpoint, start Adam from scratch at the config's "
                              "learning rate instead of resuming the checkpoint's optimizer")
+    parser.add_argument('--learning_rate', type=float, default=None,
+                        help="start PPO at this learning rate (overrides the config's AND a "
+                             "resumed optimizer's). For a grafted checkpoint (graft_policy.py), "
+                             "whose Adam is fresh, use ~1e-4: 1e-3 on fresh moments wrecked v6")
+    parser.add_argument('--critic_warmup', type=int, default=0,
+                        help="iterations with the actor frozen before training starts, so a "
+                             "fresh critic learns the value of an inherited actor first (not "
+                             "counted in --max_iterations)")
     parser.add_argument('--from_checkpoint', type=str, default=None,
                         help="fine-tune from this checkpoint's weights (optimizer state NOT "
                              "carried over, and the iteration counter is NOT resumed — this "
@@ -382,6 +390,28 @@ def main():
             "iteration": False, "rnd": True}, map_location=policy_device)
         if resume_opt:
             print(f"  learning rate resumed at {runner.alg.learning_rate:.2e}")
+
+    def set_lr(lr):
+        runner.alg.learning_rate = lr
+        for g in runner.alg.optimizer.param_groups:
+            g["lr"] = lr
+
+    if cli.learning_rate is not None:
+        set_lr(cli.learning_rate)
+        print(f"  learning rate set to {cli.learning_rate:.2e}")
+    if cli.critic_warmup > 0:
+        # Frozen actor: no gradient, so Adam leaves it (and its std) as is.
+        # The adaptive schedule sees KL = 0 and keeps raising the rate, so it
+        # is put back afterwards.
+        lr0 = runner.alg.learning_rate
+        actor_params = list(runner.alg.actor.parameters())
+        for prm in actor_params:
+            prm.requires_grad_(False)
+        print(f"[critic_warmup] {cli.critic_warmup} iterations, actor frozen")
+        runner.learn(num_learning_iterations=cli.critic_warmup, init_at_random_ep_len=True)
+        for prm in actor_params:
+            prm.requires_grad_(True)
+        set_lr(lr0)
 
     start_time = time.time()
     deadline = start_time + cli.max_minutes * 60 if cli.max_minutes is not None else None

@@ -1,0 +1,23 @@
+{
+ "task": "Rugiar-G1Edu-Antagonist",
+ "simulator": "mjlab",
+ "category": "g1edu-mjlab-antagonist",
+ "base_policy": "g1edu_hands_v6_8",
+ "trained_via": "graft_policy.py: weight surgery + DAgger distillation from the teacher",
+ "graft": {
+  "teacher": "policies/../../RobotUniversityGiar-hands/policies/g1edu_hands_v6_8/train_checkpoint.pt",
+  "created_at": 1796510807.4007602,
+  "teacher_eval": {
+   "falls": 4,
+   "target_rmse": 0.12110224738715997
+  },
+  "surgery_eval": {
+   "falls": 627,
+   "target_rmse": 0.8598853743756786
+  },
+  "distilled_eval": {
+   "falls": 1,
+   "target_rmse": 0.14839241613074478
+  }
+ }
+}

@@ -1,0 +1,21 @@
+{
+ "task": "Rugiar-G1Edu-Antagonist-Stand",
+ "simulator": "mjlab",
+ "category": "g1edu-mjlab-antagonist",
+ "base_policy": "g1edu_antagonist_walk_v0",
+ "trained_via": "walk_chain.py --stage stand (RL block, stand_eval.py gate)",
+ "gate": {
+  "checkpoint": "/Users/josetabuyo/Development/GIAR/RobotUniversityGiar-antagonist/logs/rsl_rl/rugiar_g1_edu_antagonist/2026-12-06_16-01-50_stand_b1/model_266.pt",
+  "score": 0.651,
+  "fall_rate": 0.0,
+  "drift_m": 0.076,
+  "foot_slip_m": 0.154,
+  "t_over_80_s": 0.0,
+  "peak_torque": 0.695,
+  "leg_dev_rad": 0.232,
+  "finger_dev": 0.63,
+  "impact_Ns": 69.06
+ },
+ "previous_score": 1.3627,
+ "block": "stand_b1"
+}
