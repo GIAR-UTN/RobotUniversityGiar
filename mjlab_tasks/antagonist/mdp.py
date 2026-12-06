@@ -170,6 +170,26 @@ def walk_heading_hold(env, std: float = 0.25, command_name: str = COMMAND) -> to
     return torch.exp(-e.square() / std**2)
 
 
+# Walk stage, "face" semantics (José, 2026-12-06: "quiero que apunte el
+# centro del cuerpo, los ojos a la coordenada"): turn towards the point and
+# walk to it forwards.
+
+
+def walk_face(env, std: float = 0.5, command_name: str = COMMAND) -> torch.Tensor:
+    """exp(-bearing^2 / std^2) while there is an order to move: the body
+    (pelvis heading) points at the coordinate."""
+    cmd = env.command_manager.get_term(command_name)
+    return torch.exp(-cmd.walk_bearing().square() / std**2) * cmd.walk_moving().float()
+
+
+def walk_turn(env, std: float = 0.5, command_name: str = COMMAND) -> torch.Tensor:
+    """exp(-(wz - wz_cmd)^2 / std^2): turn towards the point at the asked
+    rate, and don't spin once on it (asked rate 0)."""
+    cmd = env.command_manager.get_term(command_name)
+    wz = env.scene["robot"].data.root_link_ang_vel_w[:, 2]
+    return torch.exp(-(wz - cmd.walk_yaw_rate()).square() / std**2)
+
+
 # Standing stage (José, 2026-12-06): "primero que se pare, se quede quieto,
 # no se caiga ... sin torques excedidos, ni movimientos exagerados de
 # reincorporación, con las plantas bien apoyadas, con correcciones a

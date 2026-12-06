@@ -150,7 +150,8 @@ def _body_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 
 
 def _walk_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-    """Stage "walk": the family's FIRST policy, walking only
+    """The cursor command without turning: what walk_v0/v1 were trained on,
+    and the base of the stand stage. The family's FIRST policy, walking only
     (José, 2026-12-05: "la primer policy será para caminar, para que el
     cuerpo se coordine, la usaremos para construir sobre esta").
 
@@ -172,6 +173,27 @@ def _walk_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg.rewards["walk_no_turn"] = RewardTermCfg(func=mdp.walk_no_turn, weight=-1.5)
     cfg.rewards["walk_heading_hold"] = RewardTermCfg(func=mdp.walk_heading_hold, weight=1.5, params={"std": 0.25})
     cfg.rewards["hands_rest"] = RewardTermCfg(func=mdp.hands_rest, weight=0.25)
+    return cfg
+
+
+def _walk_face_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """Stage "walk" (José, 2026-12-06, on top of stand_v3): targets ahead,
+    behind, to the sides and diagonal, symmetric; the robot turns so the
+    centre of its body and its eyes point at the coordinate, and walks
+    there forwards. The square the point lives in moves with the robot's
+    heading: a cursor held diagonally ahead (the stick) makes it walk in
+    circles. 40 % of training commands are such cursors (rel_follow).
+    """
+    cfg = _walk_cfg(play=play)
+    c = cfg.commands[mdp.COMMAND]
+    c.walk_face = True
+    c.rel_follow = 0.4
+    c.rel_stand = 0.1
+    r = cfg.rewards
+    for name in ("walk_no_turn", "walk_heading_hold"):  # the old "never turn" semantics
+        r.pop(name, None)
+    r["walk_face"] = RewardTermCfg(func=mdp.walk_face, weight=1.5, params={"std": 0.5})
+    r["walk_turn"] = RewardTermCfg(func=mdp.walk_turn, weight=1.5, params={"std": 0.5})
     return cfg
 
 
@@ -223,7 +245,7 @@ def _stand_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 # training, never the observation/action space. Never register a stage as
 # a task of its own: the viewer lists a session's policies by task, so a
 # per-stage task hides the family's policies from each other.
-STAGES = {"walk": _walk_cfg, "stand": _stand_cfg}
+STAGES = {"walk": _walk_face_cfg, "stand": _stand_cfg}
 DEFAULT_STAGE = "walk"
 
 

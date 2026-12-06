@@ -78,6 +78,9 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--blocks", type=int, default=0, help="0 = until STOP")
     ap.add_argument("--stage", default="walk", choices=sorted(STAGES))
+    ap.add_argument("--version0", type=int, default=0,
+                    help="a NEW chain's version counter starts here (the next accept is version0+1), "
+                         "so a restarted stage line doesn't overwrite an older policy name")
     ap.add_argument("--kaggle_sync", action="store_true",
                     help="on each accept, write kaggle/<stage>_chain_base.txt, commit the new policy and "
                          "push the branch, so a queued Kaggle kernel starts from the chain head")
@@ -95,7 +98,7 @@ def main():
     else:
         base = REPO / a.base
         log(f"evaluating the base {base.name}")
-        st = {"head": str(base / "train_checkpoint.pt"), "head_name": base.name, "version": 0, "seed": 200,
+        st = {"head": str(base / "train_checkpoint.pt"), "head_name": base.name, "version": a.version0, "seed": 200,
               "blocks": [], "fresh_critic": True}
         st["head_eval"] = evaluate(base / "train_checkpoint.pt", work / "base_eval.json")
         sf.write_text(json.dumps(st, indent=1))

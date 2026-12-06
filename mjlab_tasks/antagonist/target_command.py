@@ -85,6 +85,18 @@ class HandTargetCommandCfg(CommandTermCfg):
     still use the spot where the robot stood (target_w), so it learns to
     stay there and come back after a push."""
     walk_magnitude: tuple[float, float] = (0.2, 1.0)
+    walk_face: bool = False
+    """Walking mode, "face" semantics (José, 2026-12-06): the robot turns so
+    the centre of its body -- and its eyes -- point at the coordinate, and
+    walks there forwards. Off = the first walk policies' semantics (walk
+    to the point without turning; still used by the stand stage)."""
+    walk_turn_gain: float = 2.0
+    """Face mode: asked yaw rate = gain x bearing to the point (rad/s per rad), clamped."""
+    walk_max_yaw_rate: float = 1.0
+    rel_follow: float = 0.0
+    """Face mode: share of commands where the point is a cursor FIXED IN THE
+    ROBOT'S VIEW (re-placed every step in its heading frame), like the
+    stick: a point held diagonally ahead makes the robot walk in circles."""
 
     def build(self, env: ManagerBasedRlEnv) -> "HandTargetCommand":
         return HandTargetCommand(self, env)
@@ -105,6 +117,9 @@ class HandTargetCommand(CommandTerm):
         # Walking mode: the heading (yaw) when the current goal was given;
         # the policy should keep it (walk sideways/back, don't turn).
         self.heading_yaw0 = torch.zeros(self.num_envs, device=self.device)
+        # Face mode: cursor envs keep their point fixed in the heading frame.
+        self.follow = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.follow_local = torch.zeros(self.num_envs, 2, device=self.device)
         self.metrics["palm_error"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["active_hands"] = torch.zeros(self.num_envs, device=self.device)
 
@@ -145,6 +160,21 @@ class HandTargetCommand(CommandTerm):
         pos, heading = self.pelvis_frame()
         return quat_apply_inverse(heading, self.target_w.mean(1) - pos)[:, :2]
 
+    def walk_bearing(self) -> torch.Tensor:
+        """Face mode: angle from the robot's heading to the point (rad, +left) [N]."""
+        rel = self.walk_vector()
+        return torch.atan2(rel[:, 1], rel[:, 0])
+
+    def walk_moving(self) -> torch.Tensor:
+        """Is there an order to move: magnitude > 0 and the point beyond the deadband [N] bool."""
+        return (self.magnitude.mean(-1) > 0) & (self.walk_vector().norm(dim=-1) > self.cfg.walk_deadband)
+
+    def walk_yaw_rate(self) -> torch.Tensor:
+        """Face mode: the yaw rate asked for, turning towards the point [N]."""
+        r = (self.cfg.walk_turn_gain * self.walk_bearing()).clamp(-self.cfg.walk_max_yaw_rate,
+                                                                  self.cfg.walk_max_yaw_rate)
+        return r * self.walk_moving().float()
+
     def walk_velocity(self) -> torch.Tensor:
         """Walking mode: the velocity the command asks for, heading frame [N, 2]:
         towards the point, at magnitude x the top speed in that direction,
@@ -155,6 +185,10 @@ class HandTargetCommand(CommandTerm):
         fwd, back, side = self.cfg.walk_max_speed
         cx = torch.where(u[:, 0] >= 0, torch.full_like(dist, fwd), torch.full_like(dist, back))
         top = 1.0 / ((u[:, 0] / cx).square() + (u[:, 1] / side).square()).sqrt().clamp(min=1e-6)
+        if self.cfg.walk_face:
+            # Forwards towards the point, faster the better it faces it:
+            # a point behind or to the side means turn first, then walk.
+            top = torch.full_like(dist, fwd) * u[:, 0].clamp(min=0.0)
         speed = torch.minimum(self.magnitude.mean(-1) * top, self.cfg.walk_gain * (dist - self.cfg.walk_deadband))
         speed = speed.clamp(min=0.0) * (dist > self.cfg.walk_deadband).float()
         return u * speed.unsqueeze(-1)
@@ -166,6 +200,7 @@ class HandTargetCommand(CommandTerm):
             self.set_target(env_ids, hand, torch.tensor([float(x), float(y), 0.0], device=self.device), magnitude)
         self.target_w[env_ids, :, 2] = 0.0  # on the floor
         self.heading_yaw0[env_ids] = self.yaw()[env_ids]
+        self.follow[env_ids] = False  # an external caller re-places the point itself
 
     def _update_metrics(self) -> None:
         if self.cfg.walk_axis:
@@ -198,6 +233,8 @@ class HandTargetCommand(CommandTerm):
             m = u(self.cfg.walk_magnitude, n)
             m[stand] = 0.0  # magnitude 0 = no order: the whole command is zeros, stay put
             self.magnitude[env_ids] = m.unsqueeze(1).expand(n, 2)
+            self.follow[env_ids] = (torch.rand(n, device=dev) < self.cfg.rel_follow) & ~stand
+            self.follow_local[env_ids] = xy
             return
 
         # Near targets, per hand, heading frame. y is towards the hand's own side.
@@ -227,6 +264,13 @@ class HandTargetCommand(CommandTerm):
 
     def _update_command(self, env_ids: torch.Tensor | None) -> None:
         pos, heading = self.pelvis_frame()
+        if self.cfg.walk_axis and self.follow.any():
+            ids = self.follow.nonzero().flatten()
+            local = torch.zeros(len(ids), 3, device=self.device)
+            local[:, :2] = self.follow_local[ids]
+            w = pos[ids] + quat_apply(heading[ids], local)
+            w[:, 2] = 0.0
+            self.target_w[ids] = w.unsqueeze(1).expand(-1, 2, 3)
         rel = self.target_w - pos.unsqueeze(1)
         q = heading.unsqueeze(1).expand(-1, 2, 4).reshape(-1, 4)
         local = quat_apply_inverse(q, rel.reshape(-1, 3)).view(self.num_envs, 2, 3)
