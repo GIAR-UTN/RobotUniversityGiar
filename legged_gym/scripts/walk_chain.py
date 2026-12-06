@@ -77,6 +77,9 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--blocks", type=int, default=0, help="0 = until STOP")
     ap.add_argument("--stage", default="walk", choices=sorted(STAGES))
+    ap.add_argument("--kaggle_sync", action="store_true",
+                    help="on each accept, write kaggle/<stage>_chain_base.txt, commit the new policy and "
+                         "push the branch, so a queued Kaggle kernel starts from the chain head")
     a = ap.parse_args()
     global CHAIN, TASK, GATE, PREFIX
     TASK, GATE, PREFIX = STAGES[a.stage]
@@ -159,6 +162,18 @@ def main():
                 link.symlink_to(dst)
             st.update(head=str(dst / "train_checkpoint.pt"), head_name=dst.name, head_eval=ev, fresh_critic=False)
             log(f"installed {dst.name}")
+            if a.kaggle_sync:
+                txt = REPO / "kaggle" / f"{a.stage}_chain_base.txt"
+                txt.write_text(f"policies/{dst.name}/train_checkpoint.pt\n")
+                for cmd in (["git", "add", str(dst), str(txt)],
+                            ["git", "commit", "-q", "-m", f"Chain head {dst.name} (score {ev['score']})"],
+                            ["git", "push", "-q", "giar", "HEAD"]):
+                    rc = subprocess.run(cmd, cwd=REPO).returncode
+                    if rc:
+                        log(f"kaggle sync: {' '.join(cmd[:2])} failed (rc {rc})")
+                        break
+                else:
+                    log(f"kaggle sync: pushed {dst.name} as the Kaggle base")
         sf.write_text(json.dumps(st, indent=1))
     log("chain stopped")
 

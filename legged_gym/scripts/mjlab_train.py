@@ -273,9 +273,13 @@ def main():
     # starts -- hours later, after the Mac may have trained several blocks.
     # kaggle/chain_base.txt names the chain head; on Kaggle, a hands
     # fine-tune starts from it instead of the kernel's stale default.
-    chain_txt = os.path.join(REPO_ROOT, "kaggle", "chain_base.txt")
+    # Same for the antagonist stand stage (kaggle/stand_chain_base.txt).
+    chain_txt = os.path.join(REPO_ROOT, "kaggle", {
+        "Rugiar-G1Edu-Hands": "chain_base.txt",
+        "Rugiar-G1Edu-Antagonist-Stand": "stand_chain_base.txt",
+    }.get(cli.task, "-"))
     if (os.environ.get("KAGGLE_KERNEL_RUN_TYPE") and cli.from_checkpoint
-            and cli.task == "Rugiar-G1Edu-Hands" and os.path.isfile(chain_txt)):
+            and os.path.isfile(chain_txt)):
         head = os.path.join(REPO_ROOT, open(chain_txt).read().strip())
         if os.path.isfile(head):
             print(f"[chain] starting from the local chain head {head} "

@@ -1,0 +1,1 @@
+policies/g1edu_antagonist_stand_v2/train_checkpoint.pt
