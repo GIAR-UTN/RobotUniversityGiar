@@ -176,27 +176,6 @@ def _walk_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     return cfg
 
 
-def _walk_face_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-    """Stage "walk" (José, 2026-12-06, on top of stand_v3): targets ahead,
-    behind, to the sides and diagonal, symmetric; the robot turns so the
-    centre of its body and its eyes point at the coordinate, and walks
-    there forwards. The square the point lives in moves with the robot's
-    heading: a cursor held diagonally ahead (the stick) makes it walk in
-    circles. 40 % of training commands are such cursors (rel_follow).
-    """
-    cfg = _walk_cfg(play=play)
-    c = cfg.commands[mdp.COMMAND]
-    c.walk_face = True
-    c.rel_follow = 0.4
-    c.rel_stand = 0.1
-    r = cfg.rewards
-    for name in ("walk_no_turn", "walk_heading_hold"):  # the old "never turn" semantics
-        r.pop(name, None)
-    r["walk_face"] = RewardTermCfg(func=mdp.walk_face, weight=1.5, params={"std": 0.5})
-    r["walk_turn"] = RewardTermCfg(func=mdp.walk_turn, weight=1.5, params={"std": 0.5})
-    return cfg
-
-
 def _stand_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     """Stage "stand": the curriculum's first stage (José,
     2026-12-06). Before walking: stand still on the spot and take the
@@ -237,6 +216,208 @@ def _stand_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     return cfg
 
 
+def _stand_tiles_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """Stage "stand_tiles" (José, 2026-12-06): the stand stage on a floor
+    of tiles whose heights change twice per training iteration
+    (mjlab_tasks/moving_tiles.py). Same function and defaults as the
+    viewer's --scenario moving_tiles, so the web shows the training floor.
+    Raise the bar ("alzar la vara") by raising MAX_HEIGHT between runs.
+    """
+    from ..moving_tiles import add_moving_tiles
+
+    cfg = add_moving_tiles(_stand_cfg(play=play))
+    # home_pose at std 0.15 rad is saturated for every policy we have
+    # (legs ~0.3 rad off home -> exp(-4.4) ~ 0.01): no gradient, so four
+    # stand_tiles blocks in a row grew the recovery motions from 0.28 to
+    # 0.55 rad unopposed. 0.4 rad keeps it alive over that whole range.
+    cfg.rewards["home_pose"].params["std"] = 0.4
+    # Even so, a block's first ~40 actor iterations grew slip, drift and
+    # recovery motions (the gate's terms) every time: the rewards must pay
+    # for what the gate measures. Double posture and slip, 2.5x leg speed.
+    r = cfg.rewards
+    r["home_pose"].weight = 3.0
+    r["foot_slip"].weight = -4.0
+    r["leg_joint_vel"].weight = -0.005
+    return cfg
+
+
+def _walk_translate_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """Stage "walk": TRANSLATION (José, 2026-12-07). Flat floor, no tiles.
+    The point -- the same in the left and right target blocks, same
+    magnitude -- is anywhere on a ring 2-3 m around the robot, fixed in the
+    world. The robot walks there WITHOUT TURNING: forwards, backwards,
+    sideways, diagonally (walk_no_turn + walk_heading_hold), watching
+    torque and foot slip, fingers at mid-range. Turning is the next stage
+    (walk_gyre: left vs right magnitude), not this one.
+    """
+    cfg = _walk_cfg(play=play)
+    c = cfg.commands[mdp.COMMAND]
+    c.walk_ring = (2.0, 3.0)
+    c.rel_stand = 0.05        # still learn "no order = stay put", rarely
+    c.walk_magnitude = (0.6, 1.0)
+    c.walk_z = (0.0, 0.2)     # the point's height: near the floor, with a little noise
+    # Sideways is the slow direction (0.4 m/s): 3 m takes ~8 s.
+    c.resampling_time_range = (10.0, 14.0)
+    r = cfg.rewards
+    # The sweet spot (José, 2026-12-07: "la suavidad, el anti resbale, debe
+    # ser premiado"). Weights set from the logged episode rewards of b3:
+    # walk_track +1.4 against foot_slip -0.08, joint_acc -0.06, soft_landing
+    # -0.015, i.e. the quality terms were not felt.
+    r["foot_slip"].weight = -5.0          # step, don't skate
+    r["joint_acc_l2"].weight *= 4.0       # smooth joints
+    r["soft_landing"].weight *= 4.0       # no stomping
+    r["torque_saturation"].weight *= 2.0  # no excess torque
+    r["torque_load_soft"].weight *= 2.0
+    # std 0.25 paid 0.0001: the fingers sit ~0.75 half-ranges off the middle.
+    r["fingers_mid"] = RewardTermCfg(func=mdp.fingers_mid, weight=0.5, params={"std": 0.6})
+    # No turning. -3 / 3 took the drift from 29 to 15-19 deg (b1-b3) but
+    # stopped ~0.45 m short; -1 / 4 with std 0.5 turned 55 deg (b4). So keep
+    # the first pair and pay more for finishing on the point.
+    r["walk_no_turn"].weight = -3.0
+    r["walk_heading_hold"].weight = 3.0
+    r["walk_arrive"].weight = 3.0
+    r["walk_arrive"].params["std"] = 0.5
+    return cfg
+
+
+def _walk_two_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """Stage "walk_two" (José, 2026-12-07): one point PER HAND, as the two
+    sticks place them in the figure he chose (reach_zones), 0.6-1.0 m away.
+    Targets that coincide (or one hand only) = displacement without turning;
+    targets that differ in angle = turn that angle, then walk. Hands at the same
+    height. Weights: the ones b1-b3 used (turn 15-19 deg), not
+    _walk_translate_cfg's later "sweet spot", which made the robot advance less.
+    """
+    cfg = _walk_cfg(play=play)
+    c = cfg.commands[mdp.COMMAND]
+    c.walk_two = True
+    c.rel_stand = 0.1
+    c.walk_magnitude = (0.6, 1.0)
+    c.walk_z = (0.0, 0.2)
+    r = cfg.rewards
+    r["walk_progress"] = RewardTermCfg(func=mdp.walk_progress, weight=3.0)
+    r["foot_slip"].weight = -1.0
+    r["torque_saturation"].weight *= 2.0
+    r["torque_load_soft"].weight *= 2.0
+    r["fingers_mid"] = RewardTermCfg(func=mdp.fingers_mid, weight=0.5, params={"std": 0.6})
+    r["hands_level"] = RewardTermCfg(func=mdp.hands_level, weight=1.5, params={"std": 0.15})
+    r.pop("walk_no_turn")
+    r["walk_turn"] = RewardTermCfg(func=mdp.walk_turn, weight=-3.0)
+    r["walk_heading_hold"].weight = 3.0
+    return cfg
+
+
+def _walk_far_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """Stage "walk_far" (José, 2026-12-07): the far (blue) band, first zone of the
+    input domain. Both hands carry the SAME random point of the band; the robot
+    turns until it faces it and goes there: as fast as it can with the point on
+    the outer edge, slower towards the inner border, stopped once it is within
+    reach. Hands looked after: in guard, level, fingers at mid-range. The
+    within-reach (green) zone is the next stage, not trained here.
+    """
+    cfg = _walk_two_cfg(play=play)
+    c = cfg.commands[mdp.COMMAND]
+    c.walk_two, c.walk_far = False, True
+    c.rel_carried = 0.7
+    c.walk_magnitude = (1.0, 1.0)  # the speed is in the distance; magnitude is kept for the hands
+    c.resampling_time_range = (5.0, 9.0)
+    r = cfg.rewards
+    # Stopping: walk_far_v1 faced every point but kept walking at ~0.25 m/s on arrival
+    # (walk_track's std was 0.35 there, which still pays 60 % for that).
+    c.rel_stand = 0.2
+    r["walk_stand_still"].weight = -6.0
+    r["rest_symmetry"] = RewardTermCfg(func=mdp.rest_symmetry, weight=4.0, params={"std": 0.3})
+    # 4 left blocks 3-5 at 0.36-0.40 m/s with 1.5 asked.
+    r["walk_progress"].weight = 8.0
+    # Stuck at 1.0 m/s with 1.5 asked (walk_far_v17, 2026-12-08): std 0.25 pays 2 % there, no pull
+    # upwards (0.6 pays 50 %), and few of the points asked for the top speed.
+    r["walk_track"].params["rel_std"] = 0.4
+    c.rel_edge = 0.35
+    # walk_far_v3's asymmetry is mostly a fixed wrist offset (yaw 0.84, roll 0.73 rad, from stand_v5), walking too.
+    r["wrist_symmetry"] = RewardTermCfg(func=mdp.wrist_symmetry, weight=1.5, params={"std": 0.5})
+    r["walk_face"] = RewardTermCfg(func=mdp.walk_face, weight=2.0)
+    return cfg
+
+
+def _walk_point_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """Stage "walk_point", walk and point (José, 2026-12-08): walk_far goes on into the
+    green zone. The far point is the legs'; as it comes near, each hand goes to its
+    own point, left target left hand, legs and waist helping (crouch, one small
+    step). Points: a slice of the green cylinder, 0-20 cm above the floor for now; z is
+    a real input from the start, desk height comes as another round. Orders follow
+    each other in any sequence (HandTargetCommand._resample_point), far ones
+    included, so that walking is not forgotten. No order = still, both feet down.
+    Grasping and the magnitudes come after (stage "pick").
+    """
+    cfg = _walk_far_cfg(play=play)
+    c = cfg.commands[mdp.COMMAND]
+    c.walk_point = True
+    c.stop_level = 0.75
+    c.rel_stand, c.rel_near, c.rel_approach = 0.12, 0.15, 0.45  # the rest: far points, held or fixed
+    c.rel_carried, c.rel_one_point = 0.7, 0.25
+    c.resampling_time_range = (5.0, 9.0)
+    c.walk_z = (0.0, 0.2)
+    r = cfg.rewards
+    # Crouched, the hands pass by the legs: at full weight these three cost as much (-2.4)
+    # as pointing paid (+2.2), and RL stopped pointing (chain of 2026-12-08, b1 and b2).
+    for name in ("hand_leg_clearance", "hand_leg_contact", "self_collisions"):
+        r[name].weight *= 0.25
+    r["point_reach"] = RewardTermCfg(func=mdp.point_reach, weight=10.0, params={"length": 0.4})
+    r["point_reach_fine"] = RewardTermCfg(func=mdp.point_reach, weight=5.0, params={"length": 0.1})
+    r["point_dir"] = RewardTermCfg(func=mdp.point_dir, weight=1.5)
+    r["height_for_point"] = RewardTermCfg(func=mdp.height_for_point, weight=3.0)
+    r["point_touch"] = RewardTermCfg(func=mdp.point_touch, weight=6.0)
+    for name, func in (("upright", mdp.torso_upright), ("hands_level", mdp.hands_level), ("wrist_symmetry", mdp.wrist_symmetry)):
+        r[name] = RewardTermCfg(func=mdp.unless_pointing, weight=r[name].weight, params={**r[name].params, "func": func})
+    r["hands_rest"].func = mdp.hands_rest_unless_pointing
+    r["rest_symmetry"].func = mdp.still_symmetry
+    r["still_feet"] = RewardTermCfg(func=mdp.still_feet, weight=-1.5, params={"sensor_name": "feet_ground_contact"})
+    r["still_joints"] = RewardTermCfg(func=mdp.still_joints, weight=-0.02)
+    return cfg
+
+
+def _point_volume_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """Stage "point_volume" (José, 2026-12-09): walk_point with the points anywhere in the
+    VOLUME of the figure, a transparent cylinder over the banded ellipse, 0 to POINT_VOLUME_Z m
+    high. Rewards as in walk_point, by zone: a point in the blue is the legs' (walk there,
+    upright, whatever its height); in the green the hands go to it and the pelvis comes down
+    only as much as the point is low (HandTargetCommand.asked_height: tall from 0.75 m up).
+    A share of the orders stays on the floor, the skill it starts from. Episodes of 10 s,
+    about one scene each: walking in from the edge, turning and reaching up or down fit in it.
+    More near points than far ones, and a super prize for each zone's goal.
+    """
+    cfg = _walk_point_cfg(play=play)
+    c = cfg.commands[mdp.COMMAND]
+    c.walk_z = (0.0, POINT_VOLUME_Z)
+    c.rel_low_z, c.low_z = 0.3, (0.0, 0.2)
+    # 10 s episodes (José, same day: "con solamente hacer que dure 10 segundos el episodio ya nos
+    # vamos a dar cuenta en dónde estamos parados"): about one scene each, all of it inside.
+    cfg.episode_length_s = 10.0
+    c.resampling_time_range = (6.0, 10.0)
+    c.approach_hold, c.approach_stay = (0.5, 2.0), (5.0, 7.0)
+    # Fewer far points than near ones (José, same day): 15 % far only (held or fixed), 40 %
+    # coming in from the blue, 35 % straight in the green, 10 % no order.
+    c.rel_stand, c.rel_near, c.rel_approach = 0.10, 0.35, 0.40
+    # The hand reaches with its fingertips (José, same day): the circle they make is where it
+    # is, the normal of its plane must look at the point -- fingers closing round a ball.
+    c.reach_frame = "fingertips"
+    # Each point is a ball of its own size: the magnitude, 0.4-1 x 6 cm of radius (José, same day:
+    # "un aro que toma exactamente la esfera"), one per hand; the fingertips' ring must match it.
+    c.object_radius, c.rel_size = OBJECT_RADIUS, (0.4, 1.0)
+    # The super prizes (José, same day): touching the point in the green, running in the blue.
+    r = cfg.rewards
+    r["touch_bonus"] = RewardTermCfg(func=mdp.touch_bonus, weight=20.0, params={"radius": 0.05, "ring_std": 0.015})
+    r["ring_fit"] = RewardTermCfg(func=mdp.ring_fit, weight=6.0)
+    r["run_bonus"] = RewardTermCfg(func=mdp.run_bonus, weight=6.0)
+    return cfg
+
+
+OBJECT_RADIUS = 0.06
+"""Largest ball of stage point_volume (m of radius, magnitude 1); the smallest is 0.4 of it."""
+POINT_VOLUME_Z = 1.0
+"""Height of the cylinder of points of stage point_volume (m), the same the web draws."""
+
+
 # ONE family, ONE task (José, 2026-12-06): Rugiar-G1Edu-Antagonist is a
 # single structure -- body, 82 muscle outputs, body-only sensors, the 8-wide
 # target input -- and every policy of the family runs on it. Movements
@@ -245,7 +426,12 @@ def _stand_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 # training, never the observation/action space. Never register a stage as
 # a task of its own: the viewer lists a session's policies by task, so a
 # per-stage task hides the family's policies from each other.
-STAGES = {"walk": _walk_face_cfg, "stand": _stand_cfg}
+# Curriculum (José, 2026-12-07): stand -> walk (translation) -> walk_gyre
+# (rotation from the left/right magnitude difference, next). stand_tiles is
+# stand on the moving-tile floor, parked for now.
+STAGES = {"stand": _stand_cfg, "stand_tiles": _stand_tiles_cfg, "walk": _walk_translate_cfg,
+          "walk_two": _walk_two_cfg, "walk_far": _walk_far_cfg, "walk_point": _walk_point_cfg,
+          "point_volume": _point_volume_cfg}
 DEFAULT_STAGE = "walk"
 
 

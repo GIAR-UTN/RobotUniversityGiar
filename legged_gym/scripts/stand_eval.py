@@ -20,6 +20,7 @@ score (lower is better) =
 
 usage:
   python legged_gym/scripts/stand_eval.py --checkpoint policies/X/train_checkpoint.pt [--out res.json]
+      [--stage stand|stand_tiles]   # stand_tiles: same gate on the moving-tile floor
 """
 from __future__ import annotations
 
@@ -38,14 +39,15 @@ import torch  # noqa: E402
 TASK = "Rugiar-G1Edu-Antagonist"
 
 
-def evaluate(checkpoint: str, n: int = 48, seconds: float = 10.0, threads: int = 4, seed: int = 0) -> dict:
+def evaluate(checkpoint: str, n: int = 48, seconds: float = 10.0, threads: int = 4, seed: int = 0,
+             stage: str = "stand") -> dict:
     from quality_metrics import QualityMeter
 
     from mjlab_tasks.antagonist import mdp
     from mjlab_tasks.antagonist.graft_policy import build
 
     torch.manual_seed(seed)
-    env, wrapped, runner = build(n, "cpu", threads, TASK, stage="stand")
+    env, wrapped, runner = build(n, "cpu", threads, TASK, stage=stage)
     push = env.event_manager.get_term_cfg("push_robot")
     if "ramp_steps" in push.params:
         push.params["ramp_steps"] = 0  # the gate always pushes at full strength
@@ -105,9 +107,11 @@ if __name__ == "__main__":
     ap.add_argument("--n", type=int, default=48)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--stage", default="stand",
+                    help="training env to gate on: stand (flat floor) or stand_tiles (moving tiles)")
     a = ap.parse_args()
     os.chdir(REPO)
-    r = evaluate(a.checkpoint, a.n, threads=a.threads)
+    r = evaluate(a.checkpoint, a.n, threads=a.threads, stage=a.stage)
     print(json.dumps(r, indent=1))
     if a.out:
         with open(a.out, "w") as f:

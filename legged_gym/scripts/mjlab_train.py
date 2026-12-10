@@ -141,12 +141,22 @@ def build_parser() -> argparse.ArgumentParser:
                              "whose Adam is fresh, use ~1e-4: 1e-3 on fresh moments wrecked v6")
     parser.add_argument('--stage', type=str, default=None,
                         help="training stage of a family that has them (Rugiar-G1Edu-Antagonist: "
-                             "stand | walk). Same network and task; only the command, reward "
+                             "stand | stand_tiles | walk | walk_two | walk_far | walk_point | point_volume). Same network and task; only the command, reward "
                              "weights and pushes used while training change")
+    parser.add_argument('--point_z_max', type=float, default=None,
+                        help="stage point_volume: top of the points' heights (m) for this run, the "
+                             "curriculum's portion (José, 2026-12-09: from the floor up, a portion at a time)")
+    parser.add_argument('--point_z_new', type=float, default=None,
+                        help="stage point_volume with --point_z_max: the last portion's top; 40 %% of the "
+                             "points go between it and --point_z_max, the slice that is new")
     parser.add_argument('--critic_warmup', type=int, default=0,
                         help="iterations with the actor frozen before training starts, so a "
                              "fresh critic learns the value of an inherited actor first (not "
                              "counted in --max_iterations)")
+    parser.add_argument('--anchor_coef', type=float, default=0.0,
+                        help="with --from_checkpoint: weight of KL(current || starting actor) in "
+                             "the PPO loss, so that RL improves the inherited behaviour instead "
+                             "of forgetting it (0 = off)")
     parser.add_argument('--from_checkpoint', type=str, default=None,
                         help="fine-tune from this checkpoint's weights (optimizer state NOT "
                              "carried over, and the iteration counter is NOT resumed — this "
@@ -225,6 +235,15 @@ def main():
             parser.error("--stage only applies to Rugiar-G1Edu-Antagonist")
         from mjlab_tasks.antagonist import rugiar_g1_edu_antagonist_env_cfg
         env_cfg = rugiar_g1_edu_antagonist_env_cfg(stage=cli.stage)
+    if cli.point_z_max is not None:
+        if cli.stage != "point_volume":
+            parser.error("--point_z_max only applies to --stage point_volume")
+        cmd = next(iter(env_cfg.commands.values()))
+        cmd.walk_z = (0.0, float(cli.point_z_max))
+        if cli.point_z_new is not None:
+            cmd.rel_new_z, cmd.new_z = 0.4, (float(cli.point_z_new), float(cli.point_z_max))
+            print(f"[point_volume] 40 % of them between {cli.point_z_new} and {cli.point_z_max} m")
+        print(f"[point_volume] points from the floor up to {cli.point_z_max} m")
     agent_cfg = registry.load_rl_cfg(cli.task)
     runner_cls = registry.load_runner_cls(cli.task) or MjlabOnPolicyRunner
 
@@ -421,9 +440,41 @@ def main():
             prm.requires_grad_(False)
         print(f"[critic_warmup] {cli.critic_warmup} iterations, actor frozen")
         runner.learn(num_learning_iterations=cli.critic_warmup, init_at_random_ep_len=True)
+        if world > 1:  # the warm-up was the first learn(): same reason as in the main loop below
+            runner.alg.broadcast_parameters = lambda: None
         for prm in actor_params:
             prm.requires_grad_(True)
         set_lr(lr0)
+
+    if cli.anchor_coef > 0 and cli.from_checkpoint:
+        # rsl-rl has no such loss: its gradient is added right before every Adam
+        # step, on a random slice of the same rollout (still in the storage).
+        import copy
+        import torch as _t
+        alg, ref = runner.alg, copy.deepcopy(runner.alg.actor).eval()
+        for prm in ref.parameters():
+            prm.requires_grad_(False)
+        mlp_params = list(alg.actor.mlp.parameters())
+
+        def _anchor(opt, args, kwargs):
+            if not mlp_params[0].requires_grad or mlp_params[0].grad is None:
+                return
+            o = alg.storage.observations.flatten(0, 1)
+            o = o[_t.randint(0, o.batch_size[0], (4096,), device=alg.device)]
+            with _t.enable_grad():
+                std = alg.actor.distribution.std_param.detach().clamp(min=0.02)
+                d = (alg.actor(o) - ref(o)) / std
+                loss = cli.anchor_coef * 0.5 * d.square().sum(-1).mean()
+                grads = _t.autograd.grad(loss, mlp_params)
+            for prm, g in zip(mlp_params, grads):
+                if world > 1:
+                    _t.distributed.all_reduce(g)
+                    g = g / world
+                prm.grad.add_(g)
+            state["anchor_kl"] = loss.detach() / cli.anchor_coef
+
+        alg.optimizer.register_step_pre_hook(_anchor)
+        print(f"[anchor] KL to the starting actor, weight {cli.anchor_coef}")
 
     start_time = time.time()
     deadline = start_time + cli.max_minutes * 60 if cli.max_minutes is not None else None

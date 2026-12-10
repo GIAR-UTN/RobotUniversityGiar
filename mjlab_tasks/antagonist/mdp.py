@@ -138,28 +138,253 @@ def _vel_heading(env) -> torch.Tensor:
     return quat_apply_inverse(yaw_quat(robot.data.root_link_quat_w), robot.data.root_link_lin_vel_w)[:, :2]
 
 
-def walk_track(env, std: float = 0.25, command_name: str = COMMAND) -> torch.Tensor:
-    """exp(-|v - v_cmd|^2 / std^2): the pelvis moves as the point and magnitude ask."""
+def walk_track(env, std: float = 0.25, rel_std: float = 0.0, command_name: str = COMMAND) -> torch.Tensor:
+    """exp(-|v - v_cmd|^2 / std^2): the pelvis moves as the point and magnitude ask.
+    The std is at least rel_std x the asked speed, so a fast order pulls from farther away."""
     v_cmd = env.command_manager.get_term(command_name).walk_velocity()
-    return torch.exp(-(_vel_heading(env) - v_cmd).square().sum(-1) / std**2)
+    s = (rel_std * v_cmd.norm(dim=-1)).clamp(min=std)
+    return torch.exp(-(_vel_heading(env) - v_cmd).square().sum(-1) / s**2)
+
+
+def walk_progress(env, command_name: str = COMMAND) -> torch.Tensor:
+    """Speed along the asked direction / asked speed, -1..1; 0 with no order. Going
+    faster than asked takes away as much as it fell short (walk_far_v5 did 0.59 m/s
+    near the inner border, with 0.33 asked: the ratio used to saturate at 1).
+    walk_track alone is flat far from the asked speed: walk_v1 goes ahead at
+    0.2 m/s when asked 1.0, which pays exp(-10)."""
+    v_cmd = env.command_manager.get_term(command_name).walk_velocity()
+    s2 = v_cmd.square().sum(-1)
+    r = (_vel_heading(env) * v_cmd).sum(-1) / s2.clamp(min=0.01)
+    return torch.minimum(r, 2.0 - r).clamp(-1.0, 1.0) * (s2 > 0.01).float()
+
+
+def palm_height_diff(env, command_name: str = COMMAND) -> torch.Tensor:
+    """|left palm height - right palm height| (m)."""
+    z = env.command_manager.get_term(command_name).palm_pos_w()[..., 2]
+    return (z[:, 0] - z[:, 1]).abs()
+
+
+def hands_level(env, std: float = 0.08, command_name: str = COMMAND) -> torch.Tensor:
+    """exp(-dz^2 / std^2): both hands at the same height (José, 2026-12-07)."""
+    return torch.exp(-palm_height_diff(env, command_name).square() / std**2)
 
 
 def walk_arrive(env, std: float = 0.3, command_name: str = COMMAND) -> torch.Tensor:
-    """exp(-d^2 / std^2): being on the point."""
-    d = env.command_manager.get_term(command_name).walk_vector().norm(dim=-1)
+    """exp(-d^2 / std^2), d = metres left to walk: being there."""
+    d = env.command_manager.get_term(command_name).walk_left()
     return torch.exp(-d.square() / std**2)
 
 
 def walk_stand_still(env, command_name: str = COMMAND) -> torch.Tensor:
-    """Pelvis horizontal speed squared once on the point."""
+    """Pelvis horizontal speed squared when there is nowhere to walk: no order
+    (however far it has wandered off), on the point, or it is within reach (walk_far)."""
+    return resting(env, command_name).float() * _vel_heading(env).square().sum(-1)
+
+
+def resting(env, command_name: str = COMMAND) -> torch.Tensor:
+    """Nowhere to walk: no order, on the point, or it is within reach (walk_far) [N] bool."""
     cmd = env.command_manager.get_term(command_name)
-    on = cmd.walk_vector().norm(dim=-1) <= cmd.cfg.walk_deadband
-    return on.float() * _vel_heading(env).square().sum(-1)
+    return torch.where(cmd.face, cmd.walk_left() <= 0.0, ~cmd.walk_moving())
+
+
+def asymmetry(env, key: str = "", action_name: str = ACTION_TERM) -> torch.Tensor:
+    """RMS difference between the left and the mirrored right arm and leg joints,
+    plus waist yaw and roll (rad) [N]. 0 = a left-right symmetric posture.
+    ``key``: only the joints with it in their name."""
+    term = env.action_manager.get_term(action_name)
+    caches = getattr(term, "_mirror_cache", None)
+    if caches is None:
+        caches = term._mirror_cache = {}
+    if key not in caches:
+        names = list(term.joint_names)
+        a, b, s = [], [], []
+        for i, n in enumerate(names):
+            if key not in n or any(k in n for k in FINGER_KEYS):
+                continue
+            side = "roll" in n or "yaw" in n  # these flip sign in the mirror, pitch and knee/elbow do not
+            if n.startswith("left_"):
+                a.append(i), b.append(names.index("right_" + n[5:])), s.append(-1.0 if side else 1.0)
+            elif not n.startswith("right_") and side:
+                a.append(i), b.append(i), s.append(-1.0)
+        caches[key] = (torch.tensor(a, device=env.device), torch.tensor(b, device=env.device),
+                       torch.tensor(s, device=env.device))
+    a, b, s = caches[key]
+    q = env.scene["robot"].data.joint_pos[:, term.joint_ids]
+    return (q[:, a] - s * q[:, b]).square().mean(-1).sqrt()
+
+
+def rest_symmetry(env, std: float = 0.3, command_name: str = COMMAND) -> torch.Tensor:
+    """exp(-asymmetry^2 / std^2) while resting (José, 2026-12-07: "que quede en postura de reposo simétrica")."""
+    return resting(env, command_name).float() * torch.exp(-asymmetry(env).square() / std**2)
+
+
+def wrist_symmetry(env, std: float = 0.5) -> torch.Tensor:
+    """exp(-asymmetry^2 / std^2) of the wrists, always: they do not swing with the gait."""
+    return torch.exp(-asymmetry(env, "wrist").square() / std**2)
+
+
+# Walk and point (José, 2026-12-08): far, the legs take the robot to the point; near,
+# each hand goes to its own. Terms that keep the hands or the torso in their walking
+# posture fade out with hand_share (and then pay in full, so being near costs nothing).
+
+
+def _share(env, command_name: str = COMMAND) -> torch.Tensor:
+    return env.command_manager.get_term(command_name).hand_share()
+
+
+def point_reach(env, length: float = 0.4, command_name: str = COMMAND) -> torch.Tensor:
+    """exp(-d / length), d = palm to its point, mean of the hands with a point, times
+    hand_share. Never flat: it pulls from the guard posture down to the floor."""
+    cmd = env.command_manager.get_term(command_name)
+    on = (cmd.magnitude > 0).float()
+    return (cmd.hand_share() * torch.exp(-cmd.aim_error() / length)).sum(-1) / on.sum(-1).clamp(min=1.0)
+
+
+def point_dir(env, command_name: str = COMMAND) -> torch.Tensor:
+    """(1 + cos) / 2 of the angle between the hand (wrist to fingers) and the direction to
+    its point, times hand_share, mean of the hands with one. 1 once the palm is on it."""
+    cmd = env.command_manager.get_term(command_name)
+    c = point_cos(env, command_name)
+    near = (1.0 - cmd.aim_error() / 0.1).clamp(0.0, 1.0)
+    on = (cmd.magnitude > 0).float()
+    v = 0.5 * (1.0 + c)
+    return (cmd.hand_share() * (near + (1.0 - near) * v)).sum(-1) / on.sum(-1).clamp(min=1.0)
+
+
+def point_cos(env, command_name: str = COMMAND) -> torch.Tensor:
+    """cos of the angle between where each hand points and the direction to its point [N, 2]:
+    the palm's +z, or the normal of the fingertips' circle (HandTargetCommandCfg.reach_frame)."""
+    cmd = env.command_manager.get_term(command_name)
+    to = cmd.aim_w() - cmd.reach_pos_w()
+    to = to / to.norm(dim=-1, keepdim=True).clamp(min=1e-6)
+    return (cmd.reach_axis_w() * to).sum(-1)
+
+
+def unless_pointing(env, func, command_name: str = COMMAND, **params) -> torch.Tensor:
+    """A 0..1 posture reward that is paid in full while a hand is busy with its point."""
+    s = _share(env, command_name).amax(-1)
+    return s + (1.0 - s) * func(env, **params)
+
+
+def torso_upright(env, std: float, asset_cfg) -> torch.Tensor:
+    """mjlab's upright as a plain function: exp(-sin^2(tilt) / std^2) of one body."""
+    q = env.scene[asset_cfg.name].data.body_link_quat_w[:, asset_cfg.body_ids].reshape(env.num_envs, 4)
+    w, x, y, z = q.unbind(-1)
+    up = torch.stack([2 * (x * z - w * y), 2 * (y * z + w * x)], -1)
+    return torch.exp(-up.square().sum(-1) / std**2)
+
+
+def hands_rest_unless_pointing(env, command_name: str = COMMAND) -> torch.Tensor:
+    """hands_rest for the hand that has nothing near, 1 for the one that does; 0..2."""
+    s = _share(env, command_name)
+    return (s + (1.0 - s) * _guard_each(env)).sum(-1)
+
+
+def no_order(env, command_name: str = COMMAND) -> torch.Tensor:
+    return (env.command_manager.get_term(command_name).magnitude <= 0).all(-1)
+
+
+def _nothing_to_walk(env, command_name: str = COMMAND) -> torch.Tensor:
+    """Feet with nothing to do: no order, or close enough and already facing the point."""
+    cmd = env.command_manager.get_term(command_name)
+    return no_order(env, command_name) | (cmd.face & (cmd.walk_left() <= 0.0) & (cmd.heading_error().abs() < 0.35))
+
+
+def height_for_point(env, width: float = 0.2, command_name: str = COMMAND) -> torch.Tensor:
+    """1 - |pelvis height - the one that suits the order| / width, 0 with no order (José,
+    2026-12-08): tall on the way to a blue point; in the green, as low as the point is, also
+    for the last steps. HandTargetCommand.asked_height."""
+    cmd = env.command_manager.get_term(command_name)
+    off = (env.scene["robot"].data.root_link_pos_w[:, 2] - cmd.asked_height())
+    far = cmd.asked_height() >= cmd.cfg.pelvis_height[1] - 1e-4
+    off = torch.where(far, off.clamp(max=0.0), off).abs()  # taller than tall is fine
+    return (~no_order(env, command_name)) * (1.0 - off / width).clamp(0.0, 1.0)
+
+
+def point_touch(env, length: float = 0.15, speed: float = 0.15, command_name: str = COMMAND) -> torch.Tensor:
+    """The end of the story: standing still where the hands reach, as near the points as it gets.
+    point_reach (``length`` 0.05 logged 0.0000: not felt from the 20-30 cm it starts at), only with nothing left to walk, times exp(-pelvis speed / speed)."""
+    v = env.scene["robot"].data.root_link_lin_vel_w[:, :2].norm(dim=-1)
+    return _nothing_to_walk(env, command_name) * torch.exp(-v / speed) * point_reach(env, length, command_name)
+
+
+def touch_bonus(env, radius: float = 0.08, edge: float = 0.015, ring_std: float = 0.0,
+                command_name: str = COMMAND) -> torch.Tensor:
+    """The super prize of the green (José, 2026-12-09: "un super premio especial por lograr el
+    cometido de tocar el punto"): per hand with a point within reach, a soft step that is
+    1 with the hand on it and 0.5 at ``radius`` m; with ``ring_std`` > 0 also times how well
+    the fingertips' ring fits the ball (ring_fit): the ring takes the ball exactly. Times
+    hand_share, mean of the hands with one."""
+    cmd = env.command_manager.get_term(command_name)
+    on = (cmd.magnitude > 0).float()
+    hit = torch.sigmoid((radius - cmd.aim_error()) / edge)
+    if ring_std > 0:
+        hit = hit * torch.exp(-(cmd.circle_radius() - cmd.object_size()).abs() / ring_std)
+    return (cmd.hand_share() * hit).sum(-1) / on.sum(-1).clamp(min=1.0)
+
+
+def ring_fit(env, std: float = 0.015, near: float = 0.25, command_name: str = COMMAND) -> torch.Tensor:
+    """The fingers make a ring the size of the ball (José, 2026-12-09: "un aro que toma
+    exactamente la esfera hipotética"): exp(-|ring radius - ball radius| / std), paid in full
+    with the hand on the point and less the farther it is (exp(-d / near)): close by the hand
+    takes the ball's shape, a bit farther it aims with it, far the fingers hardly count.
+    Times hand_share (nothing in the blue), mean of the hands with a point."""
+    cmd = env.command_manager.get_term(command_name)
+    on = (cmd.magnitude > 0).float()
+    fit = torch.exp(-(cmd.circle_radius() - cmd.object_size()).abs() / std)
+    return (cmd.hand_share() * torch.exp(-cmd.aim_error() / near) * fit).sum(-1) / on.sum(-1).clamp(min=1.0)
+
+
+def run_bonus(env, frac: float = 0.9, min_speed: float = 0.5, tall: float = 0.65,
+              command_name: str = COMMAND) -> torch.Tensor:
+    """The super prize of the blue (José, 2026-12-09: "y de correr ligero, para los puntos que
+    están lejos"): ~1 while a far order asks at least ``min_speed`` m/s and the pelvis goes
+    towards it at ``frac`` of that or more, upright (above ``tall`` m); 0 within reach."""
+    cmd = env.command_manager.get_term(command_name)
+    v_cmd = cmd.walk_velocity()
+    speed = v_cmd.norm(dim=-1)
+    along = (_vel_heading(env) * v_cmd).sum(-1) / speed.clamp(min=1e-6)
+    fast = torch.sigmoid((along / speed.clamp(min=1e-6) - frac) / 0.05)
+    far = (cmd.hand_share().amax(-1) < 0.5) & (speed > min_speed)
+    up = env.scene["robot"].data.root_link_pos_w[:, 2] > tall
+    return fast * (far & up).float()
+
+
+def still_symmetry(env, std: float = 0.3) -> torch.Tensor:
+    """rest_symmetry with no order only: two hands pointing need not mirror each other."""
+    return no_order(env).float() * torch.exp(-asymmetry(env).square() / std**2)
+
+
+def still_feet(env, sensor_name: str) -> torch.Tensor:
+    """1 with a foot in the air and nothing to walk (José: "que se quede quieto y no pegando saltos")."""
+    down = (env.scene[sensor_name].data.found > 0).reshape(env.num_envs, -1).all(-1)
+    return (_nothing_to_walk(env) & ~down).float()
+
+
+def still_joints(env, action_name: str = ACTION_TERM) -> torch.Tensor:
+    """Sum of all joint speeds squared with no order, legs and waist only while
+    pointing from the spot (rad^2/s^2, each joint at most 4)."""
+    term = env.action_manager.get_term(action_name)
+    v2 = env.scene["robot"].data.joint_vel[:, term.joint_ids].square().clamp(max=4.0)
+    legs = v2[:, _joint_cols(env, LEG_WAIST_KEYS, action_name)].sum(-1)
+    return torch.where(no_order(env), v2.sum(-1), 0.25 * legs * _nothing_to_walk(env).float())
 
 
 def walk_no_turn(env) -> torch.Tensor:
     """Yaw rate squared: move in any direction, but keep facing forward."""
     return env.scene["robot"].data.root_link_ang_vel_w[:, 2].square()
+
+
+def walk_turn(env, command_name: str = COMMAND) -> torch.Tensor:
+    """(yaw rate - asked yaw rate)^2: turn what the order asks, else keep the heading."""
+    w = env.command_manager.get_term(command_name).yaw_rate()
+    return (env.scene["robot"].data.root_link_ang_vel_w[:, 2] - w).square()
+
+
+def walk_face(env, command_name: str = COMMAND) -> torch.Tensor:
+    """(1 + cos(heading error)) / 2: 1 facing the point, 0 with it behind. Pays
+    from any angle; walk_heading_hold only near the end of the turn."""
+    return 0.5 * (1.0 + env.command_manager.get_term(command_name).heading_error().cos())
 
 
 def walk_heading_hold(env, std: float = 0.25, command_name: str = COMMAND) -> torch.Tensor:
@@ -168,26 +393,6 @@ def walk_heading_hold(env, std: float = 0.25, command_name: str = COMMAND) -> to
     goal (block 1: 34 deg mean drift, 69 deg on 'right')."""
     e = env.command_manager.get_term(command_name).heading_error()
     return torch.exp(-e.square() / std**2)
-
-
-# Walk stage, "face" semantics (José, 2026-12-06: "quiero que apunte el
-# centro del cuerpo, los ojos a la coordenada"): turn towards the point and
-# walk to it forwards.
-
-
-def walk_face(env, std: float = 0.5, command_name: str = COMMAND) -> torch.Tensor:
-    """exp(-bearing^2 / std^2) while there is an order to move: the body
-    (pelvis heading) points at the coordinate."""
-    cmd = env.command_manager.get_term(command_name)
-    return torch.exp(-cmd.walk_bearing().square() / std**2) * cmd.walk_moving().float()
-
-
-def walk_turn(env, std: float = 0.5, command_name: str = COMMAND) -> torch.Tensor:
-    """exp(-(wz - wz_cmd)^2 / std^2): turn towards the point at the asked
-    rate, and don't spin once on it (asked rate 0)."""
-    cmd = env.command_manager.get_term(command_name)
-    wz = env.scene["robot"].data.root_link_ang_vel_w[:, 2]
-    return torch.exp(-(wz - cmd.walk_yaw_rate()).square() / std**2)
 
 
 # Standing stage (José, 2026-12-06): "primero que se pare, se quede quieto,
@@ -238,6 +443,11 @@ def leg_joint_vel(env, action_name: str = ACTION_TERM) -> torch.Tensor:
 
 def hands_rest(env) -> torch.Tensor:
     """Guard posture for both hands, 0..2 (walking mode: no hand has a reach target)."""
+    return _guard_each(env).sum(-1)
+
+
+def _guard_each(env) -> torch.Tensor:
+    """How much each hand is in its guard box, 0..1 [N, 2]."""
     from mjlab_tasks.velocity.mdp import _guard_points
 
     _, palms = _guard_points(env)
@@ -248,7 +458,7 @@ def hands_rest(env) -> torch.Tensor:
         return (lo - v).clamp(min=0.0) + (v - hi).clamp(min=0.0)
 
     d2 = out(x, 0.10, 0.20).square() + out(y_own, 0.04, 0.12).square() + out(z, 0.0, 0.20).square()
-    return torch.exp(-d2 / 0.08**2).sum(-1)
+    return torch.exp(-d2 / 0.08**2)
 
 
 def feet_slip(env, sensor_name: str, asset_cfg) -> torch.Tensor:
