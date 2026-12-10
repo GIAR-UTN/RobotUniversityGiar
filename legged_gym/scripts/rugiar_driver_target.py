@@ -358,7 +358,7 @@ def main():
     parser.add_argument('--ramp_ticks', type=int, default=15, help="control ticks to cross-fade over on a switch")
     parser.add_argument('--headless', action='store_true', default=False,
                          help="no viewer at all — runs a scripted smoke test (switch once, then exit)")
-    parser.add_argument('--viser_port', type=int, default=9006,
+    parser.add_argument('--viser_port', type=int, default=9021,
                          help="Genesis's native viewer has a rasterizer indexing bug on this Mac/asset "
                               "combo — viser (web viewer) is the reliable way to actually watch this run.")
     parser.add_argument('--speed', type=float, default=0.35,

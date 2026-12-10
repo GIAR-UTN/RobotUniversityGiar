@@ -259,7 +259,7 @@ def _build_drive_parser(subparsers: argparse._SubParsersAction) -> argparse.Argu
                     help="registered task to drive (default: 'g1' for genesis, 'Rugiar-G1-Mimic' for mjlab)")
     p.add_argument("--control_port", type=int, default=9017,
                     help="control web + WebSocket port (default: 9017, the LAS port-registry value)")
-    p.add_argument("--viser_port", type=int, default=9006, help="raw 3D viewer port (default: 9006)")
+    p.add_argument("--viser_port", type=int, default=9021, help="raw 3D viewer port (default: 9021)")
     p.add_argument("--headless", action="store_true", default=False,
                     help="no viewer/control web -- runs a scripted smoke test instead")
     p.add_argument("--motion_file", type=str, default=None,

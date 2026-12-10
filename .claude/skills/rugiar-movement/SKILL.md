@@ -124,7 +124,7 @@ python legged_gym/scripts/rugiar_driver.py \
     --policy <policy_b>:policies/<policy_b>/checkpoint.pt \
     --active <policy_a> --control_port 9013
 # open http://localhost:9013 — switch policies, pause/restart, E-STOP,
-# drive velocity commands live; :9006 is the raw 3D view (printed at startup)
+# drive velocity commands live; :9021 is the raw 3D view (printed at startup)
 ```
 
 ### Connecting to a real robot
@@ -170,7 +170,7 @@ of this same protocol and needs a driver like the one above already running.
 web — no policy switching, just watch one policy):
 ```bash
 python legged_gym/scripts/play.py --task=g1 --load_run=<run> --ckpt=<N> \
-    --viewer=viser --viser_port=9006
+    --viewer=viser --viser_port=9021
 ```
 `<run>` is the `Aug09_...`-style directory name under `logs/<task>/` (the raw
 checkpoint's source — a `policies/<name>/` folder that already got cleaned
