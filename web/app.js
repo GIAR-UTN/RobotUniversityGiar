@@ -304,7 +304,7 @@ function applyRuntimeConfig(config) {
   // rather than showing a control the server would reject.
   heightRange = config.command_ranges?.height || null;
   heightCommandRow.hidden = !heightRange;
-  document.querySelectorAll('.height-key').forEach((el) => { el.hidden = !heightRange; });
+  updateKeyLegend();
   if (!heightRange) heightTarget = null;
   if (heightRange) {
     heightSlider.min = heightRange[0];
@@ -601,7 +601,18 @@ function renamePolicyOrder(oldName, newName) {
 // Applies the saved drag order on top of the backend's raw name list —
 // names the user has never seen before (a fresh --policy) land at the end
 // in backend order; names the user deleted just drop out here for free.
-function applyPolicyOrder(rawNames) {
+// Newest first (José, 2026-12-09: "ordena las policies por antigüedad, las más nuevas arriba"):
+// status.policy_created gives each policy's creation time; the saved drag order only breaks ties
+// and places the ones with no known date, after the dated ones.
+function applyPolicyOrder(rawNames, created) {
+  const byDrag = savedPolicyOrder(rawNames);
+  if (!created) return byDrag;
+  const rank = new Map(byDrag.map((n, i) => [n, i]));
+  const t = (n) => (created[n] == null ? -Infinity : created[n]);
+  return [...rawNames].sort((a, b) => (t(b) - t(a)) || (rank.get(a) - rank.get(b)));
+}
+
+function savedPolicyOrder(rawNames) {
   const saved = loadPolicyOrder();
   if (!saved) return rawNames;
   const rawSet = new Set(rawNames);
@@ -645,7 +656,8 @@ function renderPolicyList(names, active) {
     policyList.appendChild(toggle);
   }
 
-  initPolicyDrag();
+  // Ordered by age when the server sends dates: a drag would snap back at the next refresh.
+  if (!latestStatus?.policy_created) initPolicyDrag();
 }
 
 const familyList = $('#family-list');
@@ -830,7 +842,7 @@ function onPolicyReorder() {
   const visibleNames = [...policyList.querySelectorAll('.policy-row')].map((r) => r.dataset.policy);
   const rawNames = latestStatus?.policies || [];
   const visibleSet = new Set(visibleNames);
-  const hiddenNames = applyPolicyOrder(rawNames).filter((n) => !visibleSet.has(n));
+  const hiddenNames = applyPolicyOrder(rawNames, latestStatus?.policy_created).filter((n) => !visibleSet.has(n));
   const names = [...visibleNames, ...hiddenNames];
   savePolicyOrder(names);
   // Re-render (rather than patch in place) so the keycaps painted on each
@@ -1000,6 +1012,7 @@ function applyStatus(status) {
   // shortcut, another connected client) and follow it in the info dock.
   const previousActive = latestStatus?.active;
   latestStatus = status;
+  ingestLiveRewards(status);
   renderRemotePanel(status);
 
   // Restore the last policy used on THIS family (if any) the first time we
@@ -1043,7 +1056,7 @@ function applyStatus(status) {
   const namesKey = rawNames.join(' ') + ' ' + status.active;
   if (namesKey !== renderedPolicyNames) {
     renderedPolicyNames = namesKey;
-    renderPolicyList(applyPolicyOrder(rawNames), status.active);
+    renderPolicyList(applyPolicyOrder(rawNames, status.policy_created), status.active);
   }
 
   // Keep the info dock following the active policy: if it's open and was
@@ -1122,6 +1135,7 @@ function applyStatus(status) {
   commandSupported = 'command' in status;
   commandSection.hidden = !commandSupported;
   stimuliSection.hidden = !('random_events' in status);
+  applyTwoSticks(status);
 
   // Same "absent/false means unsupported" convention as command/
   // random_events above, but read from status.capabilities (adapter-
@@ -2326,6 +2340,225 @@ function smoothAxis(current, dir, range, dt, decelRate) {
   return dir > 0 ? Math.min(snapped, hi) : Math.max(snapped, lo);
 }
 
+// ---- two sticks, one per hand (antagonist family) ----
+// Tasks whose status carries walk_target.hands are driven by two points, one
+// per hand, not by a velocity. Same keys, other meaning: keymap.json's
+// `stick: [hand, axis, sign]` replaces `action` while twoSticks is on. The
+// server turns stick into point (ControlService.set_sticks -> reach_zones.py);
+// the map here only draws what status() reports.
+let twoSticks = false;
+let sticks = [[0, 0], [0, 0]]; // [left, right] hand, each [ahead, left] -1..1
+let sticksDirty = false;
+let sticksSentT = 0;
+let padWasOn = false;
+let figureDrawn = false;
+const HANDS = ['left', 'right'];
+
+// Keys that act while held (the rest act on a tap).
+function isHeldBinding(b) { return twoSticks ? !!b?.stick : b?.action === 'move'; }
+
+function updateKeyLegend() {
+  document.querySelectorAll('.height-key').forEach((el) => {
+    el.hidden = twoSticks ? !el.matches('.keycap, .kbd-row') : !heightRange;
+  });
+  const legend = (id, label, caption) => {
+    const el = $(id);
+    const cap = el.querySelector('.kbd-caption');
+    el._html ??= [el.dataset.label, cap.innerHTML]; // the velocity families' own text
+    el.dataset.label = twoSticks ? label : el._html[0];
+    if (twoSticks) cap.textContent = caption;
+    else if (cap.innerHTML !== el._html[1]) cap.innerHTML = el._html[1];
+  };
+  legend('#kbd-left', 'Left hand', 'hold: the magenta point goes that way');
+  legend('#kbd-right', 'Right hand', 'hold: the orange point goes that way');
+}
+
+function releaseSticks() {
+  sticks = [[0, 0], [0, 0]];
+  sticksDirty = false;
+  if (twoSticks) send('set_sticks', { left: sticks[0], right: sticks[1] });
+}
+
+// Height of the hands' points (José, 2026-12-09): L1 lowers, R1 raises, like the
+// robot's remote; Q / E on the keyboard. The server keeps it (walk_target.point_z).
+const POINT_Z_STEP = 0.05;
+function nudgePointHeight(sign) {
+  if (!localControlEnabled) return;
+  const z = latestStatus?.walk_target?.point_z ?? 0.1;
+  send('set_point_height', { z: Math.max(0, Math.round((z + sign * POINT_Z_STEP) * 100) / 100) });
+}
+
+// A gamepad (browser Gamepad API, standard mapping): left stick = left hand, right
+// stick = right hand, L1 (button 4) / R1 (button 5) = the points' height.
+const PAD_DEAD = 0.15;
+let padButtons = [];
+function gamepadSticks() {
+  const pad = [...(navigator.getGamepads?.() ?? [])].find((g) => g && g.connected);
+  if (!pad) return null;
+  const pressed = pad.buttons.map((b) => b.pressed);
+  if (pressed[4] && !padButtons[4]) nudgePointHeight(-1);
+  if (pressed[5] && !padButtons[5]) nudgePointHeight(1);
+  padButtons = pressed;
+  const ax = (i) => (Math.abs(pad.axes[i] ?? 0) < PAD_DEAD ? 0 : pad.axes[i]);
+  const s = [[-ax(1), -ax(0)], [-ax(3), -ax(2)]]; // up = ahead, left = left
+  return s.some((h) => h[0] || h[1]) ? s : null;
+}
+
+function sticksFrame(now, dt) {
+  if (!localControlEnabled) return;
+  const want = [[0, 0], [0, 0]];
+  for (const key of heldMoveKeys) {
+    const s = keymap[key]?.stick;
+    if (s) want[s[0]][s[1]] += s[2];
+  }
+  const pad = gamepadSticks();
+  if (pad) {
+    // The stick's own position, no smoothing on top of the thumb.
+    if (pad.some((h, i) => h.some((v, a) => v !== sticks[i][a]))) { sticks = pad; sticksDirty = true; }
+    if (sticksDirty && now - sticksSentT >= 50) {
+      send('set_sticks', { left: sticks[0], right: sticks[1] });
+      sticksDirty = false;
+      sticksSentT = now;
+    }
+    padWasOn = true;
+    return;
+  }
+  if (padWasOn) { padWasOn = false; want.forEach((h, i) => { sticks[i] = [0, 0]; }); sticksDirty = true; }
+  for (const h of [0, 1]) {
+    for (const a of [0, 1]) {
+      const rate = want[h][a] === 0 ? DECEL_RATE * 2 : ACCEL_RATE;
+      let v = want[h][a] + (sticks[h][a] - want[h][a]) * Math.exp(-rate * dt);
+      if (Math.abs(v - want[h][a]) < 0.02) v = want[h][a];
+      if (v !== sticks[h][a]) { sticks[h][a] = v; sticksDirty = true; }
+    }
+  }
+  if (sticksDirty && now - sticksSentT >= 50) {
+    send('set_sticks', { left: sticks[0], right: sticks[1] });
+    sticksDirty = false;
+    sticksSentT = now;
+  }
+}
+
+function applyTwoSticks(status) {
+  const wt = status.walk_target;
+  const on = !!wt?.hands;
+  if (on !== twoSticks) {
+    twoSticks = on;
+    heldMoveKeys.clear();
+    $('#two-sticks').hidden = !on;
+    updateKeyLegend();
+  }
+  if (!on) return;
+  // Map: ahead is up, left is left, 100 units = 1 m.
+  const f = wt.figure;
+  if (!figureDrawn) {
+    figureDrawn = true;
+    const bands = [[f.outer, '#3b7bff'], [1, '#4dcc73'], [f.inner, '#d94d4d']];
+    $('#sticks-bands').replaceChildren(...bands.map(([lv, fill]) => svgEl('ellipse', {
+      rx: f.reach[1] * lv * 100, ry: f.reach[0] * lv * 100, fill, 'fill-opacity': 0.45, stroke: fill,
+    })));
+    const size = (lv) => `${Math.round(f.reach[0] * lv * 100)} × ${Math.round(f.reach[1] * lv * 100)} cm`;
+    $('#figure-sizes').textContent = `From the robot's centre, ahead × sideways. Red (torso): up to ${size(f.inner)}. `
+      + `Green (hands reach): up to ${size(1)}. Blue, far (lejano): the robot goes there, faster the farther out, up to ${size(f.outer)}.`;
+  }
+  if (wt.point_z != null) $('#sticks-z').textContent = `${Math.round(wt.point_z * 100)} cm`;
+  drawIso(wt);
+  const zoneInput = $(`#stick-zone input[value="${wt.stick_zone}"]`);
+  if (zoneInput && Date.now() - zonePickedT > 1000) zoneInput.checked = true; // another client may have changed it
+  // walk_v0/v1 do not turn (turn_deg is null for the others).
+  const t = wt.turn_deg;
+  $('#sticks-turn').textContent = t == null ? 'this policy does not turn'
+    : t === 0 ? 'none' : `${Math.abs(t)}° to the ${t > 0 ? 'left' : 'right'}`;
+  const zones = { far: 'far (lejano)', reach: 'within reach', torso: 'torso' };
+  wt.hands.forEach((p, h) => {
+    const dot = $(`.sticks-dot.${HANDS[h]}`);
+    const line = $(`.sticks-line.${HANDS[h]}`);
+    dot.style.display = line.style.display = p ? '' : 'none';
+    $(`#sticks-${HANDS[h]}`).textContent = p ? `${p.x.toFixed(2)}, ${p.y.toFixed(2)} m · ${zones[p.zone]}`
+      + (p.size_m ? ` · ball ${Math.round(p.size_m * 200)} cm` : '') + ` · hand at ${Math.round(p.palm_m * 100)} cm` : 'released';
+    if (!p) return;
+    dot.setAttribute('cx', -p.y * 100); dot.setAttribute('cy', -p.x * 100);
+    dot.setAttribute('r', p.size_m ? Math.max(3, p.size_m * 100) : 5); // the same for both hands; the left is a ring
+    dot.classList.toggle('ring', h === 0);
+    line.setAttribute('x2', -p.y * 100); line.setAttribute('y2', -p.x * 100);
+    line.classList.toggle('far', p.magnitude > 0);
+  });
+}
+
+// The figure as a cylinder of points (José, 2026-12-09), seen from behind and above:
+// the bands on the floor, a transparent wall up to the cylinder's height, each hand's
+// point at its height on a stem from its shadow. Ahead is up, left is left.
+const ISO_S = 60, ISO_FLAT = 0.45, ISO_UP = 0.8; // px per m, floor squash, height scale
+let isoHeightDrawn = null;
+const iso = (x, y, z = 0) => [-y * ISO_S, -x * ISO_S * ISO_FLAT - z * ISO_S * ISO_UP];
+function drawIso(wt) {
+  const f = wt.figure;
+  const zTop = wt.random?.z_max ?? (Number($('#random-zmax').value) || 1.0);
+  if (isoHeightDrawn !== zTop) {
+    isoHeightDrawn = zTop;
+    const bands = [[f.outer, '#3b7bff'], [1, '#4dcc73'], [f.inner, '#d94d4d']];
+    $('#iso-floor').replaceChildren(...bands.map(([lv, fill]) => svgEl('ellipse', {
+      rx: f.reach[1] * lv * ISO_S, ry: f.reach[0] * lv * ISO_S * ISO_FLAT, fill, 'fill-opacity': 0.4, stroke: fill,
+    })));
+    const rx = f.reach[1] * f.outer * ISO_S, ry = f.reach[0] * f.outer * ISO_S * ISO_FLAT, top = -zTop * ISO_S * ISO_UP;
+    $('#iso-walls').replaceChildren(
+      svgEl('path', { class: 'iso-wall', d: `M${-rx} 0 A${rx} ${ry} 0 0 0 ${rx} 0 L${rx} ${top} A${rx} ${ry} 0 0 1 ${-rx} ${top} Z` }),
+      svgEl('ellipse', { class: 'iso-wall', cy: top, rx, ry }),
+      svgEl('text', { x: rx + 2, y: top + 3, 'font-size': 7, fill: 'currentColor' }, `${zTop.toFixed(1)} m`),
+    );
+    $('#iso-body').setAttribute('y2', -1.1 * ISO_S * ISO_UP);
+  }
+  const pts = [];
+  wt.hands.forEach((p, h) => {
+    if (!p) return;
+    const [fx, fy] = iso(p.x, p.y), [px, py] = iso(p.x, p.y, p.z ?? 0);
+    pts.push(svgEl('ellipse', { class: 'iso-shadow', cx: fx, cy: fy, rx: 3, ry: 1.4 }),
+      svgEl('line', { class: `iso-stem ${HANDS[h]}`, x1: fx, y1: fy, x2: px, y2: py }),
+      // the ball's own size where it has one (point_volume), the same for both hands otherwise;
+      // the left one is a ring so both show on the same spot
+      svgEl('circle', { class: `iso-dot ${HANDS[h]}${h === 0 ? ' ring' : ''}`, cx: px, cy: py,
+        r: p.size_m ? Math.max(2, p.size_m * ISO_S) : 3.5 }));
+  });
+  $('#iso-points').replaceChildren(...pts);
+  const r = wt.random;
+  $('#random-points').checked = !!r;
+  $('#random-info').textContent = r
+    ? `point ${r.n} (${r.zone === 'far' ? 'blue' : 'green'}, ${Math.round(r.point[2] * 100)} cm high): `
+      + (r.reached_s != null ? `reached in ${r.reached_s} s` : `${r.elapsed_s} s, nearest ${Math.round((r.best_m ?? 0) * 100)} cm`)
+      + ` · reached ${r.touched}, missed ${r.missed}` + (r.mean_time_s != null ? `, ${r.mean_time_s} s on average` : '')
+      + ` (within ${Math.round(r.touch_m * 100)} cm, ${r.timeout_s} s at most)`
+    : '';
+}
+$('#random-points').addEventListener('change', (ev) => {
+  if (localControlEnabled) send('set_random_points', { on: ev.target.checked, z_max: Number($('#random-zmax').value) });
+  ev.target.blur();
+});
+$('#random-zmax').addEventListener('change', () => {
+  isoHeightDrawn = null;
+  if (localControlEnabled && $('#random-points').checked) send('set_random_points', { on: true, z_max: Number($('#random-zmax').value) });
+});
+
+let zonePickedT = 0;
+$('#stick-zone').addEventListener('change', (ev) => {
+  zonePickedT = Date.now();
+  if (localControlEnabled) send('set_stick_zone', { zone: ev.target.value });
+  ev.target.blur(); // the arrow keys are the right hand's stick, not the radio's
+});
+
+// A click leaves a point fixed in the world (the keys hold one around the robot).
+function mapPoint(ev, hand) {
+  ev.preventDefault();
+  if (!twoSticks || !localControlEnabled) return;
+  const svg = $('#sticks-map');
+  const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  send('set_hand_point', { hand, x: -p.y / 100, y: -p.x / 100 });
+}
+$('#sticks-map').addEventListener('click', (ev) => mapPoint(ev, ev.shiftKey ? 'left' : 'both'));
+$('#sticks-map').addEventListener('contextmenu', (ev) => mapPoint(ev, 'right'));
+$('#sticks-clear').addEventListener('click', () => {
+  if (localControlEnabled) send('set_hand_point', { hand: 'both' });
+});
+
 function isSettled() {
   return Math.abs(cruiseVx) < 1e-3 && Math.abs(cruiseVy) < 1e-3 && Math.abs(cruiseYaw) < 1e-3;
 }
@@ -2341,7 +2574,9 @@ function frame(now) {
   // the whole held-key/decel-coast loop so this page never sends its own
   // set_command while another client is driving.
   if (heldMoveKeys.size > 0 || draggingCommand || mouseLookActive) commandFromElsewhere = false;
-  if (localControlEnabled && latestStatus?.random_events?.auto_commands !== true && !commandFromElsewhere) {
+  if (twoSticks) {
+    sticksFrame(now, dt);
+  } else if (localControlEnabled && latestStatus?.random_events?.auto_commands !== true && !commandFromElsewhere) {
     const dvx = heldDirection('vx');
     const dvy = heldDirection('vy');
     const dyaw = heldDirection('yaw');
@@ -2419,6 +2654,7 @@ chkLocalControl.addEventListener('change', () => {
     // stuck active — frame()/applyStatus() already stop reading these once
     // localControlEnabled is false, this just clears the visible state too.
     heldMoveKeys.clear();
+    releaseSticks();
     draggingCommand = false;
     mouseLookActive = false;
     lookPad.classList.remove('active');
@@ -2591,6 +2827,7 @@ window.addEventListener('blur', () => {
       draggingCommand = false;
       heldMoveKeys.forEach((key) => setKeycapActive(key, false));
       heldMoveKeys.clear();
+      if (twoSticks) { releaseSticks(); return; }
       cruiseVx = 0;
       cruiseVy = 0;
       cruiseYaw = 0;
@@ -2619,6 +2856,7 @@ function dispatchKeyAction(key) {
   if (binding.action === 'height') startHeightGlide(binding.sign);
   else if (binding.action === 'pause_toggle') send(latestStatus?.paused ? 'resume' : 'pause');
   else if (binding.action === 'restart') $('#btn-restart').click();
+  else if (twoSticks && binding.point_z) nudgePointHeight(binding.point_z);
   else if (binding.action === 'grip') setHandGrip(binding.hand, binding.sign);
 }
 
@@ -2667,7 +2905,7 @@ document.addEventListener('keydown', (e) => {
   const binding = keymap[e.key];
   if (!binding && !policyByKey[e.key]) return;
   e.preventDefault();
-  if (binding?.action === 'move') {
+  if (isHeldBinding(binding)) {
     // Checked BEFORE setKeycapActive() below — lighting up a keycap for an
     // input that's about to be silently dropped reads as "this is working"
     // when it isn't (reported live as controls looking enabled before GO).
@@ -2675,7 +2913,7 @@ document.addEventListener('keydown', (e) => {
     setKeycapActive(e.key, true);
     if (heldMoveKeys.has(e.key)) return; // ignore OS key-repeat, already engaged
     heldMoveKeys.add(e.key);
-    engageManualIfNeeded();
+    if (!twoSticks) engageManualIfNeeded();
     // No immediate rampTick() call here — the rAF loop (frame()) picks up a
     // newly-held key within ~16ms on its own, so a manual kick isn't needed.
   } else {
@@ -2688,7 +2926,7 @@ document.addEventListener('keyup', (e) => {
   if (isTypingTarget(e)) return;
   setKeycapActive(e.key, false);
   const binding = keymap[e.key];
-  if (!binding || binding.action !== 'move') return;
+  if (!isHeldBinding(binding)) return;
   // No explicit decel kick needed here: releasing a key just drops it from
   // heldMoveKeys, so the next frame's heldDirection() for that axis is 0
   // and smoothAxis() takes over, coasting it back to zero on its own.
@@ -2708,12 +2946,13 @@ function bindKeycapActions() {
     // static key-space membership instead; dispatchKeyAction() resolves the
     // actual policy at click time, once a status push has arrived.
     if (!binding && !POLICY_SHORTCUT_KEYS.includes(key)) return;
-    if (binding?.action === 'move') {
+    if (binding?.action === 'move' || binding?.stick) {
       cap.addEventListener('pointerdown', () => {
+        if (!isHeldBinding(binding)) { dispatchKeyAction(key); return; }
         if (!localControlEnabled || raceControlsLocked()) return;
         cap.classList.add('active');
         heldMoveKeys.add(key);
-        engageManualIfNeeded();
+        if (!twoSticks) engageManualIfNeeded();
       });
       const release = () => {
         cap.classList.remove('active');
@@ -4588,7 +4827,8 @@ function renderTrainingJobs(jobs) {
   // never move again, which is exactly what happened here. A coarse 5s
   // elapsed bucket gives it a heartbeat without going back to 10Hz.
   const key = jobs.map((j) => `${j.id}:${j.status}:${j.error || ''}:${j.iterations_done ?? ''}:` +
-    `${j.kaggle_kernel_slug || ''}:${j.status === 'running' ? Math.floor(j.elapsed_s / 5) : ''}`).join('|');
+    `${j.kaggle_kernel_slug || ''}:${j.phase || ''}:${j.note || ''}:` +
+    `${j.status === 'running' ? Math.floor(j.elapsed_s / 5) : ''}`).join('|');
   if (key === renderedTrainingJobsKey) return;
   const justFinished = renderedTrainingJobsKey !== null &&
     jobs.some((j) => j.status === 'done' && !renderedTrainingJobsKey.includes(`${j.id}:done`));
@@ -4637,6 +4877,15 @@ function renderTrainingJobs(jobs) {
     // and job.command is the equivalent `rugiar distill ...` invocation (see
     // TrainingManager.start_distillation()), so only the label needs to
     // know the difference.
+    // A run started outside the web (a script, a ladder of portions): read-only here, see
+    // training.py's LIVE_RUNS_DIR. Its phase (training / exam / install) says what it is doing.
+    if (job.external) {
+      const badge = document.createElement('span');
+      badge.className = 'job-backend-badge';
+      badge.title = 'Launched outside the web (script or ladder); shown read-only';
+      badge.textContent = job.phase ? `🔁 ${job.phase}` : '🔁 external';
+      nameGroup.appendChild(badge);
+    }
     if (job.job_type === 'distill') {
       const badge = document.createElement('span');
       badge.className = 'job-backend-badge';
@@ -4647,9 +4896,15 @@ function renderTrainingJobs(jobs) {
     const statusEl = document.createElement('span');
     statusEl.className = 'job-status';
     statusEl.textContent = job.status !== 'running' ? job.status
-      : job.job_type === 'distill' ? 'distilling…' : 'training…';
+      : job.job_type === 'distill' ? 'distilling…' : job.external && job.phase ? `${job.phase}…` : 'training…';
     head.appendChild(statusEl);
     row.appendChild(head);
+    if (job.note) {
+      const note = document.createElement('div');
+      note.className = 'job-progress-meta';
+      note.textContent = job.note;
+      row.appendChild(note);
+    }
 
     if (job.status === 'running') {
       const { pct, etaText } = jobProgress(job);
@@ -5065,7 +5320,9 @@ function buildMetricMenu(series) {
 // give the eye a constant reference — without them the same pixel column
 // means a different fraction-of-training on every policy, which is what
 // made stepping through policies with ↑/↓ feel like the chart "jumped".
-function renderSeriesChart(series, specs) {
+// opts (the live chart): xMin/xMax fix the x span instead of the series' own, tick(frac) labels
+// the ticks, ghost = an earlier series drawn faint on the same scales, for comparison.
+function renderSeriesChart(series, specs, opts = {}) {
   const width = 560, height = 100, pad = 4, tickH = 8;
   const plotH = height - tickH;
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -5073,7 +5330,8 @@ function renderSeriesChart(series, specs) {
   svg.classList.add('info-chart');
 
   const iterations = series.map((p) => p.iteration);
-  const xMin = Math.min(...iterations), xMax = Math.max(...iterations) || 1;
+  const xMin = opts.xMin ?? Math.min(...iterations), xMax = opts.xMax ?? (Math.max(...iterations) || 1);
+  const ghost = opts.ghost || [];
   const progress = (it) => (xMax === xMin ? 0 : (it - xMin) / (xMax - xMin)); // 0..1, this run's own span
   const xScale = (it) => pad + (width - 2 * pad) * progress(it);
 
@@ -5088,21 +5346,25 @@ function renderSeriesChart(series, specs) {
     label.setAttribute('x', x.toFixed(1)); label.setAttribute('y', height - 1);
     label.setAttribute('text-anchor', frac === 0 ? 'start' : frac === 1 ? 'end' : 'middle');
     label.classList.add('info-chart-tick');
-    label.textContent = `${Math.round(frac * 100)}%`;
+    label.textContent = opts.tick ? opts.tick(frac) : `${Math.round(frac * 100)}%`;
     svg.appendChild(label);
   }
 
   for (const spec of specs) {
-    const values = series.map((p) => p[spec.key]);
+    const values = [...series, ...ghost].map((p) => p[spec.key]).filter((v) => v != null);
     const yMax = Math.max(...values, 1e-6), yMin = Math.min(...values, 0);
     const yScale = (v) => plotH - pad - (plotH - 2 * pad) * ((v - yMin) / ((yMax - yMin) || 1));
-    const points = series.map((p) => `${xScale(p.iteration).toFixed(1)},${yScale(p[spec.key]).toFixed(1)}`).join(' ');
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-    line.setAttribute('points', points);
-    line.setAttribute('fill', 'none');
-    line.setAttribute('stroke', spec.color);
-    line.setAttribute('stroke-width', '1.5');
-    svg.appendChild(line);
+    for (const [pts, faint] of [[ghost, true], [series, false]]) {
+      const ok = pts.filter((p) => p[spec.key] != null && p.iteration <= xMax);
+      if (ok.length < 2) continue;
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      line.setAttribute('points', ok.map((p) => `${xScale(p.iteration).toFixed(1)},${yScale(p[spec.key]).toFixed(1)}`).join(' '));
+      line.setAttribute('fill', 'none');
+      line.setAttribute('stroke', spec.color);
+      line.setAttribute('stroke-width', faint ? '1' : '1.5');
+      if (faint) line.setAttribute('stroke-opacity', '0.25');
+      svg.appendChild(line);
+    }
   }
   return svg;
 }
@@ -5329,8 +5591,368 @@ function renderMetricList(wrap, rows, info, interactive, checkboxes, refreshChar
   return wrap;
 }
 
+// ---- network architecture (José, 2026-12-05) ----
+// A button next to the Task row (or a double-click on the task's name)
+// unfolds a drawing of the policy's actor network right below it: the real
+// layer sizes read from its weights, every input term with what it means,
+// and what the outputs drive. Backed by ControlService.get_policy_architecture()
+// (legged_gym/control/architecture.py). Names need the policy to belong to
+// the task this driver runs; for another task only the layers are drawn.
+// Built so a later version can light up live activations on the same boxes.
+function attachNetworkToggle(section, name) {
+  const dl = section.querySelector('dl.info-kv');
+  const taskDd = dl && [...dl.querySelectorAll('dt')].find((dt) => dt.textContent === 'Task')?.nextElementSibling;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'net-toggle-btn';
+  btn.textContent = 'Show neural network';
+  const panel = document.createElement('div');
+  panel.className = 'net-panel';
+  panel.hidden = true;
+  let loaded = false;
+  const toggle = () => {
+    panel.hidden = !panel.hidden;
+    btn.textContent = panel.hidden ? 'Show neural network' : 'Hide neural network';
+    if (!panel.hidden && !loaded) {
+      loaded = true;
+      panel.textContent = 'Loading…';
+      call('get_policy_architecture', { name }).then((arch) => {
+        panel.innerHTML = '';
+        panel.appendChild(arch ? renderNetwork(arch) : infoEmpty('No network information for this policy.'));
+      }).catch((e) => { panel.textContent = `Couldn't load the network: ${e.message}`; });
+    }
+  };
+  btn.addEventListener('click', toggle);
+  if (taskDd) {
+    taskDd.classList.add('net-task-name');
+    taskDd.title = 'Double-click to show this family\'s neural network';
+    taskDd.addEventListener('dblclick', toggle);
+  }
+  (dl && dl.nextSibling) ? section.insertBefore(btn, dl.nextSibling) : section.appendChild(btn);
+  section.insertBefore(panel, btn.nextSibling);
+}
+
+function infoEmpty(text) {
+  const p = document.createElement('p');
+  p.className = 'info-empty';
+  p.textContent = text;
+  return p;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, text) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+function renderNetwork(arch) {
+  const wrap = document.createElement('div');
+  const layers = arch.layers || [];
+  if (!layers.length) {
+    wrap.appendChild(infoEmpty('Could not read this policy\'s layers.'));
+    return wrap;
+  }
+  const sizes = [layers[0].in, ...layers.map((l) => l.out)];
+  const params = layers.reduce((n, l) => n + l.in * l.out + l.out, 0);
+
+  const summary = document.createElement('div');
+  summary.className = 'net-summary';
+  summary.textContent = `Actor MLP · ${sizes.join(' → ')} · ${arch.activation} · `
+    + `${params.toLocaleString()} parameters · weights from ${arch.weights_from}`;
+  wrap.appendChild(summary);
+
+  // Columns: inputs (one box per observation term, height ~ its width),
+  // hidden layers, outputs. Box heights use sqrt so a 512-wide layer and a
+  // 3-wide gyro both stay visible.
+  const W = 560, H = 300, padY = 14;
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'net-svg', role: 'img' });
+  const nCols = sizes.length;
+  const colX = (i) => 70 + i * ((W - 140) / (nCols - 1));
+  const maxS = Math.sqrt(Math.max(...sizes));
+  const hFor = (n) => Math.max(14, (H - 2 * padY) * Math.sqrt(n) / maxS);
+  const inputs = arch.inputs || [];
+
+  // input column
+  const inBoxes = [];
+  if (inputs.length) {
+    const total = inputs.reduce((a, t) => a + t.total, 0);
+    const avail = H - 2 * padY - 3 * (inputs.length - 1);
+    let y = padY;
+    inputs.forEach((t) => {
+      const h = Math.max(10, avail * t.total / total);
+      inBoxes.push({ y, h, t });
+      y += h + 3;
+    });
+    const scale = (H - 2 * padY) / (y - 3 - padY);
+    let yy = padY;
+    inBoxes.forEach((b) => { b.h *= scale; b.y = yy; yy += b.h + 3 * scale; });
+  }
+  const colBoxes = sizes.map((n, i) => {
+    const h = i === 0 && inBoxes.length ? H - 2 * padY : hFor(n);
+    return { x: colX(i), y: (H - h) / 2, h, n };
+  });
+
+  // connections first (under the boxes)
+  for (let i = 0; i < nCols - 1; i++) {
+    const a = colBoxes[i], b = colBoxes[i + 1];
+    const fans = 9;
+    for (let k = 0; k < fans; k++) {
+      for (let m = 0; m < fans; m++) {
+        if ((k + m) % 2) continue;
+        svg.appendChild(svgEl('line', {
+          x1: a.x + 14, y1: a.y + a.h * (k + 0.5) / fans, x2: b.x - 14, y2: b.y + b.h * (m + 0.5) / fans,
+          class: 'net-edge',
+        }));
+      }
+    }
+  }
+  // input boxes
+  if (inBoxes.length) {
+    inBoxes.forEach(({ y, h, t }) => {
+      const r = svgEl('rect', { x: colX(0) - 14, y, width: 28, height: h, rx: 3, fill: hashColor(t.name), class: 'net-box' });
+      r.appendChild(svgEl('title', {}, `${t.name}: ${t.per_frame} × ${t.history} frames = ${t.total}\n${t.doc}`));
+      svg.appendChild(r);
+      if (h >= 9) {
+        svg.appendChild(svgEl('text', { x: colX(0) - 18, y: y + h / 2 + 3, class: 'net-label', 'text-anchor': 'end' },
+          `${t.name} ${t.total}`));
+      }
+    });
+  } else {
+    const b = colBoxes[0];
+    svg.appendChild(svgEl('rect', { x: b.x - 14, y: b.y, width: 28, height: b.h, rx: 3, class: 'net-box net-input' }));
+  }
+  // hidden + output columns
+  colBoxes.forEach((b, i) => {
+    if (i === 0) return;
+    const out = i === nCols - 1;
+    const r = svgEl('rect', { x: b.x - 14, y: b.y, width: 28, height: b.h, rx: 6,
+      class: out ? 'net-box net-output' : 'net-box net-hidden' });
+    r.appendChild(svgEl('title', {}, out ? `${b.n} outputs` : `${b.n} neurons, ${arch.activation}`));
+    svg.appendChild(r);
+    // a few neuron dots inside, as a hint that each column is neurons
+    const dots = Math.min(7, Math.floor(b.h / 12));
+    for (let k = 0; k < dots; k++) {
+      svg.appendChild(svgEl('circle', { cx: b.x, cy: b.y + b.h * (k + 0.5) / dots, r: 3, class: 'net-dot' }));
+    }
+    svg.appendChild(svgEl('text', { x: b.x, y: b.y + b.h + 12, class: 'net-label', 'text-anchor': 'middle' }, String(b.n)));
+    svg.appendChild(svgEl('text', { x: b.x, y: b.y - 5, class: 'net-label net-sub', 'text-anchor': 'middle' },
+      out ? 'output' : `hidden ${i}`));
+  });
+  svg.appendChild(svgEl('text', { x: colX(0), y: H - 1, class: 'net-label net-sub', 'text-anchor': 'middle' },
+    `input ${sizes[0]}`));
+  wrap.appendChild(svg);
+
+  // How it works, in words.
+  const hist = inputs.length ? Math.max(...inputs.map((t) => t.history)) : null;
+  const how = document.createElement('p');
+  how.className = 'net-explain';
+  how.textContent = 'How to read it: every control step (50 per second) the robot packs what it senses into one '
+    + `list of ${sizes[0]} numbers`
+    + (hist && hist > 1 ? ` — each sensor's last ${hist} readings, oldest first, so the network can feel motion and trends —` : '')
+    + '. Each neuron of the first hidden layer multiplies all of those numbers by its own learned weights, adds '
+    + `them up with a bias and passes the sum through ${arch.activation} (negative sums are squashed, positive ones `
+    + 'pass). The next layers do the same with the previous layer\'s neurons, so they build features on top of '
+    + `features. The last layer has no activation: its ${sizes[sizes.length - 1]} numbers are the action. `
+    + (arch.action || '');
+  wrap.appendChild(how);
+
+  if (!arch.names_available) {
+    if (arch.names_note) wrap.appendChild(infoEmpty(arch.names_note));
+    return wrap;
+  }
+
+  // Inputs: one row per term, with its meaning and (folded) the names of
+  // every number in it.
+  const inHead = document.createElement('h4');
+  inHead.className = 'net-head';
+  inHead.textContent = `Inputs (${sizes[0]})`;
+  wrap.appendChild(inHead);
+  inputs.forEach((t) => wrap.appendChild(netTermRow(t.name, hashColor(t.name),
+    `${t.per_frame}${t.history > 1 ? ` × ${t.history} frames = ${t.total}` : ''}`, t.doc, t.labels)));
+
+  const outHead = document.createElement('h4');
+  outHead.className = 'net-head';
+  outHead.textContent = `Outputs (${(arch.outputs || []).length})`;
+  wrap.appendChild(outHead);
+  wrap.appendChild(netTermRow('action', 'var(--accent)', String((arch.outputs || []).length), arch.action, arch.outputs));
+  return wrap;
+}
+
+function netTermRow(name, color, size, doc, labels) {
+  const row = document.createElement('details');
+  row.className = 'net-term';
+  const sum = document.createElement('summary');
+  const sw = document.createElement('span');
+  sw.className = 'info-chart-check-swatch';
+  sw.style.background = color;
+  sum.appendChild(sw);
+  const b = document.createElement('b');
+  b.textContent = ` ${name} `;
+  sum.appendChild(b);
+  const sz = document.createElement('span');
+  sz.className = 'net-size';
+  sz.textContent = `[${size}] `;
+  sum.appendChild(sz);
+  sum.appendChild(document.createTextNode(doc || ''));
+  row.appendChild(sum);
+  if (labels && labels.length) {
+    const list = document.createElement('div');
+    list.className = 'net-labels';
+    list.textContent = labels.map((l, i) => `${i}: ${l}`).join(' · ');
+    row.appendChild(list);
+  }
+  return row;
+}
+
+// ---- live rewards of the robot in the web (José, 2026-12-09) ----
+// The same curves as a training's Result chart, for the case running now. The chart starts empty
+// when a new order appears (the two balls: Random points) or an episode starts, and fills left to
+// right as its seconds pass; the previous order stays faint behind it for comparison. The server
+// sends env 0's reward terms averaged in 0.1 s bins (MjlabAdapter._reward_tick). The curves shown
+// follow the same checkboxes as Result.
+let liveSeries = [];       // this order: [{iteration: s since it started, reward, episode_length, rew_<term>...}]
+let livePrev = [];         // the previous order, drawn faint
+let liveT0 = 0, liveLastI = 0, liveOrder = null, liveChartWrap = null, liveDrawAt = 0, livePolicy = null;
+
+function liveStartOrder(t, order) {
+  if (liveSeries.length > 1) livePrev = liveSeries;
+  liveSeries = []; liveT0 = t; liveOrder = order;
+}
+
+function ingestLiveRewards(status) {
+  const live = status.live_rewards;
+  if (!live || !live.bins) return;
+  if (livePolicy !== status.active) {  // another policy: start over
+    livePolicy = status.active; livePrev = []; liveStartOrder(0, null); liveLastI = 0;
+  }
+  for (const b of live.bins) {
+    if (b.i <= liveLastI) continue;
+    liveLastI = b.i;
+    const t = b.i * live.dt_s;
+    const n = b.order ? b.order.n : null;
+    if (b.reset || (n != null && (liveOrder == null || n !== liveOrder.n)) || !liveSeries.length && liveT0 === 0) {
+      liveStartOrder(t - live.dt_s, b.order || null);
+    }
+    if (b.order && liveOrder && b.order.n === liveOrder.n) liveOrder = b.order;  // reached_s comes later
+    const p = { iteration: t - liveT0, reward: b.total, episode_length: b.episode_s };
+    for (const [k, v] of Object.entries(b.terms || {})) p[`rew_${k}`] = v;
+    liveSeries.push(p);
+  }
+  const now = performance.now();
+  if (liveChartWrap && document.body.contains(liveChartWrap) && now - liveDrawAt > 200) {
+    liveDrawAt = now;
+    drawLiveChart();
+  }
+}
+
+function drawLiveChart() {
+  if (!liveChartWrap) return;
+  const ref = liveSeries.length ? liveSeries : livePrev;
+  if (!ref.length) { liveChartWrap.textContent = 'waiting for the next order…'; return; }
+  const menu = buildMetricMenu(ref);
+  let active = menu.filter((s) => selectedChartKeys.has(s.key) && s.key !== 'episode_length');
+  if (!active.length) active = menu.filter((s) => s.key === 'reward');
+  const end = (xs) => (xs.length ? xs[xs.length - 1].iteration : 0);
+  const span = Math.max(10, Math.ceil(Math.max(end(liveSeries), end(livePrev)) / 5) * 5);
+  const svg = renderSeriesChart(liveSeries.length ? liveSeries : [{ iteration: 0 }], active,
+    { xMin: 0, xMax: span, ghost: livePrev, tick: (f) => `${Math.round(f * span)} s` });
+  // Expected length of this order (a + b x distance, settle_calib.py) and when it got within 12 cm.
+  const NS = 'http://www.w3.org/2000/svg';
+  const vline = (t, color, dash, tip) => {
+    if (t == null || t > span) return;
+    const x = 4 + (560 - 8) * (t / span);
+    const l = document.createElementNS(NS, 'line');
+    l.setAttribute('x1', x.toFixed(1)); l.setAttribute('x2', x.toFixed(1));
+    l.setAttribute('y1', '0'); l.setAttribute('y2', '92');
+    l.setAttribute('stroke', color); l.setAttribute('stroke-width', '2');
+    if (dash) l.setAttribute('stroke-dasharray', dash);
+    const ti = document.createElementNS(NS, 'title'); ti.textContent = tip; l.appendChild(ti);
+    svg.appendChild(l);
+  };
+  vline(liveOrder?.expected_s, 'var(--warn, #e0a030)', '6 4',
+    `expected settling: ${liveOrder?.expected_s} s for ${liveOrder?.d0} m (calibration fit)`);
+  vline(liveOrder?.reached_s, 'var(--ok, #3fb950)', '2 3', `hands within 12 cm at ${liveOrder?.reached_s} s`);
+  // Where each curve settles (José: "es claro cuando se alcanza el máximo, promedio o mínimo de
+  // cada señal"): the last moment it is still more than 10 % of its own range away from its level
+  // of the last second. A tick in the curve's color at the top; provisional while the order runs.
+  const settleOf = (xs, key) => {
+    const v = xs.map((p) => p[key]).filter((x) => x != null);
+    if (v.length < 12) return null;
+    const lvl = v.slice(-10).reduce((a, x) => a + x, 0) / 10;
+    const band = 0.1 * ((Math.max(...v) - Math.min(...v)) || 1);
+    let k = -1;
+    for (let i = 0; i < v.length; i++) if (Math.abs(v[i] - lvl) > band) k = i;
+    return k < 0 ? 0 : xs[Math.min(k + 1, xs.length - 1)].iteration;
+  };
+  const settles = [];
+  for (const spec of active) {
+    const t = settleOf(liveSeries, spec.key);
+    if (t == null || t > span) continue;
+    settles.push(`${spec.label} ${t.toFixed(1)} s`);
+    const x = 4 + (560 - 8) * (t / span);
+    const tick = document.createElementNS(NS, 'line');
+    tick.setAttribute('x1', x.toFixed(1)); tick.setAttribute('x2', x.toFixed(1));
+    tick.setAttribute('y1', '0'); tick.setAttribute('y2', '14');
+    tick.setAttribute('stroke', spec.color); tick.setAttribute('stroke-width', '3');
+    const ti = document.createElementNS(NS, 'title'); ti.textContent = `${spec.label} settles at ${t.toFixed(1)} s`;
+    tick.appendChild(ti);
+    svg.appendChild(tick);
+  }
+  // "Now": where the curves are being written, top to bottom of the chart.
+  if (liveSeries.length) {
+    const x = 4 + (560 - 8) * (end(liveSeries) / span);
+    const now = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    now.setAttribute('x1', x.toFixed(1)); now.setAttribute('x2', x.toFixed(1));
+    now.setAttribute('y1', '0'); now.setAttribute('y2', '92');
+    now.setAttribute('stroke', 'var(--accent2)'); now.setAttribute('stroke-width', '1.5');
+    svg.appendChild(now);
+  }
+  liveChartWrap.replaceChildren(svg);
+  const sec = liveChartWrap.parentElement;
+  const head = sec?.querySelector('.info-live-head');
+  if (head) {
+    const z = liveOrder?.z;
+    head.textContent = `${liveOrder ? `point ${liveOrder.n}${z != null ? ` at ${Math.round(z * 100)} cm` : ''}` : 'this episode'}`
+      + (liveOrder?.d0 != null ? ` · ${liveOrder.d0} m away · expected ${liveOrder.expected_s} s (orange)` : '')
+      + (liveOrder?.reached_s != null ? ` · reached at ${liveOrder.reached_s} s (green)` : '')
+      + ` · ${end(liveSeries).toFixed(1)} s`;
+  }
+  const vals = sec?.querySelector('.info-live-values');
+  const last = liveSeries[liveSeries.length - 1];
+  if (vals && last) {
+    vals.textContent = active.map((s) => `${s.label}: ${Number(last[s.key]).toFixed(3)}`).join('   ·   ')
+      + (settles.length ? `   —   settles at (ticks on top): ${settles.join(' · ')}` : '');
+  }
+}
+
+function renderLiveSection() {
+  const section = infoSection('Live — this robot now');
+  const head = document.createElement('div');
+  head.className = 'info-chart-caption info-live-head';
+  head.style.textAlign = 'left';
+  section.appendChild(head);
+  liveChartWrap = document.createElement('div');
+  section.appendChild(liveChartWrap);
+  const caption = document.createElement('div');
+  caption.className = 'info-chart-caption';
+  caption.textContent = 'starts empty when the two balls appear (a new point) or an episode starts, and fills as its '
+    + 'seconds pass; faint: the previous one. 0.1 s bins, each curve on its own range. Same checkboxes as Result below.';
+  section.appendChild(caption);
+  const vals = document.createElement('div');
+  vals.className = 'info-chart-caption info-live-values';
+  vals.style.textAlign = 'left';
+  section.appendChild(vals);
+  drawLiveChart();
+  return section;
+}
+
 function renderPolicyInfo(info) {
   const frag = document.createDocumentFragment();
+  if (info.name && info.name === latestStatus?.active && latestStatus?.live_rewards) {
+    frag.appendChild(renderLiveSection());
+  }
 
   // Result (stat cards + chart) always renders FIRST — see #policy-info-top
   // in index.html — so comparing policies with ↑/↓ never requires
@@ -5364,7 +5986,8 @@ function renderPolicyInfo(info) {
 
       const caption = document.createElement('div');
       caption.className = 'info-chart-caption';
-      caption.textContent = `${series[0].iteration}→${series[series.length - 1].iteration} iterations, normalized to % of this run`;
+      caption.textContent = `${series[0].iteration}→${series[series.length - 1].iteration} iterations, normalized to % of this run`
+        + (info.metrics_from ? ` — curves of ${info.metrics_from}: this policy is a merge with no run of its own` : '');
       results.appendChild(caption);
 
       // Checked state comes from the module-level selectedChartKeys, not a
@@ -5393,6 +6016,18 @@ function renderPolicyInfo(info) {
           refreshChart();
         });
         checklistHead.appendChild(selectAllBtn);
+        const defaultBtn = document.createElement('button');
+        defaultBtn.type = 'button';
+        defaultBtn.className = 'info-chart-select-all-btn';
+        defaultBtn.textContent = `Default (${METRIC_SPECS.length})`;
+        defaultBtn.title = 'Back to the default curves: episode length, mean reward, action noise std';
+        defaultBtn.addEventListener('click', () => {
+          selectedChartKeys.clear();
+          for (const spec of METRIC_SPECS) selectedChartKeys.add(spec.key);
+          syncCheckboxes();
+          refreshChart();
+        });
+        checklistHead.appendChild(defaultBtn);
         results.appendChild(checklistHead);
 
         renderMetricList(listWrap, rows, info, true, checkboxes, refreshChart, syncCheckboxes);
@@ -5415,6 +6050,7 @@ function renderPolicyInfo(info) {
     ['Trained via', info.trained_via],
     ['Created', fmtDate(info.created_at)],
   ]));
+  attachNetworkToggle(provenance, info.name);
   if (info.command) {
     const cmd = document.createElement('code');
     cmd.className = 'info-cmd';

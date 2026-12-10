@@ -258,6 +258,26 @@ class ControlService:
         except (FileNotFoundError, OSError):
             return None
 
+    def get_policy_architecture(self, name: str) -> Optional[dict]:
+        """Backs the info dock's network diagram: the actor's real layer
+        sizes plus, when the policy belongs to the running task, what every
+        input and output means (legged_gym/control/architecture.py). None
+        for a policy with no policies/<name>/ folder."""
+        from .architecture import describe
+        from .training import POLICIES_DIR
+
+        policy_dir = POLICIES_DIR / name
+        if not policy_dir.is_dir():
+            return None
+        task = None
+        try:
+            import json as _json
+            task = _json.loads((policy_dir / "meta.json").read_text()).get("task")
+        except (OSError, ValueError):
+            pass
+        env = getattr(self.adapter, "env", None)
+        return describe(policy_dir, task, env=env, env_task=self.task_name)
+
     def get_policy_weight_fingerprint(self, name: str) -> Optional[dict]:
         """Backs the Policy Info Dock's Weight Fingerprint panel -- real
         weight tensors read straight from `name`'s loaded checkpoint, one
@@ -280,6 +300,18 @@ class ControlService:
             }
         return {"supported": True, "layers": layers}
 
+    def _policy_created(self, name: str) -> Optional[float]:
+        """Creation time of policies/<name>/ (its folder, through a symlink; birth time where
+        the OS keeps one, else its last change), cached: status() runs ~10 Hz."""
+        cache = self.__dict__.setdefault("_created_cache", {})
+        if name not in cache:
+            try:
+                st = os.stat(REPO_ROOT / "policies" / name)
+                cache[name] = float(getattr(st, "st_birthtime", st.st_mtime))
+            except OSError:
+                cache[name] = None
+        return cache[name]
+
     def status(self) -> dict:
         s = self.supervisor.status
         s["paused"] = self.paused
@@ -288,11 +320,19 @@ class ControlService:
         # fallback skill, not a switch target, so it's excluded the same
         # way rugiar_driver.py's viser panel already excludes it.
         s["policies"] = [name for name in self.supervisor.policies if name != "damping"]
+        # When each policy was made (epoch s; None = unknown), so the web lists the newest
+        # first (José, 2026-12-09: "ordena las policies por antigüedad, las más nuevas arriba").
+        s["policy_created"] = {name: self._policy_created(name) for name in s["policies"]}
         # Adapter-declared, not UI-hardcoded — see SimAdapter/RealAdapter's
         # backend_name/capabilities class attributes. Lets a control web
         # show the same panel for sim and real, graying out what the
         # current backend can't do (e.g. "restart" on real hardware).
         s["backend"] = getattr(self.adapter, "backend_name", "sim")
+        # The robot's own reward terms, live (mjlab adapters): the info dock charts them like a
+        # training's curves, for the case running in the web now.
+        live = getattr(self.adapter, "live_rewards", None)
+        if live is not None:
+            s["live_rewards"] = live
         s["current_task"] = self.task_name
         s["capabilities"] = getattr(self.adapter, "capabilities", {})
         # Optional — only SimAdapter exposes these today (see adapter.py's
@@ -310,6 +350,10 @@ class ControlService:
             if grip is not None:
                 # Rugiar-G1Edu-Hands: [left, right] closure, 0 open .. 1 closed.
                 s["command"]["grip"] = grip
+        if hasattr(self.adapter, "walk_target"):
+            # Antagonist walk family: the point/magnitude the policy is asked
+            # and the commanded vs actual velocity (see MjlabWalkTargetAdapter).
+            s["walk_target"] = self.adapter.walk_target
         if hasattr(self.adapter, "random_events"):
             s["random_events"] = self.adapter.random_events
         if hasattr(self.adapter, "episode_timeout_s"):
@@ -345,7 +389,7 @@ class ControlService:
             w, x, y, z = (float(v) for v in state.base_quat[0])
             yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
 
-        return {
+        tele = {
             "base_yaw": {
                 "value": yaw, "unit": "rad", "source": "sim_ground_truth",
                 "label": "Heading (yaw)",
@@ -386,6 +430,33 @@ class ControlService:
                         "finish line; simulator ground truth only, None on RealAdapter.",
             },
         }
+        wt = getattr(self.adapter, "walk_target", None)
+        if wt is not None:
+            # Antagonist walk family: what the policy is asked, and whether it obeys.
+            tele["walk_goal"] = {
+                "value": [wt["x"], wt["y"]], "unit": "m", "source": "sim_ground_truth",
+                "label": f"Walk goal (x ahead, y left) — {wt['mode']}",
+                "note": "Where the robot is asked to walk, in its heading frame: the mean of the hand "
+                        "points that carry an order (magenta = left, orange = right on the floor). With "
+                        "the sticks they are re-placed every tick. Point mode: a fixed spot "
+                        "(set_walk_target), it shrinks as the robot gets there.",
+            }
+            tele["walk_magnitude"] = {
+                "value": wt["magnitude"], "unit": "", "source": "sim_ground_truth",
+                "label": "Walk magnitude (speed 0..1)",
+                "note": "1 = the gait's top speed in that direction (1.0 ahead, 0.6 back, 0.4 sideways m/s).",
+            }
+            tele["walk_v_cmd"] = {
+                "value": wt["v_cmd"], "unit": "m/s", "source": "sim_ground_truth",
+                "label": "Velocity asked (green arrow)",
+                "note": "Towards the goal at magnitude x top speed, slowing down within ~0.7 m, zero on it.",
+            }
+            tele["walk_v_now"] = {
+                "value": wt["v_now"], "unit": "m/s", "source": "sim_ground_truth",
+                "label": "Velocity actual (white arrow)",
+                "note": "The pelvis' velocity in its heading frame: compare with the asked one.",
+            }
+        return tele
 
     def _update_odometry(self, state) -> None:
         """Integrates base_pos_xy deltas once per control tick (called from
@@ -884,6 +955,67 @@ class ControlService:
             raise NotImplementedError(f"{type(self.adapter).__name__} does not support set_operator_speed_limit")
         fn(fraction)
 
+    def set_walk_target(self, x: float, y: float, magnitude: float = 1.0) -> dict:
+        """Antagonist walk family: walk to (x, y) m in the robot's current
+        heading frame (pulled back to the figure's outer edge) at magnitude x top speed.
+        For an MCP, a vision process or a click on the floor."""
+        fn = getattr(self.adapter, "set_walk_target", None)
+        if fn is None:
+            raise NotImplementedError("this task has no walk target (it is not an antagonist walk policy)")
+        fn(float(x), float(y), float(magnitude))
+        return {"ok": True}
+
+    def set_sticks(self, left: list, right: list) -> dict:
+        """Antagonist family: two sticks, one per hand. Each is [x, y] in
+        -1..1 (x ahead, y left) and places that hand's point in the banded
+        ellipse around the robot; [0, 0] = released, that hand has no order."""
+        fn = getattr(self.adapter, "set_sticks", None)
+        if fn is None:
+            raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
+        fn(left, right)
+        return {"ok": True}
+
+    def set_stick_zone(self, zone: str) -> dict:
+        """Antagonist family: the band set_sticks places the points in: "far" (blue,
+        walk there), "reach" (green, point with the hands) or "all"."""
+        fn = getattr(self.adapter, "set_stick_zone", None)
+        if fn is None:
+            raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
+        fn(zone)
+        return {"ok": True}
+
+    def set_random_points(self, on: bool, z_max: Optional[float] = None) -> dict:
+        """Antagonist family: random points in the cylinder over the figure, one after the
+        other (the next once both hands reached theirs, or after a timeout): the scene the
+        point_volume stage trains on. Status: walk_target.random (counts, times)."""
+        fn = getattr(self.adapter, "set_random_points", None)
+        if fn is None:
+            raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
+        fn(bool(on), z_max)
+        return {"ok": True}
+
+    def set_point_height(self, z: float) -> dict:
+        """Antagonist family: height above the floor (m) of the hands' points from now on,
+        the ones already given included. For the gamepad's L/R buttons, an MCP or a vision
+        process that knows how high the object is."""
+        fn = getattr(self.adapter, "set_point_height", None)
+        if fn is None:
+            raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
+        fn(float(z))
+        return {"ok": True}
+
+    def set_hand_point(self, hand: str, x: Optional[float] = None, y: float = 0.0, z: Optional[float] = None,
+                       size: Optional[float] = None) -> dict:
+        """Antagonist family: put a hand's point ("left", "right" or "both") at x ahead,
+        y left (m, from the robot's centre now), z m above the floor, and leave it
+        there, fixed in the world. x None = take it away. size: radius (m) of the ball
+        there, for a point_volume policy (its fingertips make a ring of that size)."""
+        fn = getattr(self.adapter, "set_hand_point", None)
+        if fn is None:
+            raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
+        fn(hand, x, y, z) if size is None else fn(hand, x, y, z, size)
+        return {"ok": True}
+
     def set_command(self, vx: float, vy: float, yaw: float,
                     height: Optional[float] = None, grip: Optional[list] = None) -> None:
         """Directly commands a target walking velocity (m/s, m/s, rad/s) and,
@@ -953,6 +1085,8 @@ class ControlService:
         safer than a controlled, zero-target hold."""
         if self.paused:
             return None
+        if hasattr(self.adapter, "set_policy_stage"):  # how the sticks are sent depends on the policy
+            self.adapter.set_policy_stage(self.supervisor.active.stage)
 
         state = self.adapter.get_state()
         state = self.safety.tick(state)

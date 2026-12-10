@@ -365,6 +365,31 @@ def parse_training_log(log_path: str) -> dict:
     return {"series": series, "final": final, "final_reward_terms": last["terms"] or None}
 
 
+def attach_training_log(policy_dir, log_path) -> Optional[dict]:
+    """Copy a run's plain-text log into ``policy_dir/train.log`` and bake its
+    parsed curves into ``policy_dir/meta.json`` (``metrics`` + ``log_path``),
+    the same two fields finalize_policy() writes for web-trained jobs.
+
+    Every OTHER way a policy lands in policies/ (local_blocks.py's chain
+    blocks, Kaggle rounds installed by hand) has to call this too, or the
+    info popup has no reward curves to draw: that is exactly how the whole
+    g1edu_hands line lost its charts (2026-12-05). Returns the metrics, or
+    None if the log has no parsable iteration block."""
+    policy_dir = Path(policy_dir)
+    metrics = parse_training_log(str(log_path))
+    if not metrics["series"] and metrics["final"] is None:
+        return None
+    dest_log = policy_dir / "train.log"
+    if Path(log_path).resolve() != dest_log.resolve():
+        shutil.copyfile(log_path, dest_log)
+    meta_path = policy_dir / "meta.json"
+    meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
+    meta["log_path"] = str(dest_log)
+    meta["metrics"] = metrics
+    meta_path.write_text(json.dumps(meta, indent=1))
+    return metrics
+
+
 @dataclasses.dataclass
 class TrainingJob:
     id: str
@@ -466,9 +491,99 @@ class TrainingJob:
         }
 
 
+LIVE_RUNS_DIR = Path(os.environ.get("RUGIAR_LIVE_RUNS", str(Path.home() / ".rugiar" / "live_runs")))
+"""Training runs launched OUTSIDE the web (a script, a ladder of portions, another worktree)
+announce themselves here so the web shows them next to its own jobs (José, 2026-12-09: "la web
+debería dar un estado de actualización de las policies que lanzamos"). One JSON per run, written
+by the launcher (logs/tools/live_run.py in the antagonist worktree does it):
+
+  {"id", "policy_name", "task", "command", "log_path", "pid", "started_at",
+   "max_minutes"?, "max_iterations"?, "num_envs"?, "base_policy"?, "phase"?, "note"?,
+   "status"?: "running" | "done" | "failed", "finished_at"?}
+
+Read-only here: the web never starts, stops or deletes these. Progress comes from the tail of
+log_path (mjlab_train's "Learning iteration N/M"); a run whose pid is gone without a final status
+is shown as "stopped"."""
+
+_ITER_RE = re.compile(rb"Learning iteration (\d+)/(\d+)")
+
+
+class ExternalRuns:
+    """Cheap reader of LIVE_RUNS_DIR for TrainingManager.status(), which runs ~10 Hz on the sim
+    thread: the folder and the logs are read at most every REFRESH_S, a failed read keeps the
+    last answer, and runs finished long ago drop out."""
+
+    REFRESH_S = 2.0
+    KEEP_DONE_S = 30 * 60
+    TAIL_BYTES = 8192
+
+    def __init__(self, folder: Optional[Path] = None):
+        self.folder = Path(folder) if folder is not None else LIVE_RUNS_DIR
+        self._cache: List[dict] = []
+        self._at = 0.0
+
+    @staticmethod
+    def _alive(pid) -> bool:
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except (OSError, TypeError, ValueError):
+            return False
+
+    def _iterations(self, log_path: Optional[str]) -> Optional[int]:
+        if not log_path:
+            return None
+        try:
+            with open(log_path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - self.TAIL_BYTES))
+                found = _ITER_RE.findall(f.read())
+        except OSError:
+            return None
+        return int(found[-1][0]) + 1 if found else None
+
+    def status(self, now: Optional[float] = None) -> List[dict]:
+        now = time.time() if now is None else now
+        if now - self._at < self.REFRESH_S:
+            return self._cache
+        self._at = now
+        out = []
+        try:
+            files = sorted(self.folder.glob("*.json"))
+        except OSError:
+            files = []
+        for fp in files:
+            try:
+                d = json.loads(fp.read_text())
+            except (OSError, json.JSONDecodeError):
+                continue
+            state = d.get("status") or "running"
+            if state == "running" and not self._alive(d.get("pid")):
+                state = "stopped"
+            end = d.get("finished_at") or (now if state == "running" else fp.stat().st_mtime)
+            if state != "running" and now - end > self.KEEP_DONE_S:
+                continue
+            started = float(d.get("started_at") or end)
+            out.append({
+                "id": f"ext:{d.get('id') or fp.stem}", "external": True,
+                "policy_name": d.get("policy_name") or fp.stem, "task": d.get("task"),
+                "max_iterations": d.get("max_iterations"), "max_minutes": d.get("max_minutes"),
+                "num_envs": d.get("num_envs"), "iterations_done": self._iterations(d.get("log_path")),
+                "command": d.get("command") or "", "status": state, "started_at": started,
+                "finished_at": None if state == "running" else end,
+                "elapsed_s": round(end - started, 1), "error": d.get("error"),
+                "log_path": d.get("log_path"), "base_policy": d.get("base_policy"),
+                "phase": d.get("phase"), "note": d.get("note"), "backend": "local", "job_type": "train",
+            })
+        out.sort(key=lambda j: -j["started_at"])
+        self._cache = out
+        return out
+
+
 class TrainingManager:
-    def __init__(self, python_exe: str = sys.executable):
+    def __init__(self, python_exe: str = sys.executable, external_dir: Optional[Path] = None):
         self.python_exe = python_exe
+        self._external = ExternalRuns(external_dir)
         self.jobs: Dict[str, TrainingJob] = {}
         self._procs: Dict[str, subprocess.Popen] = {}
         self._log_files: Dict[str, "object"] = {}
@@ -1234,6 +1349,22 @@ class TrainingManager:
         meta["name"] = name
         meta["has_train_checkpoint"] = (dest_dir / "train_checkpoint.pt").is_file()
         meta["checkpoint_path"] = str(dest_dir / "checkpoint.pt")
+        # A merge or sum has no run of its own: show the curves of the policy it was built on
+        # (base_policy, followed up to 3 steps), marked as such (José, 2026-12-09: the summary
+        # must be there for every policy).
+        if not meta.get("metrics"):
+            base, seen = meta.get("base_policy"), {name}
+            while base and base not in seen and len(seen) < 4:
+                seen.add(base)
+                try:
+                    with open(POLICIES_DIR / base / "meta.json") as f:
+                        bmeta = json.load(f)
+                except (OSError, json.JSONDecodeError):
+                    break
+                if bmeta.get("metrics"):
+                    meta["metrics"], meta["metrics_from"] = bmeta["metrics"], base
+                    break
+                base = bmeta.get("base_policy")
         return meta
 
     def forget_source(self, name: str) -> None:
@@ -1946,4 +2077,5 @@ class TrainingManager:
         return newly_done
 
     def status(self) -> List[dict]:
-        return [j.to_dict() for j in sorted(self.jobs.values(), key=lambda j: -j.started_at)]
+        own = [j.to_dict() for j in sorted(self.jobs.values(), key=lambda j: -j.started_at)]
+        return own + self._external.status()

@@ -177,6 +177,18 @@ def wait_for_memory(args):
     time.sleep(60)
 
 
+def attach_log(policy_dir, log):
+  """Bake the block's reward curves into its meta.json (web policy info)."""
+  try:
+    os.environ.setdefault("SIMULATOR", "mjlab")
+    if str(REPO) not in sys.path:
+      sys.path.append(str(REPO))  # appended: site-packages' rsl_rl must win
+    from legged_gym.control.training import attach_training_log
+    attach_training_log(policy_dir, log)
+  except Exception as e:  # curves are a nicety; never fail a block over them
+    print(f"[chain] could not attach {log} to {policy_dir}: {e}", flush=True)
+
+
 def run_block(st, args):
   k = st["minor"] + 1
   name = f"hands_v{st['major']}_{k}"
@@ -240,6 +252,7 @@ def run_block(st, args):
              f"{info['episode_length']}. Sim only."),
   }
   (dst / "meta.json").write_text(json.dumps(meta, indent=1))
+  attach_log(dst, log)  # reward curves for the web's policy info
   # chain head
   CHAIN.mkdir(parents=True, exist_ok=True)
   for fn in ("checkpoint.onnx", "train_checkpoint.pt", "meta.json"):

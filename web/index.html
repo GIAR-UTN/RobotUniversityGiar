@@ -270,6 +270,26 @@
   #race-footer-clock{font:800 1.9rem/1 ui-monospace,monospace; color:var(--ink);}
   #race-footer-dist{font-size:.8rem; color:var(--muted);}
 
+  .net-toggle-btn{margin:6px 0 2px; font-size:12px; padding:3px 10px; border:1px solid var(--accent); color:var(--accent); background:transparent; border-radius:4px; cursor:pointer;}
+  .net-toggle-btn:hover{background:var(--accent); color:var(--accent-ink);}
+  .net-task-name{cursor:pointer; text-decoration:underline dotted;}
+  .net-panel{margin:8px 0 4px;}
+  .net-summary{font-size:12px; font-weight:600; margin-bottom:4px;}
+  .net-svg{width:100%; max-width:560px; height:auto; display:block;}
+  .net-edge{stroke:currentColor; stroke-opacity:.08; stroke-width:1;}
+  .net-box{stroke:currentColor; stroke-opacity:.35;}
+  .net-hidden{fill:var(--accent2, #1b7a72); fill-opacity:.25;}
+  .net-output{fill:var(--accent); fill-opacity:.35;}
+  .net-input{fill:currentColor; fill-opacity:.15;}
+  .net-dot{fill:currentColor; fill-opacity:.55;}
+  .net-label{font-size:9px; fill:currentColor;}
+  .net-sub{fill-opacity:.6;}
+  .net-explain{font-size:12px; line-height:1.45; margin:6px 0;}
+  .net-head{font-size:12px; margin:10px 0 4px;}
+  .net-term{font-size:12px; margin:2px 0;}
+  .net-term summary{cursor:pointer;}
+  .net-size{opacity:.7; font-variant-numeric:tabular-nums;}
+  .net-labels{font-size:11px; opacity:.8; margin:3px 0 6px 18px; line-height:1.4;}
   .race-btn{border-color:var(--accent); color:var(--accent);}
   .race-btn:hover:not(:disabled){background:var(--accent); color:var(--accent-ink);}
 
@@ -648,6 +668,25 @@
   .hint-inline{font-weight:400; font-size:.7rem; color:var(--muted); text-transform:none; letter-spacing:0;}
 
   /* ---- directional HUD indicators ---- */
+  #sticks-map{display:block; width:100%; max-width:320px; margin:0 auto .4rem;}
+  .sticks-robot{fill:var(--ink);}
+  .sticks-line{stroke-width:1.5; stroke-dasharray:3 3;}
+  .sticks-line.far{stroke-width:2.5; stroke-dasharray:none;}
+  .sticks-line.left{stroke:#e619cc;} .sticks-line.right{stroke:#ff661a;}
+  .sticks-dot{stroke:#fff; stroke-width:1.2;}
+  .sticks-dot.left{fill:#e619cc;} .sticks-dot.right{fill:#ff661a;}
+  #sticks-iso{display:block; width:100%; max-width:320px; margin:0 auto .4rem;}
+  .iso-wall{fill:#7fa8ff; fill-opacity:.10; stroke:#7fa8ff; stroke-opacity:.6; stroke-width:.8;}
+  .iso-edge{stroke:#7fa8ff; stroke-opacity:.6; stroke-width:.8;}
+  .iso-body{stroke:var(--ink); stroke-width:3; stroke-linecap:round; opacity:.5;}
+  .iso-stem{stroke-width:1; stroke-dasharray:2 2;}
+  .iso-stem.left{stroke:#e619cc;} .iso-stem.right{stroke:#ff661a;}
+  .iso-shadow{fill:#000; fill-opacity:.25;}
+  .iso-dot{stroke:#fff; stroke-width:1;} .iso-dot.left{fill:#e619cc;} .iso-dot.right{fill:#ff661a;}
+  .sticks-dot.ring, .iso-dot.ring{fill:none; stroke:#e619cc; stroke-width:2;}
+  .sticks-key{margin:.1rem 0; font-size:.8rem;}
+  .sticks-key .left{color:#e619cc;} .sticks-key .right{color:#ff661a;}
+  #two-sticks:not([hidden]) ~ .hud-row, #two-sticks:not([hidden]) ~ .hud-vy, #two-sticks:not([hidden]) ~ #look-pad, #two-sticks:not([hidden]) ~ #height-command-row, #two-sticks:not([hidden]) ~ #grip-command-row{display:none;}
   .hud-row{display:flex; gap:.7rem; align-items:flex-start; margin-bottom:.7rem;}
   .hud{flex:1;}
   .hud.disabled{opacity:.4; pointer-events:none;}
@@ -1095,7 +1134,7 @@
       </div>
       <div class="section-body">
         <div class="kbd-map">
-          <div class="kbd-cluster" data-label="Move">
+          <div class="kbd-cluster" id="kbd-left" data-label="Move">
             <div class="kbd-row">
               <span class="keycap" data-key="w">W</span>
             </div>
@@ -1108,7 +1147,7 @@
           </div>
           <!-- Same layout as the right stick of the robot's own remote:
                left/right turns, up/down is the height (crouch/stand). -->
-          <div class="kbd-cluster" data-label="Turn &middot; Height">
+          <div class="kbd-cluster" id="kbd-right" data-label="Turn &middot; Height">
             <div class="kbd-row height-key">
               <span class="keycap wide" data-key="ArrowUp" title="Stand up (stays up)">&#8593;</span>
             </div>
@@ -1237,6 +1276,34 @@
         </div>
       </div>
       <div class="section-body">
+        <!-- Antagonist family: two sticks, one per hand, instead of the velocity HUDs. -->
+        <div id="two-sticks" hidden>
+          <svg id="sticks-map" viewBox="-135 -102 270 204" role="img" aria-label="The two hand points in the figure around the robot, seen from above">
+            <g id="sticks-bands"></g>
+            <path d="M0 -9 L6 6 L0 2 L-6 6 Z" class="sticks-robot"/>
+            <line class="sticks-line left"/><line class="sticks-line right"/>
+            <circle class="sticks-dot left" r="5"/><circle class="sticks-dot right" r="5"/>
+          </svg>
+          <svg id="sticks-iso" viewBox="-92 -92 184 124" role="img" aria-label="The cylinder of points over the ellipse, seen from behind and above: each hand's point at its height">
+            <g id="iso-floor"></g><g id="iso-walls"></g>
+            <line id="iso-body" x1="0" y1="0" x2="0" y2="0" class="iso-body"/>
+            <g id="iso-points"></g>
+          </svg>
+          <p class="sticks-key"><label><input type="checkbox" id="random-points"> Random points in the cylinder</label>
+            up to <input type="number" id="random-zmax" value="1.0" min="0" max="1.2" step="0.1" style="width:4em"> m high
+            <span id="random-info" class="field-hint"></span></p>
+          <p class="sticks-key" id="stick-zone" role="radiogroup" aria-label="Where the sticks put the points">Sticks move in:
+            <label><input type="radio" name="stick-zone" value="far" checked> Blue (walk there)</label>
+            <label><input type="radio" name="stick-zone" value="reach"> Green (point with the hands)</label>
+            <label><input type="radio" name="stick-zone" value="all"> Both</label></p>
+          <p class="sticks-key"><span class="left">&#9679;</span> Left hand: W A S D <span id="sticks-left">released</span></p>
+          <p class="sticks-key"><span class="right">&#9679;</span> Right hand: arrow keys <span id="sticks-right">released</span></p>
+          <p class="sticks-key">Left to turn: <span id="sticks-turn">none</span></p>
+          <p class="sticks-key">Height of the points above the floor: <span id="sticks-z">10 cm</span> &middot; Q lower, E raise (gamepad: L1 / R1; walk_point is trained for 0-20 cm)</p>
+          <p class="sticks-key">A gamepad also works: left stick = left hand, right stick = right hand.</p>
+          <p class="sticks-key">Click on the map to leave a point there: left click = both hands, Shift + click = left hand, right click = right hand. <button type="button" id="sticks-clear">Clear points</button></p>
+          <p class="field-hint" id="figure-sizes"></p>
+        </div>
         <div class="hud-row">
           <div class="hud hud-vx" data-axis="vx">
             <div class="hud-label">Linear X <span class="hud-val" id="val-vx">0.00</span></div>
@@ -1345,7 +1412,7 @@
                 title="Rescan ./policies/ for policies trained outside this server (e.g. the rugiar CLI) since it started">&#8635;</button>
         <button class="help-btn" aria-label="Help" aria-expanded="false">?</button>
         <div class="help-popover" role="dialog" hidden>
-          <p>Click a policy to switch, or press its shortcut key. Shortcuts are fixed to position, not name — drag &#8942;&#8942; to reorder: top is 0, then 9 down to 1 (up to 10 policies).</p>
+          <p>Click a policy to switch, or press its shortcut key. Newest policies first (by when each was made). Shortcuts are fixed to position, not name: top is 0, then 9 down to 1 (up to 10 policies), so a new policy takes the 0 key.</p>
         </div>
       </div>
       <div class="section-body">

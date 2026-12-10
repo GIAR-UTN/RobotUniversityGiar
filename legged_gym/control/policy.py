@@ -37,6 +37,7 @@ difference.
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 from typing import Optional, Protocol
 
@@ -807,6 +808,17 @@ class Policy:
     backend: PolicyBackend
     obs_spec: ObsSpec
     description: str = ""
+    stage: str = ""
+    """Curriculum stage it was trained on, from its meta.json (antagonist
+    family: "walk", "walk_two", ...); "" when unknown."""
+
+
+def _meta_stage(path: str) -> str:
+    try:
+        with open(os.path.join(os.path.dirname(path), "meta.json")) as f:
+            return json.load(f).get("stage") or ""
+    except (OSError, ValueError):
+        return ""
 
 
 def load_policy(name: str, path: str, num_obs: int, hidden_size: int, num_envs: int,
@@ -814,7 +826,8 @@ def load_policy(name: str, path: str, num_obs: int, hidden_size: int, num_envs: 
                  num_actions: Optional[int] = None) -> Policy:
     backend = load_policy_backend(path, hidden_size, num_envs, device=device, num_obs=num_obs,
                                   num_actions=num_actions)
-    return Policy(name=name, backend=backend, obs_spec=ObsSpec(num_obs, hidden_size), description=description)
+    return Policy(name=name, backend=backend, obs_spec=ObsSpec(num_obs, hidden_size), description=description,
+                  stage=_meta_stage(path))
 
 
 def weight_fingerprint(backend: PolicyBackend, max_pixels: int = 480) -> Optional[list]:

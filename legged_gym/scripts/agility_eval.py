@@ -18,9 +18,16 @@ Each attempt is scored with scoring.py's formula:
     score = progress * 100 + avg_velocity * 5
 (progress = distance / 14.2 m, capped at 1).
 
+Every attempt also gets the motion-quality metrics of quality_metrics.py
+(floor impacts, torque, motor heat, energy, wear, foot slip), and a final
+table compares the policies on them.
+
+--scenario agility_mini / agility_mini_stairs run the cut-down benchmark
+(corridor + duck bar [+ steps]), ~4-7 m instead of 14.2 m.
+
 usage:
   SIMULATOR=mjlab python legged_gym/scripts/agility_eval.py [--attempts 10] \\
-      [--json out.json] name=policy.onnx [name=policy.onnx ...]
+      [--scenario agility_mini] [--json out.json] name=policy.onnx [name=policy.onnx ...]
 """
 from __future__ import annotations
 
@@ -68,6 +75,22 @@ def course():
   return wps, -finish_x, bar_x
 
 
+def course_for(scenario):
+  """(waypoints, track length, bar_x) for any of the agility scenarios."""
+  if scenario == "agility_course":
+    return course()
+  load_scenarios()
+  import legged_gym.utils.props as props
+  _, length, marks = props.default_agility_mini_props(stairs=scenario == "agility_mini_stairs")
+  bar_x = marks["bar_x"]
+  wps = [(-1.3, 0.0, 0.8, False), (bar_x + 0.9, 0.0, 0.6, True), (bar_x - 0.6, 0.0, 0.6, True)]
+  if marks["stairs"]:
+    x0, x1 = marks["stairs"]
+    wps += [(x0 + 0.2, 0.0, 0.5, False), ((x0 + x1) / 2, 0.0, 0.4, False), (x1 - 0.2, 0.0, 0.4, False)]
+  wps.append((-length - 1.0, 0.0, 0.8, False))
+  return wps, length, bar_x
+
+
 def wrap(a):
   return (a + math.pi) % (2 * math.pi) - math.pi
 
@@ -105,7 +128,7 @@ def next_waypoint(i, wps, px, py, y_offsets=None):
   return i
 
 
-def run_policy(onnx, attempts, seed, max_s):
+def run_policy(onnx, attempts, seed, max_s, scenario="agility_course"):
   import onnxruntime as ort
   import torch
   import mjlab_tasks  # noqa: F401
@@ -114,7 +137,7 @@ def run_policy(onnx, attempts, seed, max_s):
   cfg = load_env_cfg(TASK, play=True)
   cfg.scene.num_envs = attempts
   cfg.episode_length_s = max_s + 5
-  apply_scenario_to_mjlab_cfg(cfg, "agility_course")
+  apply_scenario_to_mjlab_cfg(cfg, scenario)
   env = ManagerBasedRlEnv(cfg=cfg, device="cpu")
   # Every attempt runs in its own world of the same arena: spawn all of them
   # at the course's start line, not on mjlab's env grid.
@@ -125,7 +148,9 @@ def run_policy(onnx, attempts, seed, max_s):
   except Exception as e:  # warp CPU fallback: slower, same physics
     print(f"[agility] native physics unavailable ({e}); using mjlab's own", flush=True)
 
-  wps, length, bar_x = course()
+  from quality_metrics import QualityMeter
+  meter = QualityMeter(env)
+  wps, length, bar_x = course_for(scenario)
   rng = np.random.default_rng(seed)
   speed_k = rng.uniform(0.9, 1.1, attempts)
   gain_k = rng.uniform(0.85, 1.15, attempts)
@@ -183,6 +208,7 @@ def run_policy(onnx, attempts, seed, max_s):
 
     o = obs["actor"].numpy().astype(np.float32)  # the exported ONNX takes batch 1
     act = np.concatenate([sess.run(None, {iname: o[e:e + 1]})[0] for e in range(attempts)])
+    meter.set_active(~done)
     obs, _, terminated, truncated, _ = env.step(torch.as_tensor(act))
     pos = rob.data.root_link_pos_w[:, :2].numpy()
     # Conservative top of the robot: every colliding robot geom's center
@@ -208,6 +234,7 @@ def run_policy(onnx, attempts, seed, max_s):
     if done.all():
       break
   t_end[np.isnan(t_end)] = steps * dt
+  quality = [meter.results(e, float(min(best_x[e], length))) for e in range(attempts)]
   env.close()
   rows = []
   for e in range(attempts):
@@ -216,7 +243,8 @@ def run_policy(onnx, attempts, seed, max_s):
     vel = dist / t_end[e] if t_end[e] else 0.0
     rows.append(dict(finished=bool(finished[e]), fell=bool(fell[e]), distance_m=round(dist, 2),
                      time_s=round(float(t_end[e]), 2), score=round(prog * 100 + vel * SPEED_WEIGHT, 1),
-                     robot_top_z_at_bar=None if np.isnan(head_at_bar[e]) else round(float(head_at_bar[e]), 3)))
+                     robot_top_z_at_bar=None if np.isnan(head_at_bar[e]) else round(float(head_at_bar[e]), 3),
+                     quality=quality[e]))
   return rows, length
 
 
@@ -227,11 +255,13 @@ def main():
   ap.add_argument("--seed", type=int, default=0)
   ap.add_argument("--max_s", type=float, default=90.0, help="time limit per attempt")
   ap.add_argument("--json", default=None)
+  ap.add_argument("--scenario", default="agility_course",
+                  choices=("agility_course", "agility_mini", "agility_mini_stairs"))
   args = ap.parse_args()
   out = {}
   for item in args.policies:
     name, path = item.split("=", 1)
-    rows, length = run_policy(path, args.attempts, args.seed, args.max_s)
+    rows, length = run_policy(path, args.attempts, args.seed, args.max_s, args.scenario)
     out[name] = rows
     fin = [r for r in rows if r["finished"]]
     print(f"\n{name}: {len(fin)}/{len(rows)} finished, {sum(r['fell'] for r in rows)} fell, "
@@ -241,9 +271,29 @@ def main():
       state = "META" if r["finished"] else ("CAYÓ" if r["fell"] else "trabado")
       print(f"  #{i + 1:2d} {state:8s} {r['distance_m']:5.2f}/{length:.1f} m  {r['time_s']:5.1f} s  "
             f"score {r['score']:5.1f}  top z at bar {r['robot_top_z_at_bar']}", flush=True)
+  print_quality_table(out)
   if args.json:
     with open(args.json, "w") as f:
       json.dump(out, f, indent=1)
+
+
+def print_quality_table(out):
+  """One row per policy: finish rate, score and the quality metrics, each
+  the mean over the attempts that finished (all attempts if none did).
+  Lower is better for every quality column."""
+  from quality_metrics import SUMMARY
+  head = ["policy", "meta", "score", "t s"] + [label for _, label in SUMMARY]
+  rows = []
+  for name, runs in out.items():
+    fin = [r for r in runs if r["finished"]] or runs
+    row = [name, f"{sum(r['finished'] for r in runs)}/{len(runs)}",
+           f"{np.mean([r['score'] for r in runs]):.1f}", f"{np.mean([r['time_s'] for r in fin]):.1f}"]
+    row += [f"{np.mean([r['quality'][k] for r in fin]):.3g}" for k, _ in SUMMARY]
+    rows.append(row)
+  w = [max(len(str(x)) for x in col) for col in zip(head, *rows)]
+  print("\nCalidad (menor es mejor en cada métrica de calidad):")
+  for r in [head] + rows:
+    print("  " + "  ".join(str(x).rjust(n) for x, n in zip(r, w)), flush=True)
 
 
 if __name__ == "__main__":
