@@ -146,9 +146,30 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--point_z_max', type=float, default=None,
                         help="stage point_volume: top of the points' heights (m) for this run, the "
                              "curriculum's portion (José, 2026-12-09: from the floor up, a portion at a time)")
+    parser.add_argument('--point_z_min', type=float, default=None,
+                        help="stage point_volume: lowest point height (m); also drops the stage's share of "
+                             "floor points (José, 2026-12-11: forget the floor for a while, it cannot even reach it)")
     parser.add_argument('--point_z_new', type=float, default=None,
                         help="stage point_volume with --point_z_max: the last portion's top; 40 %% of the "
                              "points go between it and --point_z_max, the slice that is new")
+    parser.add_argument('--order_fit', type=float, nargs=3, default=None, metavar=('A', 'B', 'HOLD'),
+                        help="stages walk_point/point_volume: most orders last A + B x d0 + HOLD s (d0 = "
+                             "farthest hand to its point, m), the settling time (José, 2026-12-09: train "
+                             "the transient); settle_calib.py gives A, B. Default: the stage's old lengths")
+    parser.add_argument('--rel_order_fit', type=float, default=None,
+                        help="with --order_fit: share of the orders sized by it (default 0.7); the rest "
+                             "keep the long stays")
+    parser.add_argument('--hand_near', type=float, default=None,
+                        help="stages walk_point/point_volume: share of the orders whose points are brought "
+                             "right next to the hands, more above than below (José, 2026-12-10: like a "
+                             "baby learning to grab); they last --hand_near_s")
+    parser.add_argument('--brake_decel', type=float, default=None,
+                        help="far orders: the asked speed is at most sqrt(2 x this x metres left) (m/s^2), "
+                             "so it slows down in time instead of overshooting into the green")
+    parser.add_argument('--hand_near_s', type=float, default=None, help="with --hand_near: order length (s), fixed")
+    parser.add_argument('--hand_near_up', type=float, default=None, help="with --hand_near: P(point above the hand)")
+    parser.add_argument('--hand_near_dist', type=float, nargs=2, default=None, metavar=('LO', 'HI'),
+                        help="with --hand_near: distance from the hand (m), dense near LO")
     parser.add_argument('--critic_warmup', type=int, default=0,
                         help="iterations with the actor frozen before training starts, so a "
                              "fresh critic learns the value of an inherited actor first (not "
@@ -235,15 +256,49 @@ def main():
             parser.error("--stage only applies to Rugiar-G1Edu-Antagonist")
         from mjlab_tasks.antagonist import rugiar_g1_edu_antagonist_env_cfg
         env_cfg = rugiar_g1_edu_antagonist_env_cfg(stage=cli.stage)
+    if cli.point_z_min is not None and cli.point_z_max is None:
+        parser.error("--point_z_min needs --point_z_max")
     if cli.point_z_max is not None:
         if cli.stage != "point_volume":
             parser.error("--point_z_max only applies to --stage point_volume")
         cmd = next(iter(env_cfg.commands.values()))
-        cmd.walk_z = (0.0, float(cli.point_z_max))
+        z_min = float(cli.point_z_min or 0.0)
+        if not 0.0 <= z_min < float(cli.point_z_max):
+            parser.error("--point_z_min must be in [0, --point_z_max)")
+        cmd.walk_z = (z_min, float(cli.point_z_max))
+        if z_min > 0.0:
+            cmd.rel_low_z = 0.0  # no floor share
+            print(f"[point_volume] no floor: points from {z_min} m up, no low_z share")
         if cli.point_z_new is not None:
-            cmd.rel_new_z, cmd.new_z = 0.4, (float(cli.point_z_new), float(cli.point_z_max))
-            print(f"[point_volume] 40 % of them between {cli.point_z_new} and {cli.point_z_max} m")
-        print(f"[point_volume] points from the floor up to {cli.point_z_max} m")
+            cmd.rel_new_z, cmd.new_z = 0.4, (max(float(cli.point_z_new), z_min), float(cli.point_z_max))
+            print(f"[point_volume] 40 % of them between {cmd.new_z[0]} and {cli.point_z_max} m")
+        print(f"[point_volume] points from {z_min} up to {cli.point_z_max} m")
+    if cli.order_fit is not None or cli.rel_order_fit is not None:
+        cmd = next(iter(env_cfg.commands.values()))
+        if not getattr(cmd, "walk_point", False):
+            parser.error("--order_fit/--rel_order_fit only apply to stages walk_point and point_volume")
+        if cli.order_fit is not None:
+            cmd.order_fit = tuple(cli.order_fit)
+        if cli.rel_order_fit is not None:
+            cmd.rel_order_fit = float(cli.rel_order_fit)
+        print(f"[order_fit] {cmd.rel_order_fit:.0%} of the orders last {cmd.order_fit} = a + b x d0 + hold s")
+    if cli.brake_decel is not None:
+        cmd = next(iter(env_cfg.commands.values()))
+        cmd.brake_decel = float(cli.brake_decel)
+        print(f"[brake] far orders slow down at {cmd.brake_decel} m/s^2 to stop where the walk ends")
+    if cli.hand_near is not None:
+        cmd = next(iter(env_cfg.commands.values()))
+        if not getattr(cmd, "walk_point", False):
+            parser.error("--hand_near only applies to stages walk_point and point_volume")
+        cmd.rel_hand_near = float(cli.hand_near)
+        if cli.hand_near_s is not None:
+            cmd.hand_near_s = float(cli.hand_near_s)
+        if cli.hand_near_up is not None:
+            cmd.hand_near_up = float(cli.hand_near_up)
+        if cli.hand_near_dist is not None:
+            cmd.hand_near_dist = tuple(cli.hand_near_dist)
+        print(f"[hand_near] {cmd.rel_hand_near:.0%} of the orders: points {cmd.hand_near_dist} m from the hands, "
+              f"{cmd.hand_near_up:.0%} above, {cmd.hand_near_s} s each")
     agent_cfg = registry.load_rl_cfg(cli.task)
     runner_cls = registry.load_runner_cls(cli.task) or MjlabOnPolicyRunner
 

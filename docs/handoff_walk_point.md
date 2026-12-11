@@ -4,6 +4,49 @@ Start here. History and the blue band: `handoff_two_sticks_ellipse.md`. Family b
 
 ## 0. UPDATE 2026-12-09 23:45 (wins over everything below) -- NEXT SESSION, START HERE
 
+2026-12-11 11:45 (José, meeting a teammate at 14:00): RESULTS: baby -> v4 (5.877 vs 6.090), brake -> v5
+(5.870 vs v4 6.033; the same v4 scored 5.877/6.033 in two exams: ~0.15 is noise). point_volume hand mean 0.448
+(v3) -> 0.404 m (v5), at z 1.0 0.79 -> 0.70 m, falls 1.6% -> 0.4%. FORGETTING exam (walk_point stage, zs 0/0.1/0.2,
+`logs/point_volume/forget_walk_point.json`): point_floor 3.83 / v3 4.00 / v5 4.07; floor hand 0.202 -> 0.225 m,
+within 10 cm 15% -> 9%; far run 1.22 -> 1.10 m/s (brake, expected); falls better. Mild erosion on floor points.
+mix run (hand_near 0.5) STOPPED at it ~12: José 11:50 "el piso a nivel 0 fue un error... olvidémonos un rato del
+piso". New `mjlab_train.py --point_z_min Z` (walk_z = (Z, top), drops point_volume's rel_low_z floor share) and
+portions.py `--z_min` (exam zs then Z, mid, top; live_run now carries pid, else the card said "stopped").
+-> RUNNING `portions.py --base v5 --tops 1.0 --z_min 0.3 --iterations 300 --prefix lift --extra "--hand_near 0.7
+--hand_near_s 3 --brake_decel 0.8"` (log lift.log, cuts live_snapshot_lift.log). Floor specialisation: later, own task.
+LIVE CUTS in the card (web): live_snapshot.py now writes snapshot/snapshot_iter/snapshot_at/snapshot_cost_s into
+the live_run file, reads "monitor" (card switch -> ControlService.set_run_monitor -> ExternalRuns.set_monitor,
+only that key; refused for backend != local, e.g. Kaggle), runs at nice 19 and spaces cuts so cutting stays under
+--budget 0.05 of wall clock (a cut ~9 s of one core). portions.py starts it itself (--no_snapshots to skip),
+passing --ladder_pid (macOS pgrep skips ancestors: the first try exited at once). Card: "👁 Watch live"
+follows each new cut via request_switch (web-side, app.js followWatchedRun; stops on pressing again -> back to
+the previous policy, or when another policy is picked), "⏺ Monitor on/⏸ off". The web sim itself costs ~2 cores
+all the time: for a long run needing the whole Mac, close the web, not the cuts. test_external_runs.py +1 test.
+
+13:30 (José: it runs into the green and overshoots; points look low in the web): (a) `brake_decel` (cfg,
+`--brake_decel`): far orders ask at most sqrt(2 a d_left) -- before, 1.5 m/s at the blue edge and 0.2 at the
+green's, only 0.34 m apart; test added (15 pass). (b) Web Random points "near the hands" checkbox
+(`set_random_points(near_hands=True)`, MCP too): the baby scene, 3 s orders; web was showing point_floor on 0-0.2 m
+random points, not the training -- switched it to baby_100cm_s501_it239 + near hands. Server restarted (also
+loads the _ITER_RE fix). (c) `logs/tools/after_baby.sh` chains, after the baby exam, `--prefix brake` (hand_near
+0.7, 3 s, brake 0.8) from v4 if installed else v3, with live snapshots (log brake.log).
+
+BABY RUN 2026-12-10 12:49 (José: "como con un bebé, se las acercamos"): `HandTargetCommandCfg.rel_hand_near` (+
+hand_near_dist (0.03, 0.30) dense near, hand_near_up 0.75, hand_near_s 3 s fixed), `_bring_to_hands`; CLI
+`mjlab_train.py --hand_near 0.7 --hand_near_s 3`; portions.py `--extra`. Test in test_walk_point.py (14 pass).
+Running: `portions.py --base ..._point_volume_v3 --tops 1.0 --iterations 200 --prefix baby --state
+portions_baby.json --extra "--hand_near 0.7 --hand_near_s 3"` (log logs/point_volume/baby.log) + live_snapshot
+--prefix baby --follow (live_snapshot_baby.log). Exam vs v3 (6.091 start / 6.000 v3 own score).
+Points brought to the hands are clamped to walk_z: train them with the volume's top (1.0), never a low portion.
+
+RESULT 2026-12-10 (transient ladder pvt2, finished 03:41, nothing running now): 0.4 m twice no gain (start 4.48/4.50,
+best 4.54-4.56); installed point_volume_v1 (0.6 m, 5.051 vs 5.111), v2 (0.8 m, 5.553 vs 5.667), v3 (1.0 m, 6.000 vs
+6.091). Gains 1-2 %, hands unchanged: ~19 cm at 0.1 m, 34 cm at 0.5 m, 77-80 cm at 1.0 m (high points NOT reached).
+Order length alone does not move the reach. Next lever per the list below: (2) adaptive LR by KL, then (3) std.
+v1-v3 had NO curves: training.py defined `_ITER_RE` twice (str, then bytes for external runs) so
+parse_training_log broke; fixed (`_ITER_RE_BYTES`, -hands) and curves reattached. The live server still runs the
+old module: restart it before trusting curves of new installs in the web.
+
 José's direction tonight: train only the TRANSIENT, not the steady state. Each order (event) should last
 as long as the hands take to settle for its distance, in the web AND in training; runs should last as long
 as the training curves take to settle. Everything must be MARKED so the values can be tuned.
@@ -52,9 +95,41 @@ Web (worktree -hands, NOT committed, server restarted on 9017/9021 at 23:40 with
   test_two_sticks.py 13 pass alone (collecting it together with test_control_transport errors, pre-existing).
 - Card on the agent page: `communication.html#point-volume-tiempos` (main repo, private).
 
+DONE 2026-12-09 23:50 (next session): ladder STOPPED (pv_40cm_s502 killed at ~60 min, its checkpoints stay).
+Web (-hands, uncommitted): each random-points order lasts a + b x d0 + hold (`MjlabWalkTargetAdapter._order_fit`,
+default SETTLE_FIT + ORDER_HOLD_S 0.5), then the next comes, reached (12 cm) or missed; `set_order_fit(a, b, hold)`
+in adapter/service/transport/MCP (main repo rugiar_mcp) and three fields "Order length" under Random points;
+`walk_target.random` carries order_s/expected_s/d0/fit. RANDOM_DWELL_S/RANDOM_TIMEOUT_S are gone. Tests: run them
+with `SIMULATOR=mjlab ../RobotUniversityGiar/.venv-mjlab/bin/python -m pytest` (13 + 36 pass). Server restarted on
+9017/9021 (point_floor + v17, rf.py: 41 policies), Random points 0-0.2 m ON: point_floor misses them all (~20 cm).
+
+Training (-antagonist, uncommitted): `HandTargetCommandCfg.order_fit=(a, b, hold)` + `rel_order_fit` (0.7) in
+`_resample_point` (default None = old stages unchanged; test in tests/test_walk_point.py, 13 pass);
+`mjlab_train.py --order_fit A B HOLD [--rel_order_fit R]`; `portions.py` takes `--iterations --order_fit --prefix
+--state` and announces each run in the web (live_run). LAUNCHED 23:57 (hold 1.0 s, José; web default too): `portions.py --base ..._walk_point_mix2
+--iterations 150 --order_fit 1.15 2.78 1.0 --prefix pvt1 --state portions_transient.json`, log
+`logs/point_volume/transient.log`, runs `pvt1_<top>cm_s<seed>` (tops 0.4..1.0; exam vs start; best installed as
+point_volume_v<k>). Compare with pv_40cm_s501 (old scheme, 100 min): start 4.553, best 4.692 (worse).
+
+UPDATE 2026-12-10 00:05: settle_calib on a FINGERTIP policy (pv_40cm_s501 model_1085,
+`logs/point_volume/settle_pv40_s501.json`): median fit 1.34 + 2.29 s/m x d (p90 2.70 + 3.97); point_floor gave
+1.15 + 2.78. Caveat: "settled" = stopped moving, NOT reached (final 20-44 cm, angle 103-124 deg) -- the
+transient is real, the reach is still missing. Web default and live server now 1.34 / 2.29 / hold 1.0 (José asked
++0.5 s). RESUME works: `portions.py --resume <model_N.pt> --resume_warmup 15 --resume_log <old log>` (actor,
+critic, Adam kept; on install the two logs are joined so the web draws one history, `<run>_joined.log`;
+`--top_first` skips portions already done). Running now (00:03): pvt2 = pvt1 resumed after its critic warm-up
+(`logs/point_volume/pvt1_warm_model_59.pt`), order_fit 1.34 2.29 1.0, 150 it per portion, log transient.log.
+
+LIVE SNAPSHOTS (2026-12-10 00:11, José: watch the policy being made): `logs/tools/live_snapshot.py --prefix pvt2
+--every 25 --keep 3 --follow` (run it with the .venv-mjlab python: it needs websockets), log
+`logs/point_volume/live_snapshot.log`. Every 25 iterations the running run's latest model_N.pt becomes
+`<run>_it<N>` in the web (ONNX + curves so far, meta says "SNAPSHOT, not examined"); keeps the last 3, deletes
+older ones through ControlService.delete_policy; --follow switches to the new one (request_switch, safety
+decides) only while the previous snapshot is the active one -- pick one snapshot in the web once and it follows.
+
 NEXT STEPS (in order):
-1. With José: stop the ladder (kill 88953 and its mjlab_train child) -- he wants the new scheme.
-2. Web: make the order length = the settle time (a + b x d0 + a short hold) instead of the 12 cm / 20 s rule
+1. (done) stop the ladder.
+2. (done) Web: make the order length = the settle time (a + b x d0 + a short hold) instead of the 12 cm / 20 s rule
    in `MjlabWalkTargetAdapter._random_tick` (RANDOM_DWELL_S / RANDOM_TIMEOUT_S), and let the fit constants be
    set from the web (a field or a method), so José can tune them watching the live ticks.
 3. Training: same rule in `target_command._resample_point` behind a cfg flag (e.g. `order_fit=(a, b, hold)`;

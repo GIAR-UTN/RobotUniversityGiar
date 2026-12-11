@@ -124,6 +124,10 @@ class HandTargetCommandCfg(CommandTermCfg):
     """Walk and point (stage walk_point, with walk_far; José, 2026-12-08): the point goes on
     existing inside the green zone, where each HAND goes to its own one (left target,
     left hand). Far: the legs; near: hands and legs together; see hand_share."""
+    brake_decel: float | None = None
+    """Far orders (face): the asked speed never exceeds sqrt(2 x brake_decel x metres left), so
+    it can stop where the walking ends (José, 2026-12-10: it ran into the green and overshot --
+    1.5 m/s at the blue's edge and 0.2 m/s at the green's are only 0.34 m apart). m/s^2; None = off."""
     stop_level: float = 1.0
     """Level where the legs stop bringing the robot closer. walk_point goes on, ever slower, into the green."""
     share_levels: tuple[float, float] = (1.2, 0.9)
@@ -137,6 +141,27 @@ class HandTargetCommandCfg(CommandTermCfg):
     green, and the hands get approach_stay s with it."""
     approach_hold: tuple[float, float] = (0.5, 3.0)
     approach_stay: tuple[float, float] = (5.0, 8.0)
+    order_fit: tuple[float, float, float] | None = None
+    """walk_point/point_volume (José, 2026-12-09: train the TRANSIENT, not the steady state): when
+    set, (a, b, hold) -- rel_order_fit of the orders last a + b x d0 + hold s, d0 = farthest hand to
+    its point (m) when the order is given; an approach order adds its approach_hold before. The
+    same rule as the web's random points (MjlabWalkTargetAdapter._order_fit). None = the old
+    lengths (resampling_time_range, approach_hold + approach_stay), every older stage unchanged."""
+    rel_hand_near: float = 0.0
+    """Points brought to the hands (José, 2026-12-10, "como con un bebé: se las acercamos"): share of
+    the orders whose point is drawn right next to where EACH hand is now, nearer more often than
+    farther (hand_near_dist), above it more often than below (hand_near_up), so every small move
+    toward it pays and the hands climb order after order. They last hand_near_s (fixed). The rest
+    keep the stage's mix (a few far points, so walking is not forgotten). 0 = off (old stages)."""
+    hand_near_dist: tuple[float, float] = (0.03, 0.30)
+    """Distance (m) of a brought point from its hand: lo + (hi - lo) x U^2, dense near the hand."""
+    hand_near_up: float = 0.75
+    """Probability that a brought point is above its hand rather than below."""
+    hand_near_s: float = 3.0
+    """Length (s) of a brought-point order, fixed."""
+    rel_order_fit: float = 0.7
+    """With order_fit: share of the orders sized by it; the rest keep the long stays (5-7 s), so
+    holding still at the point is not forgotten."""
     rel_low_z: float = 0.0
     low_z: tuple[float, float] = (0.0, 0.2)
     rel_new_z: float = 0.0
@@ -318,6 +343,8 @@ class HandTargetCommand(CommandTerm):
         # walk_far: the turn first (nothing to walk with the point beside or behind).
         far = (self.walk_magnitude() * (slow + (fast - slow) * s.clamp(0.0, 1.0)) * fade
                * self.heading_error().cos().clamp(min=0.0))
+        if self.cfg.brake_decel:
+            far = torch.minimum(far, (2.0 * self.cfg.brake_decel * self.walk_left()).sqrt())
         fwd, back, side = self.cfg.walk_max_speed
         cx = torch.where(u[:, 0] >= 0, torch.full_like(dist, fwd), torch.full_like(dist, back))
         top = 1.0 / ((u[:, 0] / cx).square() + (u[:, 1] / side).square()).sqrt().clamp(min=1e-6)
@@ -519,6 +546,45 @@ class HandTargetCommand(CommandTerm):
             z = torch.where((pick >= cfg.rel_low_z) & (pick < cfg.rel_low_z + cfg.rel_new_z), u(*cfg.new_z), z)
         z2 = (z.unsqueeze(-1) + u(-0.05, 0.05, n, 2) * own.unsqueeze(-1)).clamp(*cfg.walk_z)
         self.target_w[ids, :, 2] = z2
+        if cfg.rel_hand_near > 0.0:
+            self._bring_to_hands(ids, ~stand & (torch.rand(n, device=dev) < cfg.rel_hand_near), mag)
+            approach = approach & torch.isfinite(self.plant_in[ids])
+        if cfg.order_fit is not None:  # the order lasts as long as the hands take to settle
+            a_s, b_s, hold_s = cfg.order_fit
+            on = self.magnitude[ids] > 0
+            d0 = torch.where(on, self.aim_error()[ids], torch.zeros_like(z2)).amax(-1)
+            plant = torch.where(approach, self.plant_in[ids], torch.zeros_like(d0))
+            fit = (torch.rand(n, device=dev) < cfg.rel_order_fit)
+            self.time_left[ids] = torch.where(fit, plant + a_s + b_s * d0 + hold_s, self.time_left[ids])
+
+    def _bring_to_hands(self, ids: torch.Tensor, pick: torch.Tensor, mag: torch.Tensor) -> None:
+        """For the orders ``pick`` [n]: each hand's point a short way from where that hand is now
+        (cfg.rel_hand_near), fixed in the world, for hand_near_s seconds."""
+        cfg, dev, fig = self.cfg, self.device, self.figure
+        sub = ids[pick]
+        m = len(sub)
+        if m == 0:
+            return
+        lo, hi = cfg.hand_near_dist
+        d = lo + (hi - lo) * torch.rand(m, 2, device=dev) ** 2
+        v = torch.randn(m, 2, 3, device=dev)
+        v = v / v.norm(dim=-1, keepdim=True).clamp(min=1e-6)
+        up = torch.rand(m, 2, device=dev) < cfg.hand_near_up
+        v[..., 2] = torch.where(up, v[..., 2].abs(), -v[..., 2].abs())
+        want = self.reach_pos_w()[sub] + d.unsqueeze(-1) * v
+        want[..., 2] = want[..., 2].clamp(*cfg.walk_z)
+        # In the heading frame round the root, as give_far/_place measure it; never inside the torso.
+        yaw, root = self.yaw()[sub].unsqueeze(-1), self.robot.data.root_link_pos_w[sub].unsqueeze(1)
+        rx, ry = want[..., 0] - root[..., 0], want[..., 1] - root[..., 1]
+        x, y = yaw.cos() * rx + yaw.sin() * ry, -yaw.sin() * rx + yaw.cos() * ry
+        level = fig.level(x, y).clamp(min=fig.inner * 1.05, max=fig.outer)
+        mag_sub = mag[pick].clone()
+        none = (mag_sub <= 0).all(-1)
+        mag_sub[none] = 1.0 if cfg.object_radius <= 0 else 0.7
+        self.give_far(sub, torch.atan2(y, x), level, mag_sub, torch.zeros(m, dtype=torch.bool, device=dev))
+        self.target_w[sub, :, 2] = want[..., 2]
+        self.plant_in[sub] = float("inf")
+        self.time_left[sub] = cfg.hand_near_s
 
     def give_place(self, ids, angle, level, gap, magnitude, held, jitter=0.0) -> None:
         """give_far with each hand's point ``gap`` m [n, 2] to the left of the place at

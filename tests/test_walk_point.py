@@ -180,6 +180,31 @@ def test_approach_is_held_then_left_in_the_world(env):
     assert (t.time_left[a] - t.plant_in[a] >= 5.0 - 1e-3).all()
 
 
+def test_order_fit_sizes_each_order_to_its_settling_time(env):
+    """José, 2026-12-09: train the transient -- an order lasts a + b x d0 + hold (plus the hold
+    of an approach), d0 = farthest hand to its point when it is given; off by default."""
+    _pose(env)
+    t = env.command_manager.get_term(mdp.COMMAND)
+    cfg, ids = t.cfg, torch.arange(N)
+    assert cfg.order_fit is None
+    try:
+        cfg.order_fit, cfg.rel_order_fit = (1.0, 2.0, 0.5), 1.0
+        t.time_left[:] = 99.0
+        t._resample_command(ids)
+        on = t.magnitude > 0
+        d0 = torch.where(on, t.aim_error(), torch.zeros_like(t.aim_error())).amax(-1)
+        plant = torch.where(torch.isfinite(t.plant_in), t.plant_in, torch.zeros_like(d0))
+        assert torch.allclose(t.time_left, plant + 1.0 + 2.0 * d0 + 0.5, atol=1e-4)
+        assert (t.time_left < 99.0).all() and float(d0.max()) > 0.5   # far points take longer
+        cfg.rel_order_fit = 0.0                                       # none sized: lengths untouched
+        t.time_left[:] = 99.0
+        t._resample_command(ids)
+        a = torch.isfinite(t.plant_in)                                # approach keeps hold + stay
+        assert (t.time_left[~a] == 99.0).all() and (t.time_left[a] - t.plant_in[a] >= 5.0 - 1e-3).all()
+    finally:
+        cfg.order_fit, cfg.rel_order_fit = None, 0.7
+
+
 def test_touch_needs_the_place_stillness_and_the_hand(env, monkeypatch):
     _pose(env)
     env.scene["robot"].write_root_link_velocity_to_sim(torch.zeros(N, 6))
@@ -193,3 +218,44 @@ def test_touch_needs_the_place_stillness_and_the_hand(env, monkeypatch):
     t = _place(env, 0, 1.3)
     monkeypatch.setattr(t, "palm_pos_w", lambda: t.aim_w())
     assert (mdp.point_touch(env) == 0).all()
+
+
+def test_points_brought_to_the_hands(env):
+    """José, 2026-12-10: like a baby learning to grab -- points right by each hand, mostly above
+    it, dense near it, fixed-length orders; off by default."""
+    _pose(env)
+    t = env.command_manager.get_term(mdp.COMMAND)
+    cfg, ids = t.cfg, torch.arange(N)
+    assert cfg.rel_hand_near == 0.0
+    stand0, z0 = cfg.rel_stand, cfg.walk_z
+    try:
+        cfg.rel_hand_near, cfg.rel_stand, cfg.walk_z = 1.0, 0.0, (0.0, 1.2)  # point_volume's heights
+        hands = t.reach_pos_w().clone()
+        t._resample_command(ids)
+        on = t.magnitude > 0
+        assert on.any(-1).all()                                    # every order has a point
+        gap = t.target_w - hands
+        dist = gap.norm(dim=-1)[on]
+        assert float(dist.median()) < 0.2 and float((dist < 0.45).float().mean()) > 0.9
+        up = (gap[..., 2] > 0)[on].float().mean()
+        assert 0.6 < float(up) < 0.9                               # more above than below
+        assert torch.allclose(t.time_left, torch.full_like(t.time_left, cfg.hand_near_s))
+        assert torch.isinf(t.plant_in).all() and not t.carried.any()
+    finally:
+        cfg.rel_hand_near, cfg.rel_stand, cfg.walk_z = 0.0, stand0, z0
+
+
+def test_brake_slows_the_asked_speed_near_the_end(env):
+    """José, 2026-12-10: far orders asked 1.5 m/s at the blue's edge, 0.34 m before the green
+    asked 0.2: it overshot. With brake_decel, v <= sqrt(2 a d_left)."""
+    _pose(env)
+    t = _place(env, 0, 1.1)                                  # just outside the green
+    cfg = t.cfg
+    free = t.walk_velocity().norm(dim=-1)
+    try:
+        cfg.brake_decel = 0.8
+        v = t.walk_velocity().norm(dim=-1)
+        cap = (2 * 0.8 * t.walk_left()).sqrt()
+        assert (v <= cap + 1e-5).all() and (v <= free + 1e-6).all()
+    finally:
+        cfg.brake_decel = None
