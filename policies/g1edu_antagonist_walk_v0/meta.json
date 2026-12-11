@@ -1,0 +1,25 @@
+{
+ "task": "Rugiar-G1Edu-Antagonist",
+ "simulator": "mjlab",
+ "category": "g1edu-mjlab-antagonist",
+ "base_policy": "g1edu_hands_v6_8",
+ "trained_via": "graft_policy.py: weight surgery + DAgger distillation from the teacher",
+ "graft": {
+  "teacher": "../RobotUniversityGiar-hands/policies/g1edu_hands_v6_8/train_checkpoint.pt",
+  "created_at": 1796574787.346304,
+  "teacher_eval": {
+   "falls": 3,
+   "target_rmse": 0.1396110404197336
+  },
+  "surgery_eval": {
+   "falls": 313,
+   "target_rmse": 0.8735673187629505
+  },
+  "distilled_eval": {
+   "falls": 0,
+   "target_rmse": 0.12063026611909572
+  }
+ },
+ "description": "Antagonist family, walking cursor: both targets = one real point on the floor in a ~1 m square around the robot (where to go, no turning); magnitude = speed. Grafted from g1edu_hands_v6.8 (weight surgery + DAgger, v6.8 as teacher). Starting point of the overnight RL chain.",
+ "stage": "walk"
+}

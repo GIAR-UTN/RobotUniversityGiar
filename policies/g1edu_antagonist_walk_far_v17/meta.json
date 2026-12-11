@@ -1,0 +1,153 @@
+{
+ "task": "Rugiar-G1Edu-Antagonist",
+ "stage": "walk_far",
+ "simulator": "mjlab",
+ "category": "g1edu-mjlab-antagonist",
+ "base_policy": "g1edu_antagonist_walk_far_v16",
+ "trained_via": "weight sum: v14 + 0.75 (v16 - v14) + 0.75 (Kaggle walk-far v3 model_1145 - v14), walk_far_eval.py gate k 24",
+ "gate": {
+  "checkpoint": "logs/kaggle_walk_far3/mix/sum_75.pt",
+  "score": 2.3323,
+  "face_deg": 9.227,
+  "side_bias": 0.0,
+  "speed": 0.58,
+  "run_m_s": 1.005,
+  "off_target": 0.252,
+  "spot_left_m": 0.004,
+  "spot_v": 0.122,
+  "fall_rate": 0.0,
+  "drift_m": 0.37,
+  "rest_v": 0.106,
+  "rest_asym_rad": 0.091,
+  "slip_per_m": 0.161,
+  "jerk_per_m": 5.056,
+  "impact_per_m": 85.591,
+  "t_over_80_s": 0.004,
+  "peak_torque": 0.733,
+  "finger_dev": 0.745,
+  "hands_dz_m": 0.011,
+  "cases": {
+   "edge_0": {
+    "face_deg": 2.6,
+    "v_end": 1.02,
+    "asked": 1.5,
+    "left_m": 0.34,
+    "hands_dz_cm": 1.0,
+    "falls": 0
+   },
+   "edge_45": {
+    "face_deg": 2.1,
+    "v_end": 1.04,
+    "asked": 1.5,
+    "left_m": 0.34,
+    "hands_dz_cm": 1.1,
+    "falls": 0
+   },
+   "edge_90": {
+    "face_deg": 2.4,
+    "v_end": 0.96,
+    "asked": 1.5,
+    "left_m": 0.34,
+    "hands_dz_cm": 1.4,
+    "falls": 0
+   },
+   "edge_135": {
+    "face_deg": 2.1,
+    "v_end": 0.99,
+    "asked": 1.5,
+    "left_m": 0.34,
+    "hands_dz_cm": 1.4,
+    "falls": 0
+   },
+   "edge_180": {
+    "face_deg": 2.2,
+    "v_end": 1.0,
+    "asked": 1.5,
+    "left_m": 0.34,
+    "hands_dz_cm": 1.2,
+    "falls": 0
+   },
+   "edge_-135": {
+    "face_deg": 2.1,
+    "v_end": 0.99,
+    "asked": 1.5,
+    "left_m": 0.34,
+    "hands_dz_cm": 1.4,
+    "falls": 0
+   },
+   "edge_-90": {
+    "face_deg": 2.3,
+    "v_end": 1.03,
+    "asked": 1.5,
+    "left_m": 0.34,
+    "hands_dz_cm": 1.2,
+    "falls": 0
+   },
+   "edge_-45": {
+    "face_deg": 2.1,
+    "v_end": 1.02,
+    "asked": 1.5,
+    "left_m": 0.34,
+    "hands_dz_cm": 1.1,
+    "falls": 0
+   },
+   "mid_0": {
+    "face_deg": 2.2,
+    "v_end": 0.74,
+    "asked": 0.85,
+    "left_m": 0.17,
+    "hands_dz_cm": 1.0,
+    "falls": 0
+   },
+   "in_0": {
+    "face_deg": 2.0,
+    "v_end": 0.41,
+    "asked": 0.33,
+    "left_m": 0.03,
+    "hands_dz_cm": 0.9,
+    "falls": 0
+   },
+   "spot_0": {
+    "face_deg": 10.3,
+    "v_end": 0.11,
+    "asked": 1.5,
+    "left_m": 0.0,
+    "hands_dz_cm": 1.0,
+    "falls": 0
+   },
+   "spot_90": {
+    "face_deg": 12.1,
+    "v_end": 0.13,
+    "asked": 1.5,
+    "left_m": 0.01,
+    "hands_dz_cm": 1.2,
+    "falls": 0
+   },
+   "spot_180": {
+    "face_deg": 62.4,
+    "v_end": 0.14,
+    "asked": 1.5,
+    "left_m": 0.0,
+    "hands_dz_cm": 1.0,
+    "falls": 0
+   },
+   "spot_-90": {
+    "face_deg": 8.0,
+    "v_end": 0.11,
+    "asked": 1.5,
+    "left_m": 0.0,
+    "hands_dz_cm": 1.2,
+    "falls": 0
+   },
+   "released": {
+    "face_deg": 18.0,
+    "v_end": 0.11,
+    "asked": 0.0,
+    "left_m": 0.37,
+    "hands_dz_cm": 1.0,
+    "falls": 0
+   }
+  }
+ },
+ "previous_score": 2.4959
+}

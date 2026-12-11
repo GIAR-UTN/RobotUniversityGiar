@@ -135,6 +135,49 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--fresh_optimizer', action='store_true', default=False,
                         help="with --from_checkpoint, start Adam from scratch at the config's "
                              "learning rate instead of resuming the checkpoint's optimizer")
+    parser.add_argument('--learning_rate', type=float, default=None,
+                        help="start PPO at this learning rate (overrides the config's AND a "
+                             "resumed optimizer's). For a grafted checkpoint (graft_policy.py), "
+                             "whose Adam is fresh, use ~1e-4: 1e-3 on fresh moments wrecked v6")
+    parser.add_argument('--stage', type=str, default=None,
+                        help="training stage of a family that has them (Rugiar-G1Edu-Antagonist: "
+                             "stand | stand_tiles | walk | walk_two | walk_far | walk_point | point_volume). Same network and task; only the command, reward "
+                             "weights and pushes used while training change")
+    parser.add_argument('--point_z_max', type=float, default=None,
+                        help="stage point_volume: top of the points' heights (m) for this run, the "
+                             "curriculum's portion (José, 2026-12-09: from the floor up, a portion at a time)")
+    parser.add_argument('--point_z_min', type=float, default=None,
+                        help="stage point_volume: lowest point height (m); also drops the stage's share of "
+                             "floor points (José, 2026-12-11: forget the floor for a while, it cannot even reach it)")
+    parser.add_argument('--point_z_new', type=float, default=None,
+                        help="stage point_volume with --point_z_max: the last portion's top; 40 %% of the "
+                             "points go between it and --point_z_max, the slice that is new")
+    parser.add_argument('--order_fit', type=float, nargs=3, default=None, metavar=('A', 'B', 'HOLD'),
+                        help="stages walk_point/point_volume: most orders last A + B x d0 + HOLD s (d0 = "
+                             "farthest hand to its point, m), the settling time (José, 2026-12-09: train "
+                             "the transient); settle_calib.py gives A, B. Default: the stage's old lengths")
+    parser.add_argument('--rel_order_fit', type=float, default=None,
+                        help="with --order_fit: share of the orders sized by it (default 0.7); the rest "
+                             "keep the long stays")
+    parser.add_argument('--hand_near', type=float, default=None,
+                        help="stages walk_point/point_volume: share of the orders whose points are brought "
+                             "right next to the hands, more above than below (José, 2026-12-10: like a "
+                             "baby learning to grab); they last --hand_near_s")
+    parser.add_argument('--brake_decel', type=float, default=None,
+                        help="far orders: the asked speed is at most sqrt(2 x this x metres left) (m/s^2), "
+                             "so it slows down in time instead of overshooting into the green")
+    parser.add_argument('--hand_near_s', type=float, default=None, help="with --hand_near: order length (s), fixed")
+    parser.add_argument('--hand_near_up', type=float, default=None, help="with --hand_near: P(point above the hand)")
+    parser.add_argument('--hand_near_dist', type=float, nargs=2, default=None, metavar=('LO', 'HI'),
+                        help="with --hand_near: distance from the hand (m), dense near LO")
+    parser.add_argument('--critic_warmup', type=int, default=0,
+                        help="iterations with the actor frozen before training starts, so a "
+                             "fresh critic learns the value of an inherited actor first (not "
+                             "counted in --max_iterations)")
+    parser.add_argument('--anchor_coef', type=float, default=0.0,
+                        help="with --from_checkpoint: weight of KL(current || starting actor) in "
+                             "the PPO loss, so that RL improves the inherited behaviour instead "
+                             "of forgetting it (0 = off)")
     parser.add_argument('--from_checkpoint', type=str, default=None,
                         help="fine-tune from this checkpoint's weights (optimizer state NOT "
                              "carried over, and the iteration counter is NOT resumed — this "
@@ -208,6 +251,54 @@ def main():
     validate_cli(parser, cli)
 
     env_cfg = registry.load_env_cfg(cli.task)
+    if cli.stage is not None:
+        if cli.task != "Rugiar-G1Edu-Antagonist":
+            parser.error("--stage only applies to Rugiar-G1Edu-Antagonist")
+        from mjlab_tasks.antagonist import rugiar_g1_edu_antagonist_env_cfg
+        env_cfg = rugiar_g1_edu_antagonist_env_cfg(stage=cli.stage)
+    if cli.point_z_min is not None and cli.point_z_max is None:
+        parser.error("--point_z_min needs --point_z_max")
+    if cli.point_z_max is not None:
+        if cli.stage != "point_volume":
+            parser.error("--point_z_max only applies to --stage point_volume")
+        cmd = next(iter(env_cfg.commands.values()))
+        z_min = float(cli.point_z_min or 0.0)
+        if not 0.0 <= z_min < float(cli.point_z_max):
+            parser.error("--point_z_min must be in [0, --point_z_max)")
+        cmd.walk_z = (z_min, float(cli.point_z_max))
+        if z_min > 0.0:
+            cmd.rel_low_z = 0.0  # no floor share
+            print(f"[point_volume] no floor: points from {z_min} m up, no low_z share")
+        if cli.point_z_new is not None:
+            cmd.rel_new_z, cmd.new_z = 0.4, (max(float(cli.point_z_new), z_min), float(cli.point_z_max))
+            print(f"[point_volume] 40 % of them between {cmd.new_z[0]} and {cli.point_z_max} m")
+        print(f"[point_volume] points from {z_min} up to {cli.point_z_max} m")
+    if cli.order_fit is not None or cli.rel_order_fit is not None:
+        cmd = next(iter(env_cfg.commands.values()))
+        if not getattr(cmd, "walk_point", False):
+            parser.error("--order_fit/--rel_order_fit only apply to stages walk_point and point_volume")
+        if cli.order_fit is not None:
+            cmd.order_fit = tuple(cli.order_fit)
+        if cli.rel_order_fit is not None:
+            cmd.rel_order_fit = float(cli.rel_order_fit)
+        print(f"[order_fit] {cmd.rel_order_fit:.0%} of the orders last {cmd.order_fit} = a + b x d0 + hold s")
+    if cli.brake_decel is not None:
+        cmd = next(iter(env_cfg.commands.values()))
+        cmd.brake_decel = float(cli.brake_decel)
+        print(f"[brake] far orders slow down at {cmd.brake_decel} m/s^2 to stop where the walk ends")
+    if cli.hand_near is not None:
+        cmd = next(iter(env_cfg.commands.values()))
+        if not getattr(cmd, "walk_point", False):
+            parser.error("--hand_near only applies to stages walk_point and point_volume")
+        cmd.rel_hand_near = float(cli.hand_near)
+        if cli.hand_near_s is not None:
+            cmd.hand_near_s = float(cli.hand_near_s)
+        if cli.hand_near_up is not None:
+            cmd.hand_near_up = float(cli.hand_near_up)
+        if cli.hand_near_dist is not None:
+            cmd.hand_near_dist = tuple(cli.hand_near_dist)
+        print(f"[hand_near] {cmd.rel_hand_near:.0%} of the orders: points {cmd.hand_near_dist} m from the hands, "
+              f"{cmd.hand_near_up:.0%} above, {cmd.hand_near_s} s each")
     agent_cfg = registry.load_rl_cfg(cli.task)
     runner_cls = registry.load_runner_cls(cli.task) or MjlabOnPolicyRunner
 
@@ -265,9 +356,12 @@ def main():
     # starts -- hours later, after the Mac may have trained several blocks.
     # kaggle/chain_base.txt names the chain head; on Kaggle, a hands
     # fine-tune starts from it instead of the kernel's stale default.
-    chain_txt = os.path.join(REPO_ROOT, "kaggle", "chain_base.txt")
+    # Same for the antagonist family's stages (kaggle/<stage>_chain_base.txt).
+    chain_txt = os.path.join(REPO_ROOT, "kaggle",
+                             "chain_base.txt" if cli.task == "Rugiar-G1Edu-Hands"
+                             else f"{cli.stage}_chain_base.txt" if cli.stage else "-")
     if (os.environ.get("KAGGLE_KERNEL_RUN_TYPE") and cli.from_checkpoint
-            and cli.task == "Rugiar-G1Edu-Hands" and os.path.isfile(chain_txt)):
+            and os.path.isfile(chain_txt)):
         head = os.path.join(REPO_ROOT, open(chain_txt).read().strip())
         if os.path.isfile(head):
             print(f"[chain] starting from the local chain head {head} "
@@ -382,6 +476,60 @@ def main():
             "iteration": False, "rnd": True}, map_location=policy_device)
         if resume_opt:
             print(f"  learning rate resumed at {runner.alg.learning_rate:.2e}")
+
+    def set_lr(lr):
+        runner.alg.learning_rate = lr
+        for g in runner.alg.optimizer.param_groups:
+            g["lr"] = lr
+
+    if cli.learning_rate is not None:
+        set_lr(cli.learning_rate)
+        print(f"  learning rate set to {cli.learning_rate:.2e}")
+    if cli.critic_warmup > 0:
+        # Frozen actor: no gradient, so Adam leaves it (and its std) as is.
+        # The adaptive schedule sees KL = 0 and keeps raising the rate, so it
+        # is put back afterwards.
+        lr0 = runner.alg.learning_rate
+        actor_params = list(runner.alg.actor.parameters())
+        for prm in actor_params:
+            prm.requires_grad_(False)
+        print(f"[critic_warmup] {cli.critic_warmup} iterations, actor frozen")
+        runner.learn(num_learning_iterations=cli.critic_warmup, init_at_random_ep_len=True)
+        if world > 1:  # the warm-up was the first learn(): same reason as in the main loop below
+            runner.alg.broadcast_parameters = lambda: None
+        for prm in actor_params:
+            prm.requires_grad_(True)
+        set_lr(lr0)
+
+    if cli.anchor_coef > 0 and cli.from_checkpoint:
+        # rsl-rl has no such loss: its gradient is added right before every Adam
+        # step, on a random slice of the same rollout (still in the storage).
+        import copy
+        import torch as _t
+        alg, ref = runner.alg, copy.deepcopy(runner.alg.actor).eval()
+        for prm in ref.parameters():
+            prm.requires_grad_(False)
+        mlp_params = list(alg.actor.mlp.parameters())
+
+        def _anchor(opt, args, kwargs):
+            if not mlp_params[0].requires_grad or mlp_params[0].grad is None:
+                return
+            o = alg.storage.observations.flatten(0, 1)
+            o = o[_t.randint(0, o.batch_size[0], (4096,), device=alg.device)]
+            with _t.enable_grad():
+                std = alg.actor.distribution.std_param.detach().clamp(min=0.02)
+                d = (alg.actor(o) - ref(o)) / std
+                loss = cli.anchor_coef * 0.5 * d.square().sum(-1).mean()
+                grads = _t.autograd.grad(loss, mlp_params)
+            for prm, g in zip(mlp_params, grads):
+                if world > 1:
+                    _t.distributed.all_reduce(g)
+                    g = g / world
+                prm.grad.add_(g)
+            state["anchor_kl"] = loss.detach() / cli.anchor_coef
+
+        alg.optimizer.register_step_pre_hook(_anchor)
+        print(f"[anchor] KL to the starting actor, weight {cli.anchor_coef}")
 
     start_time = time.time()
     deadline = start_time + cli.max_minutes * 60 if cli.max_minutes is not None else None
