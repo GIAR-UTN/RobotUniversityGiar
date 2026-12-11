@@ -301,7 +301,7 @@ rugiar drive mjlab --task Rugiar-G1-Mimic --motion_file <npz>
 rugiar drive mjlab --headless          # smoke test scripteado, sin viewer
 ```
 
-Web de control en `:9017`, viewer viser crudo en `:9006` por defecto. El
+Web de control en `:9017`, viewer viser crudo en `:9021` por defecto. El
 launcher frena primero lo que ya esté en el puerto de control — una sesión por
 puerto, nunca levantes una segunda al lado.
 

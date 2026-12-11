@@ -96,11 +96,11 @@ No GPU required. On Apple Silicon, Genesis will report `Running on [Apple M1/M2/
 # 2. Copy .env.sample to .env and edit if needed
 # 3. Build and run (works on any host arch — amd64 or arm64/Apple Silicon)
 docker compose up --build
-# then open http://localhost:9006  (viser viewer)
+# then open http://localhost:9021  (viser viewer)
 # and   http://localhost:9017  (unified control web)
 ```
 
-These ports are registered in the Local Agent Society port registry (`las ports ls`, under "CLI") as "GIAR docker-compose viser" (9006) and "GIAR docker-compose control" (9017). If you change `CONTROL_PORT`/`VISER_PORT`, update the registry too (`las ports release <old>` + `las ports claim`) so it doesn't drift from what's actually configured.
+These ports are registered in the Local Agent Society port registry (`las ports ls`, under "CLI") as "GIAR docker-compose viser" (9021) and "GIAR docker-compose control" (9017). If you change `CONTROL_PORT`/`VISER_PORT`, update the registry too (`las ports release <old>` + `las ports claim`) so it doesn't drift from what's actually configured.
 
 The image builds and runs on any host architecture: on `linux/amd64` it installs the CUDA 12.8 (sm_120) build of PyTorch; everywhere else (e.g. `linux/arm64` under Colima/Docker Desktop on Apple Silicon) it keeps the generic CPU build, since NVIDIA doesn't publish CUDA wheels for non-amd64.
 
@@ -119,7 +119,7 @@ Key environment variables (set in `.env`):
 | `HEADLESS` | `0` | Set `1` for a smoke test without the browser viewer |
 | `SPEED` | `0.35` | Playback speed multiplier (`1.0` = real-time 50 Hz) |
 | `CONTROL_PORT` | `9017` | Port for the unified control WebSocket server |
-| `VISER_PORT` | `9006` | Port for the viser 3D viewer |
+| `VISER_PORT` | `9021` | Port for the viser 3D viewer |
 
 The compose file mounts `./policies:/workspace/policies:ro` so checkpoint files are available inside the container without copying them into the image.
 
@@ -233,7 +233,7 @@ python legged_gym/scripts/rugiar_driver.py \
     --policy undertrained_dummy:./policies/undertrained_dummy.pt \
     --policy crouch:./policies/crouch.pt \
     --active stable
-# then open http://localhost:9006
+# then open http://localhost:9021
 ```
 
 `--headless` runs a short scripted smoke test instead (no browser needed) — useful for CI or a quick sanity check that everything still imports and steps correctly after a change.
@@ -360,7 +360,7 @@ For *this* fork, adopting full ROS 2 today would mean bolting a colcon workspace
   - **[hardware-pathon-ai/unitree-g1-phase1-locomotion](https://huggingface.co/hardware-pathon-ai/unitree-g1-phase1-locomotion)** — real MIT-licensed `.pt` weights, but only 15/29 DOF active (arms frozen) — action space still doesn't match.
   - **[mujocolab/g1_spinkick_example](https://github.com/mujocolab/g1_spinkick_example)** — real ONNX checkpoint, loadable format-wise, but it's a **full-body** (legs + arms + torso) policy against our **legs-only (12 DOF)** action space — this is a genuine action-space mismatch an adapter can't paper over. Reproducing this trick means extending `G1RoughCfg` to full-body DOF and retraining with trick-specific (motion-imitation) reward shaping in our own pipeline, not loading their checkpoint.
   - **ExBody2 / OmniH2O / HumanPlus / HOVER** — G1-relevant motion-imitation research with public code, but no confirmed public checkpoint release was found (verify each repo directly; this may change).
-- **A reward-curve summary isn't proof a checkpoint actually walks — watch it before trusting it.** Per-iteration reward can trend up while the policy is still falling every second or two in practice; only stepping through it live catches that reliably (a multi-reward-term fine-tune, changing several things in one step, is the easiest way to end up here — change one thing at a time when you can). `python legged_gym/scripts/play.py --task=<task> --load_run=<run> --ckpt=<N> --viewer=viser --viser_port=9006` opens any single checkpoint live in the browser, not just the final one (docs/index.html §14 has the full recipe and a gotcha about `exported/` getting overwritten on every review; `.claude/skills/rugiar/SKILL.md`'s "Training a crouched-but-mobile policy" has a worked recipe for a case that's easy to get subtly wrong). Do this before deleting the `logs/<task>/<run>/` directory it lives in — see below.
+- **A reward-curve summary isn't proof a checkpoint actually walks — watch it before trusting it.** Per-iteration reward can trend up while the policy is still falling every second or two in practice; only stepping through it live catches that reliably (a multi-reward-term fine-tune, changing several things in one step, is the easiest way to end up here — change one thing at a time when you can). `python legged_gym/scripts/play.py --task=<task> --load_run=<run> --ckpt=<N> --viewer=viser --viser_port=9021` opens any single checkpoint live in the browser, not just the final one (docs/index.html §14 has the full recipe and a gotcha about `exported/` getting overwritten on every review; `.claude/skills/rugiar/SKILL.md`'s "Training a crouched-but-mobile policy" has a worked recipe for a case that's easy to get subtly wrong). Do this before deleting the `logs/<task>/<run>/` directory it lives in — see below.
 - **Archive a run's final raw checkpoint before ever deleting its `logs/<task>/<run>/` directory.** The exported inference-only `.pt` in `policies/` isn't a substitute for the raw checkpoint (optimizer + critic state) if you ever want to resume training that run — and once the `logs/` directory is gone, that state is gone with it. Convention: copy anything worth keeping to `./checkpoints/<task>/` (git-tracked, unlike gitignored `logs/`) before any cleanup — see §2 "Train a policy".
 - **`g1`'s survival time plateaus around ~73/1000 episode steps in short curriculum runs, unresolved.** Watch `Mean action noise std` in any job's log first — it should trend down; if it climbs monotonically instead, `entropy_coef` is uncapped and PPO's exploration noise is running away (a real Create Policy field now, not just a CLI flag, so it's easy to lower). But lowering it too far can strand training in a local optimum rather than exploring past whatever causes the fall — if survival time stays flat even as noise drops, that's the likely cause. Cheapest next steps: (1) nudge `entropy_coef` back up slightly (0.003–0.005); (2) read the per-term `Mean episode rew_*` breakdown already in the job logs for what's actually driving early termination, before spending more compute; (3) budget more raw iterations (`G1RoughCfgPPO.runner.max_iterations=10000` is the task's real target).
 

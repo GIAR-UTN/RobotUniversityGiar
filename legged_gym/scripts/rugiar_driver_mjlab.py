@@ -464,7 +464,7 @@ def main():
     parser.add_argument('--headless', action='store_true', default=False,
                         help="no viewer at all — runs a scripted smoke test (switch once, then exit), "
                              "same shape as rugiar_driver.py's --headless")
-    parser.add_argument('--viser_port', type=int, default=9006,
+    parser.add_argument('--viser_port', type=int, default=9021,
                         help="port for mjlab's own viser viewer (the 3D scene, including its native "
                              "reference-motion ghost overlay). Same flag/default as rugiar_driver.py.")
     parser.add_argument('--control_port', type=int, default=None,

@@ -190,6 +190,76 @@ async def set_velocity(vx: float, vy: float, yaw: float, accel: Optional[float] 
     est = max(abs(target_vx-cur_vx), abs(target_vy-cur_vy), abs(target_yaw-cur_yaw))/accel
     return {"mode":"ramped","target":{"vx":target_vx,"vy":target_vy,"yaw":target_yaw},"accel":accel,"time_estimate_s": est}
 
+async def _call(method: str, params: dict) -> dict:
+    await _ensure_connected()
+    return await client.call(method, params)
+
+@mcp.tool()
+async def set_hand_point(hand: str, x: Optional[float] = None, y: float = 0.0, z: Optional[float] = None,
+                         size: Optional[float] = None) -> dict:
+    """Antagonist family (walk_far / walk_point policies): put a hand's target point and leave it
+    fixed in the world, like an object seen by a camera. hand = "left", "right" or "both" (both =
+    one place, the hands 20 cm apart). x ahead, y left, in metres from the robot's centre now;
+    z = height above the floor (omit = the current point height, see set_point_height).
+    Out of reach (blue band) the robot walks there upright; within reach (green) it crouches
+    and points the hand at it. x omitted = take that hand's point away (both = stand still).
+    size = radius (m) of the object there, for a point_volume policy: its fingertips make a ring
+    of that radius round it (0.024-0.06 m trained; omit = the largest)."""
+    logging.info(f"[MCP] set_hand_point {hand} x={x} y={y} z={z}")
+    params = {"hand": hand, "y": y}
+    if x is not None:
+        params["x"] = x
+    if z is not None:
+        params["z"] = z
+    if size is not None:
+        params["size"] = size
+    return await _call("set_hand_point", params)
+
+@mcp.tool()
+async def set_point_height(z: float) -> dict:
+    """Antagonist family: height above the floor (m) of the hands' points from now on, the
+    ones already given included -- what the gamepad's L/R buttons change. walk_point is
+    trained for 0-0.2 m so far."""
+    logging.info(f"[MCP] set_point_height z={z}")
+    return await _call("set_point_height", {"z": z})
+
+@mcp.tool()
+async def set_random_points(on: bool, z_max: Optional[float] = None, near_hands: bool = False) -> dict:
+    """Antagonist family: random points in the transparent cylinder over the ellipse (0..z_max m
+    high), one after the other: each order lasts its settling time (set_order_fit), then the
+    next comes, counted reached if both hands got within 12 cm by then, missed if not.
+    near_hands=True: the baby run's scene -- each point a few cm from its hand, mostly above, 3 s each. The scene the point_volume stage trains on. Watch get_status()
+    walk_target.random for the point, touched/missed counts and times. on=False stops it."""
+    logging.info(f"[MCP] set_random_points on={on} z_max={z_max}")
+    params = {"on": on, "near_hands": near_hands}
+    if z_max is not None:
+        params["z_max"] = z_max
+    return await _call("set_random_points", params)
+
+@mcp.tool()
+async def set_order_fit(a: Optional[float] = None, b: Optional[float] = None, hold: Optional[float] = None) -> dict:
+    """Antagonist family: length of each random-points order = a + b x d0 + hold seconds (d0 =
+    farthest hand to its point when it appears, m). Default 1.34 + 2.29 x d0 + 1.0 (settle_calib
+    fit). Omitted values are kept. Read it back in get_status() walk_target.random.fit."""
+    logging.info(f"[MCP] set_order_fit a={a} b={b} hold={hold}")
+    params = {k: v for k, v in (("a", a), ("b", b), ("hold", hold)) if v is not None}
+    return await _call("set_order_fit", params)
+
+@mcp.tool()
+async def set_sticks(left: list[float], right: list[float]) -> dict:
+    """Antagonist family, joystick-compatible: one stick per hand, each [ahead, left] in -1..1,
+    placed in the banded ellipse around the robot ([0, 0] = released, that hand has no order).
+    Same message the web keyboard and a gamepad send."""
+    logging.info(f"[MCP] set_sticks left={left} right={right}")
+    return await _call("set_sticks", {"left": left, "right": right})
+
+@mcp.tool()
+async def set_stick_zone(zone: str) -> dict:
+    """Antagonist family: the band set_sticks places its points in: "far" (blue, walk there),
+    "reach" (green, point with the hands) or "all"."""
+    logging.info(f"[MCP] set_stick_zone {zone}")
+    return await _call("set_stick_zone", {"zone": zone})
+
 @mcp.tool()
 async def get_camera_frame_base64() -> dict:
     """Grab a single camera frame as a base64 JPEG, cached 100 ms to avoid hammering the stream."""
