@@ -144,7 +144,7 @@ Returns `{"available": False}` on real hardware where simulator ground-truth pos
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `CONTROL_HOST` | `localhost` | Hostname of the ControlServer (the main sim service) |
-| `CONTROL_PORT` | `9013` | Port of the ControlServer |
+| `CONTROL_PORT` | `9017` | Port of the ControlServer (same default as `rugiar drive`; set `9013` for a `--real` session started as in README §real robot) |
 | `CONTROL_TOKEN` | `""` | Authentication token for WebSocket connection |
 | `MCP_TRANSPORT` | `stdio` | Transport type: `stdio`, `streamable-http`, or `sse` |
 | `MCP_PORT` | `9014` | Port for HTTP transports |
