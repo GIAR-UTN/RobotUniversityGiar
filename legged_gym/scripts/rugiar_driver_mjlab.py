@@ -425,6 +425,8 @@ def _command_ranges(adapter) -> Optional[dict]:
     """The trained velocity-command envelope for the web panel's sliders,
     plus a height range when the task has one (Rugiar-G1Edu-Velocity-Height),
     or None for a task without a velocity command (tracking)."""
+    if hasattr(adapter, "command_ranges"):  # walk-target adapter: stick = cursor
+        return adapter.command_ranges()
     if not isinstance(adapter, MjlabVelocityAdapter):
         return None
     term = adapter._term()
@@ -432,6 +434,8 @@ def _command_ranges(adapter) -> Optional[dict]:
     out = {"vx": list(ranges.lin_vel_x), "vy": list(ranges.lin_vel_y), "yaw": list(ranges.ang_vel_z)}
     if hasattr(term, "height_command"):
         out["height"] = list(term.cfg.height_range)
+    if hasattr(term, "grip_command"):
+        out["grip"] = list(term.cfg.grip_range)
     return out
 
 

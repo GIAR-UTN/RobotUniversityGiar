@@ -58,6 +58,25 @@ const panel = $('#panel');
 const footer = $('#footer');
 const connDot = $('#conn-dot');
 const activeLabel = $('#active-label');
+function escapeHtml(v) {
+  return String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+activeLabel.addEventListener('click', async (e) => {
+  const span = e.target.closest('.policy-copy');
+  if (!span) return;
+  const name = span.dataset.name;
+  try {
+    await navigator.clipboard.writeText(name);
+  } catch {
+    // Non-secure context (page opened by LAN IP, not localhost): the
+    // Clipboard API is unavailable there, fall back to a hidden textarea.
+    const ta = document.createElement('textarea');
+    ta.value = name; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+  }
+  policyCopiedAt = performance.now();
+  span.insertAdjacentHTML('afterend', '<span class="copied-flash">copied ✓</span>');
+});
 const policyList = $('#policy-list');
 
 const chkPush = $('#chk-push');
@@ -92,6 +111,22 @@ const heightVal = $('#val-height');
 // and the plain velocity tasks) — the slider row stays hidden and
 // set_command is sent with the original three fields.
 let commandHeight = null;
+// Crouch/stand keys (keymap.json 'height' actions): a tap sets this target
+// to one end of the trained height range and frame() glides commandHeight
+// toward it at HEIGHT_GLIDE_RATE, then it STAYS there (a latch, like a
+// shooter's crouch toggle). null = no glide in progress.
+let heightRange = null;
+let heightTarget = null;
+const HEIGHT_GLIDE_RATE = 0.35; // m/s: 0.72 -> 0.40 m in ~0.9 s
+// Click-to-copy on the active policy name (Status block): when the copy
+// happened, so the ~10 Hz label re-render keeps showing the confirmation.
+let policyCopiedAt = 0;
+// Fifth/sixth channels: [left, right] hand closure (Rugiar-G1Edu-Hands).
+// null on tasks without a grip channel, so set_command never carries it.
+const gripCommandRow = $('#grip-command-row');
+const gripSliders = [$('#grip-left-slider'), $('#grip-right-slider')];
+const gripVals = [$('#val-grip-left'), $('#val-grip-right')];
+let commandGrip = null;
 
 // ---- transition overlay: family switch / fresh local training start ----
 // Both can make viser stall or drop its WS connection for several seconds
@@ -218,6 +253,11 @@ let mouseLookActive = false;
 // coast. Flip off whenever a different client (MCP server, gamepad, a
 // home-made controller) is the one actually driving.
 let localControlEnabled = true;
+// True while the velocity command on the server came from ANOTHER client
+// (agility_pilot.py, the rugiar MCP, a second tab) and this page has not
+// touched it since. The local decel-to-zero coast must not run then: it
+// would ramp that client's command to zero and fight it every frame.
+let commandFromElsewhere = false;
 
 function send(method, params = {}) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -262,8 +302,10 @@ function applyRuntimeConfig(config) {
   // height-capable env publishes a `height` range (see
   // _command_ranges() in rugiar_driver_mjlab.py). Hide the slider row
   // rather than showing a control the server would reject.
-  const heightRange = config.command_ranges?.height || null;
+  heightRange = config.command_ranges?.height || null;
   heightCommandRow.hidden = !heightRange;
+  updateKeyLegend();
+  if (!heightRange) heightTarget = null;
   if (heightRange) {
     heightSlider.min = heightRange[0];
     heightSlider.max = heightRange[1];
@@ -275,6 +317,20 @@ function applyRuntimeConfig(config) {
     }
   } else {
     commandHeight = null;
+  }
+
+  const gripRange = config.command_ranges?.grip || null;
+  gripCommandRow.hidden = !gripRange;
+  if (gripRange) {
+    if (commandGrip == null) commandGrip = [gripRange[0], gripRange[0]];
+    gripSliders.forEach((s, i) => {
+      s.min = gripRange[0];
+      s.max = gripRange[1];
+      if (document.activeElement !== s) s.value = commandGrip[i];
+      gripVals[i].textContent = Number(commandGrip[i]).toFixed(2);
+    });
+  } else {
+    commandGrip = null;
   }
 
   const cameraSection = $('#camera-section');
@@ -328,6 +384,7 @@ function connect() {
     familySwitchInFlight = false;
     refreshTrainingCatalog();
     refreshSystemInfo();
+    refreshKaggleQuota();
     refreshFamilyList();
     if (motionSupported) refreshMotionList();
     // A family/motion switch relaunches the whole server process (see
@@ -544,7 +601,18 @@ function renamePolicyOrder(oldName, newName) {
 // Applies the saved drag order on top of the backend's raw name list —
 // names the user has never seen before (a fresh --policy) land at the end
 // in backend order; names the user deleted just drop out here for free.
-function applyPolicyOrder(rawNames) {
+// Newest first (José, 2026-12-09: "ordena las policies por antigüedad, las más nuevas arriba"):
+// status.policy_created gives each policy's creation time; the saved drag order only breaks ties
+// and places the ones with no known date, after the dated ones.
+function applyPolicyOrder(rawNames, created) {
+  const byDrag = savedPolicyOrder(rawNames);
+  if (!created) return byDrag;
+  const rank = new Map(byDrag.map((n, i) => [n, i]));
+  const t = (n) => (created[n] == null ? -Infinity : created[n]);
+  return [...rawNames].sort((a, b) => (t(b) - t(a)) || (rank.get(a) - rank.get(b)));
+}
+
+function savedPolicyOrder(rawNames) {
   const saved = loadPolicyOrder();
   if (!saved) return rawNames;
   const rawSet = new Set(rawNames);
@@ -588,7 +656,8 @@ function renderPolicyList(names, active) {
     policyList.appendChild(toggle);
   }
 
-  initPolicyDrag();
+  // Ordered by age when the server sends dates: a drag would snap back at the next refresh.
+  if (!latestStatus?.policy_created) initPolicyDrag();
 }
 
 const familyList = $('#family-list');
@@ -773,7 +842,7 @@ function onPolicyReorder() {
   const visibleNames = [...policyList.querySelectorAll('.policy-row')].map((r) => r.dataset.policy);
   const rawNames = latestStatus?.policies || [];
   const visibleSet = new Set(visibleNames);
-  const hiddenNames = applyPolicyOrder(rawNames).filter((n) => !visibleSet.has(n));
+  const hiddenNames = applyPolicyOrder(rawNames, latestStatus?.policy_created).filter((n) => !visibleSet.has(n));
   const names = [...visibleNames, ...hiddenNames];
   savePolicyOrder(names);
   // Re-render (rather than patch in place) so the keycaps painted on each
@@ -785,12 +854,166 @@ function initPolicyDrag() {
   makeSortable(policyList, '.policy-row', ':scope > .drag-handle', onPolicyReorder);
 }
 
+// ---- Factory remote panel ----
+// A drawing of the robot's factory remote (Unitree G1 wireless remote) with
+// what each control does for the ACTIVE policy, from web/remote_profiles.json
+// (by_policy -> by_task -> default). Lets you learn the remote in sim before
+// holding the real one. Drawn from a photo of the real remote (see
+// remoteSvg()).
+let remoteProfiles = null;
+let remoteRenderedKey = null;
+const REMOTE_ORDER = ['left_stick', 'right_stick_x', 'right_stick_y', 'Y', 'X', 'A', 'B',
+  'L1', 'L2', 'R1', 'R2', 'up', 'down', 'left', 'right', 'start', 'select', 'F1', 'F2'];
+const REMOTE_NAMES = {
+  left_stick: 'L stick', right_stick_x: 'R stick ↔', right_stick_y: 'R stick ↕',
+  up: 'D-pad ↑', down: 'D-pad ↓', left: 'D-pad ←', right: 'D-pad →', start: 'START', select: 'SELECT',
+  F2: 'F3',
+};
+
+function remoteSvg() {
+  // Traced from a front photo of the real remote (José, 2026-12-05): a
+  // wide handheld whose middle is a black ribbed tray holding the
+  // button-combo sticker. Left grip: stick on top, D-pad below it, SELECT
+  // and F1 under the D-pad, PG/ST LEDs. Right grip: stick on top, X/Y/A/B
+  // diamond below it, BT/DL LEDs, F3 and START. L1/L2 and R1/R2 sit on the
+  // top edge (drawn peeking above it). The SDK names the F3 key's bit F2
+  // (deploy_real/common/remote_controller.py), so its control id stays F2.
+  const key = (id, cx, cy, w, h, text) =>
+    `<g data-ctl="${id}"><rect class="ctl" x="${cx - w / 2}" y="${cy - h / 2}" width="${w}" height="${h}" rx="${Math.min(w, h) / 2.6}"/><text class="ctl-text" x="${cx}" y="${cy}">${text}</text><title></title></g>`;
+  const face = (id, cx, cy) =>
+    `<g data-ctl="${id}"><circle class="ctl" cx="${cx}" cy="${cy}" r="10"/><text class="ctl-text face" x="${cx}" y="${cy}">${id}</text><title></title></g>`;
+  const pill = (id, cx, cy, label) =>
+    `<g data-ctl="${id}"><rect class="ctl" x="${cx - 12}" y="${cy - 5.5}" width="24" height="11" rx="5.5"/><title></title></g>
+     <text class="remote-print" x="${cx}" y="${cy + 15}">${label}</text>`;
+  const shoulder = (id, x, y, w, text) =>
+    `<g data-ctl="${id}"><rect class="ctl" x="${x}" y="${y}" width="${w}" height="13" rx="5"/><text class="ctl-text" x="${x + w / 2}" y="${y + 6.5}">${text}</text><title></title></g>`;
+  const stick = (cx, cy, idX, idY) => `
+    <circle cx="${cx}" cy="${cy}" r="25" fill="#262c31" stroke="#15191c"/>
+    <circle cx="${cx}" cy="${cy}" r="21" fill="#1c2125"/>
+    <g data-ctl="${idX}"><line class="axis" x1="${cx - 19}" y1="${cy}" x2="${cx + 19}" y2="${cy}"/><title></title></g>
+    <g data-ctl="${idY}"><line class="axis" x1="${cx}" y1="${cy - 19}" x2="${cx}" y2="${cy + 19}"/><title></title></g>
+    <circle cx="${cx}" cy="${cy}" r="8" fill="#0f1215" stroke="#3a434b" stroke-dasharray="1.5 1.2" pointer-events="none"/>
+    <circle cx="${cx}" cy="${cy}" r="3" fill="#2a3138" pointer-events="none"/>`;
+  const led = (x, y, label, left) =>
+    `<rect x="${x}" y="${y - 1}" width="8" height="2" rx="1" fill="#8fb6cc" opacity=".7"/>
+     <text class="remote-print small" x="${left ? x - 4 : x + 12}" y="${y}" text-anchor="${left ? 'end' : 'start'}">${label}</text>`;
+  const sticker = [0, 1, 2, 3, 4, 5, 6, 7].map((i) =>
+    `<line x1="138" y1="${62 + i * 9}" x2="${194 - (i % 3) * 8}" y2="${62 + i * 9}" stroke="#7c858d" stroke-width="1.6"/>
+     <line x1="${206}" y1="${62 + i * 9}" x2="${260 - (i % 2) * 10}" y2="${62 + i * 9}" stroke="#7c858d" stroke-width="1.6"/>`).join('');
+  const ribs = Array.from({ length: 12 }, (_, i) =>
+    `<line x1="${119 + i * 1.1}" y1="34" x2="${119 + i * 1.1}" y2="150" stroke="#2a2f33" stroke-width=".6"/>
+     <line x1="${269 + i * 1.1}" y1="34" x2="${269 + i * 1.1}" y2="150" stroke="#2a2f33" stroke-width=".6"/>`).join('');
+  return `<svg viewBox="0 0 400 210" role="img" aria-label="Unitree G1 remote">
+    <defs>
+      <linearGradient id="remote-shell-grad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#5d656c"/><stop offset=".6" stop-color="#4b5359"/><stop offset="1" stop-color="#3b4248"/>
+      </linearGradient>
+      <marker id="remote-arrow" viewBox="0 0 6 6" refX="3" refY="3" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+        <path d="M0,0 L6,3 L0,6 z" fill="currentColor"/></marker>
+    </defs>
+    ${shoulder('L2', 30, 2, 58, 'L2')}${shoulder('L1', 40, 13, 58, 'L1')}
+    ${shoulder('R2', 312, 2, 58, 'R2')}${shoulder('R1', 302, 13, 58, 'R1')}
+    <path class="shell" d="M52,24 H348 C378,24 392,40 392,74 V150 C392,190 376,206 348,206 C322,206 308,190 294,172 C286,163 278,160 266,160 H134 C122,160 114,163 106,172 C92,190 78,206 52,206 C24,206 8,190 8,150 V74 C8,40 22,24 52,24 Z"/>
+    <rect x="114" y="30" width="172" height="124" rx="5" fill="#141719" stroke="#0b0d0e"/>
+    ${ribs}
+    <rect x="132" y="46" width="136" height="90" rx="2" fill="#0a0c0d" stroke="#8a939a" stroke-width=".8"/>
+    <line x1="200" y1="50" x2="200" y2="132" stroke="#8a939a" stroke-width=".6"/>
+    <rect x="138" y="51" width="40" height="3" fill="#c9d0d6"/><rect x="206" y="51" width="44" height="3" fill="#c9d0d6"/>
+    ${sticker}
+    <g fill="#9aa3aa">${[0, 1, 2, 3].map((i) => `<circle cx="${170 + i * 7}" cy="168" r="1.2"/>`).join('')}</g>
+    <rect x="200" y="164" width="16" height="7" rx="3" fill="#b8473f" stroke="#5e1e1a"/>
+    ${stick(58, 64, 'left_stick', 'left_stick')}
+    ${stick(342, 72, 'right_stick_x', 'right_stick_y')}
+    ${key('up', 78, 104, 15, 13, '▲')}${key('down', 78, 136, 15, 13, '▼')}${key('left', 61, 120, 15, 13, '◀')}${key('right', 95, 120, 15, 13, '▶')}
+    ${led(106, 144, 'PG', true)}${led(106, 152, 'ST', true)}
+    ${pill('select', 46, 160, 'SELECT')}${pill('F1', 82, 166, 'F1')}
+    ${face('Y', 330, 112)}${face('X', 311, 128)}${face('B', 349, 128)}${face('A', 330, 144)}
+    ${led(286, 146, 'BT', false)}${led(286, 154, 'DL', false)}
+    ${pill('F2', 318, 170, 'F3')}${pill('start', 354, 176, 'START')}
+  </svg>`;
+}
+
+function resolveRemoteProfile(status) {
+  if (!remoteProfiles) return null;
+  const id = remoteProfiles.by_policy?.[status.active]
+    || remoteProfiles.by_task?.[status.current_task] || remoteProfiles.default;
+  const prof = remoteProfiles.profiles?.[id];
+  return prof ? { id, ...prof } : null;
+}
+
+function remoteHighlight(ctl, on) {
+  document.querySelectorAll(`#remote-pad [data-ctl="${ctl}"] .ctl, #remote-pad [data-ctl="${ctl}"] .axis`)
+    .forEach((el) => el.classList.toggle('hot', on));
+  document.querySelectorAll(`#remote-legend li[data-ctl="${ctl}"]`).forEach((el) => el.classList.toggle('hot', on));
+}
+
+function renderRemotePanel(status) {
+  const pad = document.getElementById('remote-pad');
+  if (!pad || !remoteProfiles || !status) return;
+  const key = `${status.current_task}|${status.active}`;
+  if (key === remoteRenderedKey) return;
+  remoteRenderedKey = key;
+  const prof = resolveRemoteProfile(status);
+  if (!pad.firstChild) {
+    pad.innerHTML = remoteSvg();
+    pad.querySelectorAll('[data-ctl]').forEach((g) => {
+      g.addEventListener('mouseenter', () => remoteHighlight(g.dataset.ctl, true));
+      g.addEventListener('mouseleave', () => remoteHighlight(g.dataset.ctl, false));
+    });
+  }
+  const title = document.getElementById('remote-title');
+  const real = document.getElementById('remote-real');
+  const legend = document.getElementById('remote-legend');
+  if (!prof) { title.textContent = 'No remote mapping for this policy.'; real.textContent = ''; legend.innerHTML = ''; return; }
+  title.textContent = prof.title || prof.id;
+  const realText = { wired: 'on the robot', planned: 'planned', sim_only: 'sim only' }[prof.real] || prof.real;
+  real.innerHTML = `<span class="badge ${escapeHtml(prof.real)}">${escapeHtml(realText)}</span>`
+    + escapeHtml(prof.real === 'wired' ? `Runner: ${prof.runner || 'deploy_real/'}` : (prof.real_note || ''));
+  const controls = { ...prof.controls };
+  const runner = (prof.real === 'wired' || prof.real === 'planned') ? (remoteProfiles.runner || {}) : {};
+  for (const [k, v] of Object.entries(runner)) if (!controls[k]) controls[k] = { ...v, runner: true };
+  // Reset every control, then light the mapped ones.
+  pad.querySelectorAll('[data-ctl]').forEach((g) => {
+    const c = controls[g.dataset.ctl];
+    g.querySelectorAll('.ctl, .axis').forEach((el) => {
+      el.classList.toggle('on', !!c && !c.danger);
+      el.classList.toggle('danger', !!c && !!c.danger);
+    });
+    const t = g.querySelector('title');
+    if (t) t.textContent = c ? `${REMOTE_NAMES[g.dataset.ctl] || g.dataset.ctl}: ${c.label} — ${c.detail}${c.keys ? ` (keyboard: ${c.keys})` : ''}` : `${REMOTE_NAMES[g.dataset.ctl] || g.dataset.ctl}: unused by this policy`;
+  });
+  legend.innerHTML = '';
+  for (const id of REMOTE_ORDER) {
+    const c = controls[id];
+    if (!c) continue;
+    const li = document.createElement('li');
+    li.dataset.ctl = id;
+    if (c.danger) li.classList.add('danger');
+    if (c.runner) li.classList.add('runner');
+    li.title = c.detail || '';
+    li.innerHTML = `<span class="rl-ctl">${escapeHtml(REMOTE_NAMES[id] || id)}</span>`
+      + `<span class="rl-label">${escapeHtml(c.label)}</span>`
+      + (c.keys ? `<span class="rl-keys">${escapeHtml(c.keys)}</span>` : '');
+    li.addEventListener('mouseenter', () => remoteHighlight(id, true));
+    li.addEventListener('mouseleave', () => remoteHighlight(id, false));
+    legend.appendChild(li);
+  }
+  if (!legend.children.length) legend.innerHTML = '<li>The sticks and buttons do nothing with this policy.</li>';
+}
+
+fetch('/remote_profiles.json').then((r) => r.json()).then((j) => {
+  remoteProfiles = j;
+  if (latestStatus) renderRemotePanel(latestStatus);
+}).catch((e) => console.warn('remote_profiles.json unavailable:', e.message));
+
 function applyStatus(status) {
   // Captured before latestStatus is overwritten below — used just after to
   // detect an active-policy change from ANY source (row click, keyboard
   // shortcut, another connected client) and follow it in the info dock.
   const previousActive = latestStatus?.active;
   latestStatus = status;
+  ingestLiveRewards(status);
+  renderRemotePanel(status);
 
   // Restore the last policy used on THIS family (if any) the first time we
   // see its status in this page load, then keep remembering whatever ends
@@ -814,8 +1037,13 @@ function applyStatus(status) {
   // policyButtonRow's `.active` class), but repeating it here removes any
   // doubt during/after a family switch or a fresh page load, when the
   // Policies list may take a moment to paint or be scrolled out of view.
-  let text = `${color} ${status.current_task ?? '—'}`;
-  if (status.active) text += ` · ${status.active}`;
+  let text = `${color} ${escapeHtml(status.current_task ?? '—')}`;
+  if (status.active) {
+    // Click to copy: policy names are long and hard to spell, and they are
+    // what you paste into a chat/issue to say "start from this one".
+    text += ` · <span class="policy-copy" data-name="${escapeHtml(status.active)}" title="Click to copy the policy name">${escapeHtml(status.active)}</span>`;
+    if (performance.now() - policyCopiedAt < 1500) text += '<span class="copied-flash">copied ✓</span>';
+  }
   if (status.paused) text += ' (paused)';
   activeLabel.innerHTML = `<span id="conn-dot" class="${connDot.className}"></span>${text}`;
 
@@ -828,7 +1056,7 @@ function applyStatus(status) {
   const namesKey = rawNames.join(' ') + ' ' + status.active;
   if (namesKey !== renderedPolicyNames) {
     renderedPolicyNames = namesKey;
-    renderPolicyList(applyPolicyOrder(rawNames), status.active);
+    renderPolicyList(applyPolicyOrder(rawNames, status.policy_created), status.active);
   }
 
   // Keep the info dock following the active policy: if it's open and was
@@ -907,6 +1135,7 @@ function applyStatus(status) {
   commandSupported = 'command' in status;
   commandSection.hidden = !commandSupported;
   stimuliSection.hidden = !('random_events' in status);
+  applyTwoSticks(status);
 
   // Same "absent/false means unsupported" convention as command/
   // random_events above, but read from status.capabilities (adapter-
@@ -945,8 +1174,11 @@ function applyStatus(status) {
   // intentionally immediate (no damping) — direct drag and server echo
   // must both feel 1:1, with no added lag; only accel/decel get smoothing.
   const activelyDriving = localControlEnabled &&
-    (draggingCommand || heldMoveKeys.size > 0 || mouseLookActive || (!auto && !isSettled()));
+    (draggingCommand || heldMoveKeys.size > 0 || mouseLookActive || (!auto && !isSettled() && !commandFromElsewhere));
   if (status.command && !activelyDriving) {
+    if (status.command.vx !== cruiseVx || status.command.vy !== cruiseVy || status.command.yaw !== cruiseYaw) {
+      commandFromElsewhere = true;
+    }
     cruiseVx = status.command.vx;
     cruiseVy = status.command.vy;
     cruiseYaw = status.command.yaw;
@@ -957,9 +1189,17 @@ function applyStatus(status) {
         heightVal.textContent = commandHeight.toFixed(2);
       }
     }
+    if (status.command.grip != null) {
+      commandGrip = status.command.grip.slice();
+      gripSliders.forEach((s, i) => {
+        if (document.activeElement !== s) s.value = commandGrip[i];
+        gripVals[i].textContent = Number(commandGrip[i]).toFixed(2);
+      });
+    }
     updateCommandUI();
   }
 
+  followWatchedRun(status.training_jobs || []);
   renderTrainingJobs(status.training_jobs || []);
   renderTelemetry(status.telemetry);
   onRaceTelemetry();
@@ -2009,6 +2249,7 @@ speedLimitSlider.addEventListener('change', () => {
 // sends the new command once, mirroring the speed-limit slider's throttle.
 heightSlider.addEventListener('input', () => {
   if (commandHeight == null) return;
+  heightTarget = null; // the slider overrides a crouch/stand glide
   commandHeight = Number(heightSlider.value);
   heightVal.textContent = commandHeight.toFixed(2);
 });
@@ -2017,6 +2258,20 @@ heightSlider.addEventListener('change', () => {
   commandHeight = Number(heightSlider.value);
   heightVal.textContent = commandHeight.toFixed(2);
   sendCruiseCommand();
+});
+
+// ---- grip command (Command panel, Rugiar-G1Edu-Hands) ----
+gripSliders.forEach((s, i) => {
+  s.addEventListener('input', () => {
+    if (commandGrip == null) return;
+    commandGrip[i] = Number(s.value);
+    gripVals[i].textContent = commandGrip[i].toFixed(2);
+  });
+  s.addEventListener('change', () => {
+    if (commandGrip == null) return;
+    commandGrip[i] = Number(s.value);
+    sendCruiseCommand();
+  });
 });
 
 // ---- stimuli: random events + manual velocity command ----
@@ -2038,6 +2293,7 @@ function sendCruiseCommand() {
   // Only include height when this task has a height channel; older
   // servers/adapters would reject an unexpected parameter.
   if (commandHeight != null) params.height = commandHeight;
+  if (commandGrip != null) params.grip = commandGrip;
   send('set_command', params);
 }
 
@@ -2085,6 +2341,242 @@ function smoothAxis(current, dir, range, dt, decelRate) {
   return dir > 0 ? Math.min(snapped, hi) : Math.max(snapped, lo);
 }
 
+// ---- two sticks, one per hand (antagonist family) ----
+// Tasks whose status carries walk_target.hands are driven by two points, one
+// per hand, not by a velocity. Same keys, other meaning: keymap.json's
+// `stick: [hand, axis, sign]` replaces `action` while twoSticks is on. The
+// server turns stick into point (ControlService.set_sticks -> reach_zones.py);
+// the map here only draws what status() reports.
+let twoSticks = false;
+let sticks = [[0, 0], [0, 0]]; // [left, right] hand, each [ahead, left] -1..1
+let sticksDirty = false;
+let sticksSentT = 0;
+let padWasOn = false;
+let figureDrawn = false;
+const HANDS = ['left', 'right'];
+
+// Keys that act while held (the rest act on a tap).
+function isHeldBinding(b) { return twoSticks ? !!b?.stick : b?.action === 'move'; }
+
+function updateKeyLegend() {
+  document.querySelectorAll('.height-key').forEach((el) => {
+    el.hidden = twoSticks ? !el.matches('.keycap, .kbd-row') : !heightRange;
+  });
+  const legend = (id, label, caption) => {
+    const el = $(id);
+    const cap = el.querySelector('.kbd-caption');
+    el._html ??= [el.dataset.label, cap.innerHTML]; // the velocity families' own text
+    el.dataset.label = twoSticks ? label : el._html[0];
+    if (twoSticks) cap.textContent = caption;
+    else if (cap.innerHTML !== el._html[1]) cap.innerHTML = el._html[1];
+  };
+  legend('#kbd-left', 'Left hand', 'hold: the magenta point goes that way');
+  legend('#kbd-right', 'Right hand', 'hold: the orange point goes that way');
+}
+
+function releaseSticks() {
+  sticks = [[0, 0], [0, 0]];
+  sticksDirty = false;
+  if (twoSticks) send('set_sticks', { left: sticks[0], right: sticks[1] });
+}
+
+// Height of the hands' points (José, 2026-12-09): L1 lowers, R1 raises, like the
+// robot's remote; Q / E on the keyboard. The server keeps it (walk_target.point_z).
+const POINT_Z_STEP = 0.05;
+function nudgePointHeight(sign) {
+  if (!localControlEnabled) return;
+  const z = latestStatus?.walk_target?.point_z ?? 0.1;
+  send('set_point_height', { z: Math.max(0, Math.round((z + sign * POINT_Z_STEP) * 100) / 100) });
+}
+
+// A gamepad (browser Gamepad API, standard mapping): left stick = left hand, right
+// stick = right hand, L1 (button 4) / R1 (button 5) = the points' height.
+const PAD_DEAD = 0.15;
+let padButtons = [];
+function gamepadSticks() {
+  const pad = [...(navigator.getGamepads?.() ?? [])].find((g) => g && g.connected);
+  if (!pad) return null;
+  const pressed = pad.buttons.map((b) => b.pressed);
+  if (pressed[4] && !padButtons[4]) nudgePointHeight(-1);
+  if (pressed[5] && !padButtons[5]) nudgePointHeight(1);
+  padButtons = pressed;
+  const ax = (i) => (Math.abs(pad.axes[i] ?? 0) < PAD_DEAD ? 0 : pad.axes[i]);
+  const s = [[-ax(1), -ax(0)], [-ax(3), -ax(2)]]; // up = ahead, left = left
+  return s.some((h) => h[0] || h[1]) ? s : null;
+}
+
+function sticksFrame(now, dt) {
+  if (!localControlEnabled) return;
+  const want = [[0, 0], [0, 0]];
+  for (const key of heldMoveKeys) {
+    const s = keymap[key]?.stick;
+    if (s) want[s[0]][s[1]] += s[2];
+  }
+  const pad = gamepadSticks();
+  if (pad) {
+    // The stick's own position, no smoothing on top of the thumb.
+    if (pad.some((h, i) => h.some((v, a) => v !== sticks[i][a]))) { sticks = pad; sticksDirty = true; }
+    if (sticksDirty && now - sticksSentT >= 50) {
+      send('set_sticks', { left: sticks[0], right: sticks[1] });
+      sticksDirty = false;
+      sticksSentT = now;
+    }
+    padWasOn = true;
+    return;
+  }
+  if (padWasOn) { padWasOn = false; want.forEach((h, i) => { sticks[i] = [0, 0]; }); sticksDirty = true; }
+  for (const h of [0, 1]) {
+    for (const a of [0, 1]) {
+      const rate = want[h][a] === 0 ? DECEL_RATE * 2 : ACCEL_RATE;
+      let v = want[h][a] + (sticks[h][a] - want[h][a]) * Math.exp(-rate * dt);
+      if (Math.abs(v - want[h][a]) < 0.02) v = want[h][a];
+      if (v !== sticks[h][a]) { sticks[h][a] = v; sticksDirty = true; }
+    }
+  }
+  if (sticksDirty && now - sticksSentT >= 50) {
+    send('set_sticks', { left: sticks[0], right: sticks[1] });
+    sticksDirty = false;
+    sticksSentT = now;
+  }
+}
+
+function applyTwoSticks(status) {
+  const wt = status.walk_target;
+  const on = !!wt?.hands;
+  if (on !== twoSticks) {
+    twoSticks = on;
+    heldMoveKeys.clear();
+    $('#two-sticks').hidden = !on;
+    updateKeyLegend();
+  }
+  if (!on) return;
+  // Map: ahead is up, left is left, 100 units = 1 m.
+  const f = wt.figure;
+  if (!figureDrawn) {
+    figureDrawn = true;
+    const bands = [[f.outer, '#3b7bff'], [1, '#4dcc73'], [f.inner, '#d94d4d']];
+    $('#sticks-bands').replaceChildren(...bands.map(([lv, fill]) => svgEl('ellipse', {
+      rx: f.reach[1] * lv * 100, ry: f.reach[0] * lv * 100, fill, 'fill-opacity': 0.45, stroke: fill,
+    })));
+    const size = (lv) => `${Math.round(f.reach[0] * lv * 100)} × ${Math.round(f.reach[1] * lv * 100)} cm`;
+    $('#figure-sizes').textContent = `From the robot's centre, ahead × sideways. Red (torso): up to ${size(f.inner)}. `
+      + `Green (hands reach): up to ${size(1)}. Blue, far (lejano): the robot goes there, faster the farther out, up to ${size(f.outer)}.`;
+  }
+  if (wt.point_z != null) $('#sticks-z').textContent = `${Math.round(wt.point_z * 100)} cm`;
+  drawIso(wt);
+  const zoneInput = $(`#stick-zone input[value="${wt.stick_zone}"]`);
+  if (zoneInput && Date.now() - zonePickedT > 1000) zoneInput.checked = true; // another client may have changed it
+  // walk_v0/v1 do not turn (turn_deg is null for the others).
+  const t = wt.turn_deg;
+  $('#sticks-turn').textContent = t == null ? 'this policy does not turn'
+    : t === 0 ? 'none' : `${Math.abs(t)}° to the ${t > 0 ? 'left' : 'right'}`;
+  const zones = { far: 'far (lejano)', reach: 'within reach', torso: 'torso' };
+  wt.hands.forEach((p, h) => {
+    const dot = $(`.sticks-dot.${HANDS[h]}`);
+    const line = $(`.sticks-line.${HANDS[h]}`);
+    dot.style.display = line.style.display = p ? '' : 'none';
+    $(`#sticks-${HANDS[h]}`).textContent = p ? `${p.x.toFixed(2)}, ${p.y.toFixed(2)} m · ${zones[p.zone]}`
+      + (p.size_m ? ` · ball ${Math.round(p.size_m * 200)} cm` : '') + ` · hand at ${Math.round(p.palm_m * 100)} cm` : 'released';
+    if (!p) return;
+    dot.setAttribute('cx', -p.y * 100); dot.setAttribute('cy', -p.x * 100);
+    dot.setAttribute('r', p.size_m ? Math.max(3, p.size_m * 100) : 5); // the same for both hands; the left is a ring
+    dot.classList.toggle('ring', h === 0);
+    line.setAttribute('x2', -p.y * 100); line.setAttribute('y2', -p.x * 100);
+    line.classList.toggle('far', p.magnitude > 0);
+  });
+}
+
+// The figure as a cylinder of points (José, 2026-12-09), seen from behind and above:
+// the bands on the floor, a transparent wall up to the cylinder's height, each hand's
+// point at its height on a stem from its shadow. Ahead is up, left is left.
+const ISO_S = 60, ISO_FLAT = 0.45, ISO_UP = 0.8; // px per m, floor squash, height scale
+let isoHeightDrawn = null;
+const iso = (x, y, z = 0) => [-y * ISO_S, -x * ISO_S * ISO_FLAT - z * ISO_S * ISO_UP];
+function drawIso(wt) {
+  const f = wt.figure;
+  const zTop = wt.random?.z_max ?? (Number($('#random-zmax').value) || 1.0);
+  if (isoHeightDrawn !== zTop) {
+    isoHeightDrawn = zTop;
+    const bands = [[f.outer, '#3b7bff'], [1, '#4dcc73'], [f.inner, '#d94d4d']];
+    $('#iso-floor').replaceChildren(...bands.map(([lv, fill]) => svgEl('ellipse', {
+      rx: f.reach[1] * lv * ISO_S, ry: f.reach[0] * lv * ISO_S * ISO_FLAT, fill, 'fill-opacity': 0.4, stroke: fill,
+    })));
+    const rx = f.reach[1] * f.outer * ISO_S, ry = f.reach[0] * f.outer * ISO_S * ISO_FLAT, top = -zTop * ISO_S * ISO_UP;
+    $('#iso-walls').replaceChildren(
+      svgEl('path', { class: 'iso-wall', d: `M${-rx} 0 A${rx} ${ry} 0 0 0 ${rx} 0 L${rx} ${top} A${rx} ${ry} 0 0 1 ${-rx} ${top} Z` }),
+      svgEl('ellipse', { class: 'iso-wall', cy: top, rx, ry }),
+      svgEl('text', { x: rx + 2, y: top + 3, 'font-size': 7, fill: 'currentColor' }, `${zTop.toFixed(1)} m`),
+    );
+    $('#iso-body').setAttribute('y2', -1.1 * ISO_S * ISO_UP);
+  }
+  const pts = [];
+  wt.hands.forEach((p, h) => {
+    if (!p) return;
+    const [fx, fy] = iso(p.x, p.y), [px, py] = iso(p.x, p.y, p.z ?? 0);
+    pts.push(svgEl('ellipse', { class: 'iso-shadow', cx: fx, cy: fy, rx: 3, ry: 1.4 }),
+      svgEl('line', { class: `iso-stem ${HANDS[h]}`, x1: fx, y1: fy, x2: px, y2: py }),
+      // the ball's own size where it has one (point_volume), the same for both hands otherwise;
+      // the left one is a ring so both show on the same spot
+      svgEl('circle', { class: `iso-dot ${HANDS[h]}${h === 0 ? ' ring' : ''}`, cx: px, cy: py,
+        r: p.size_m ? Math.max(2, p.size_m * ISO_S) : 3.5 }));
+  });
+  $('#iso-points').replaceChildren(...pts);
+  const r = wt.random;
+  $('#random-points').checked = !!r;
+  if (r && document.activeElement !== $('#random-near')) $('#random-near').checked = !!r.near_hands;
+  $('#random-info').textContent = r
+    ? `point ${r.n} (${r.zone === 'far' ? 'blue' : 'green'}, ${Math.round(r.point[2] * 100)} cm high): `
+      + (r.reached_s != null ? `reached in ${r.reached_s} s` : `${r.elapsed_s} s, nearest ${Math.round((r.best_m ?? 0) * 100)} cm`)
+      + ` · reached ${r.touched}, missed ${r.missed}` + (r.mean_time_s != null ? `, ${r.mean_time_s} s on average` : '')
+      + ` (within ${Math.round(r.touch_m * 100)} cm; this order ${r.order_s} s for ${r.d0} m)`
+    : '';
+  if (r?.fit) {  // show the server's fit, except in a field being edited
+    for (const k of ['a', 'b', 'hold']) {
+      const el = $(`#order-${k}`);
+      if (document.activeElement !== el) el.value = r.fit[k];
+    }
+  }
+}
+$('#random-points').addEventListener('change', (ev) => {
+  if (localControlEnabled) send('set_random_points', { on: ev.target.checked, z_max: Number($('#random-zmax').value), near_hands: $('#random-near').checked });
+  ev.target.blur();
+});
+for (const k of ['a', 'b', 'hold']) {
+  $(`#order-${k}`).addEventListener('change', (ev) => {
+    const v = Number(ev.target.value);
+    if (localControlEnabled && Number.isFinite(v)) send('set_order_fit', { [k]: v });
+  });
+}
+$('#random-near').addEventListener('change', (ev) => {
+  if (localControlEnabled && $('#random-points').checked) send('set_random_points', { on: true, z_max: Number($('#random-zmax').value), near_hands: ev.target.checked });
+  ev.target.blur();
+});
+$('#random-zmax').addEventListener('change', () => {
+  isoHeightDrawn = null;
+  if (localControlEnabled && $('#random-points').checked) send('set_random_points', { on: true, z_max: Number($('#random-zmax').value), near_hands: $('#random-near').checked });
+});
+
+let zonePickedT = 0;
+$('#stick-zone').addEventListener('change', (ev) => {
+  zonePickedT = Date.now();
+  if (localControlEnabled) send('set_stick_zone', { zone: ev.target.value });
+  ev.target.blur(); // the arrow keys are the right hand's stick, not the radio's
+});
+
+// A click leaves a point fixed in the world (the keys hold one around the robot).
+function mapPoint(ev, hand) {
+  ev.preventDefault();
+  if (!twoSticks || !localControlEnabled) return;
+  const svg = $('#sticks-map');
+  const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  send('set_hand_point', { hand, x: -p.y / 100, y: -p.x / 100 });
+}
+$('#sticks-map').addEventListener('click', (ev) => mapPoint(ev, ev.shiftKey ? 'left' : 'both'));
+$('#sticks-map').addEventListener('contextmenu', (ev) => mapPoint(ev, 'right'));
+$('#sticks-clear').addEventListener('click', () => {
+  if (localControlEnabled) send('set_hand_point', { hand: 'both' });
+});
+
 function isSettled() {
   return Math.abs(cruiseVx) < 1e-3 && Math.abs(cruiseVy) < 1e-3 && Math.abs(cruiseYaw) < 1e-3;
 }
@@ -2099,7 +2591,10 @@ function frame(now) {
   // with local accel/decel. Same when local control is switched off: skip
   // the whole held-key/decel-coast loop so this page never sends its own
   // set_command while another client is driving.
-  if (localControlEnabled && latestStatus?.random_events?.auto_commands !== true) {
+  if (heldMoveKeys.size > 0 || draggingCommand || mouseLookActive) commandFromElsewhere = false;
+  if (twoSticks) {
+    sticksFrame(now, dt);
+  } else if (localControlEnabled && latestStatus?.random_events?.auto_commands !== true && !commandFromElsewhere) {
     const dvx = heldDirection('vx');
     const dvy = heldDirection('vy');
     const dyaw = heldDirection('yaw');
@@ -2130,6 +2625,18 @@ function frame(now) {
     // back to the real held command instead of leaving it to drift for up
     // to a full resampling interval.
     if (heldMoveKeys.size > 0) cmdDirty = true;
+
+    if (heightTarget != null && commandHeight != null) {
+      const step = HEIGHT_GLIDE_RATE * dt;
+      const diff = heightTarget - commandHeight;
+      commandHeight = Math.abs(diff) <= step ? heightTarget : commandHeight + Math.sign(diff) * step;
+      if (commandHeight === heightTarget) heightTarget = null; // arrived: it stays here
+      if (document.activeElement !== heightSlider) {
+        heightSlider.value = commandHeight;
+        heightVal.textContent = commandHeight.toFixed(2);
+      }
+      cmdDirty = true;
+    }
   }
   // Visuals stay fluid every frame; actual WS sends stay throttled to ~10Hz
   // (matching the previous fixed-interval cadence) so we don't flood the
@@ -2165,6 +2672,7 @@ chkLocalControl.addEventListener('change', () => {
     // stuck active — frame()/applyStatus() already stop reading these once
     // localControlEnabled is false, this just clears the visible state too.
     heldMoveKeys.clear();
+    releaseSticks();
     draggingCommand = false;
     mouseLookActive = false;
     lookPad.classList.remove('active');
@@ -2337,6 +2845,7 @@ window.addEventListener('blur', () => {
       draggingCommand = false;
       heldMoveKeys.forEach((key) => setKeycapActive(key, false));
       heldMoveKeys.clear();
+      if (twoSticks) { releaseSticks(); return; }
       cruiseVx = 0;
       cruiseVy = 0;
       cruiseYaw = 0;
@@ -2344,6 +2853,14 @@ window.addEventListener('blur', () => {
     }
   }, 0);
 });
+
+// Crouch (sign -1) / stand (sign +1): latch the target to that end of the
+// trained height range; frame() glides there and the height then stays.
+function startHeightGlide(sign) {
+  if (!heightRange || commandHeight == null) return;
+  if (!localControlEnabled || raceControlsLocked()) return;
+  heightTarget = sign > 0 ? heightRange[1] : heightRange[0];
+}
 
 // Shared by real keydown/keyup and keycap click/pointer handlers, so the
 // action-dispatch logic exists in exactly one place.
@@ -2354,8 +2871,24 @@ function dispatchKeyAction(key) {
   if (policyName) { send('request_switch', { name: policyName }); return; }
   const binding = keymap[key];
   if (!binding) return;
-  if (binding.action === 'pause_toggle') send(latestStatus?.paused ? 'resume' : 'pause');
+  if (binding.action === 'height') startHeightGlide(binding.sign);
+  else if (binding.action === 'pause_toggle') send(latestStatus?.paused ? 'resume' : 'pause');
   else if (binding.action === 'restart') $('#btn-restart').click();
+  else if (twoSticks && binding.point_z) nudgePointHeight(binding.point_z);
+  else if (binding.action === 'grip') setHandGrip(binding.hand, binding.sign);
+}
+
+// Q/Z and E/C (web/keymap.json): the remote's L1/L2 and R1/R2 on the hands
+// task -- a tap opens (sign -1) or closes (sign +1) one hand fully and it
+// stays there, like the shoulder buttons. hand 0 = left, 1 = right.
+function setHandGrip(hand, sign) {
+  if (commandGrip == null) return;  // task without a grip channel
+  if (!localControlEnabled || raceControlsLocked()) return;
+  const s = gripSliders[hand];
+  commandGrip[hand] = Number(sign > 0 ? s.max : s.min);
+  s.value = commandGrip[hand];
+  gripVals[hand].textContent = commandGrip[hand].toFixed(2);
+  sendCruiseCommand();
 }
 
 function setKeycapActive(key, active) {
@@ -2390,7 +2923,7 @@ document.addEventListener('keydown', (e) => {
   const binding = keymap[e.key];
   if (!binding && !policyByKey[e.key]) return;
   e.preventDefault();
-  if (binding?.action === 'move') {
+  if (isHeldBinding(binding)) {
     // Checked BEFORE setKeycapActive() below — lighting up a keycap for an
     // input that's about to be silently dropped reads as "this is working"
     // when it isn't (reported live as controls looking enabled before GO).
@@ -2398,7 +2931,7 @@ document.addEventListener('keydown', (e) => {
     setKeycapActive(e.key, true);
     if (heldMoveKeys.has(e.key)) return; // ignore OS key-repeat, already engaged
     heldMoveKeys.add(e.key);
-    engageManualIfNeeded();
+    if (!twoSticks) engageManualIfNeeded();
     // No immediate rampTick() call here — the rAF loop (frame()) picks up a
     // newly-held key within ~16ms on its own, so a manual kick isn't needed.
   } else {
@@ -2411,7 +2944,7 @@ document.addEventListener('keyup', (e) => {
   if (isTypingTarget(e)) return;
   setKeycapActive(e.key, false);
   const binding = keymap[e.key];
-  if (!binding || binding.action !== 'move') return;
+  if (!isHeldBinding(binding)) return;
   // No explicit decel kick needed here: releasing a key just drops it from
   // heldMoveKeys, so the next frame's heldDirection() for that axis is 0
   // and smoothAxis() takes over, coasting it back to zero on its own.
@@ -2431,12 +2964,13 @@ function bindKeycapActions() {
     // static key-space membership instead; dispatchKeyAction() resolves the
     // actual policy at click time, once a status push has arrived.
     if (!binding && !POLICY_SHORTCUT_KEYS.includes(key)) return;
-    if (binding?.action === 'move') {
+    if (binding?.action === 'move' || binding?.stick) {
       cap.addEventListener('pointerdown', () => {
+        if (!isHeldBinding(binding)) { dispatchKeyAction(key); return; }
         if (!localControlEnabled || raceControlsLocked()) return;
         cap.classList.add('active');
         heldMoveKeys.add(key);
-        engageManualIfNeeded();
+        if (!twoSticks) engageManualIfNeeded();
       });
       const release = () => {
         cap.classList.remove('active');
@@ -2648,6 +3182,12 @@ function restorePanelOrder() {
     const s = panel.querySelector(`.panel-section[data-section="${name}"]`);
     if (s) panel.appendChild(s);
   });
+  // A section added after this order was saved (e.g. 'remote') goes where it
+  // was designed to sit -- the Remote panel right above the Keyboard one --
+  // instead of wherever appendChild left it.
+  const remote = panel.querySelector('.panel-section[data-section="remote"]');
+  const keys = panel.querySelector('.panel-section[data-section="keys"]');
+  if (remote && keys && !order.includes('remote')) panel.insertBefore(remote, keys);
   updateMoveButtonStates();
 }
 
@@ -2834,7 +3374,13 @@ function renderHardwarePanel(info) {
     p.textContent = 'No ~/.kaggle/kaggle.json found on the server — the Kaggle backend isn\'t set up on this machine.';
     kaggle.appendChild(p);
   }
+  if (info.kaggle_available) {
+    const quota = document.createElement('div');
+    quota.id = 'kaggle-quota-panel';
+    kaggle.insertBefore(quota, kaggle.children[1] || null);
+  }
   hardwarePanel.appendChild(kaggle);
+  renderKaggleQuota();
 
   const choose = document.createElement('div');
   choose.innerHTML = '<h2>Choosing where to train</h2>';
@@ -2899,6 +3445,95 @@ function updateEnvsHint() {
   }
 }
 
+// ---- Kaggle weekly GPU budget ----
+// Live numbers from Kaggle's own API (ControlService.kaggle_quota ->
+// backends/kaggle.py::kaggle_quota, cached server-side for a minute; asking
+// costs nothing, it doesn't start a kernel). Only Kaggle gets a meter: local
+// training spends no budget, so there's nothing to count there.
+const kaggleChip = $('#kaggle-quota-chip');
+let kaggleQuota = null;
+let kaggleQuotaRetry = null;
+
+function fmtHoursMinutes(seconds) {
+  const m = Math.max(0, Math.round(seconds / 60));
+  const h = Math.floor(m / 60);
+  return h ? `${h} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
+}
+function fmtResetsIn(iso) {
+  if (!iso) return '';
+  const t = new Date(iso);
+  const ms = t - Date.now();
+  const when = t.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  return ms > 0 ? `resets ${when} (in ${fmtHoursMinutes(ms / 1000)})` : `reset due ${when}`;
+}
+
+function renderKaggleQuota() {
+  const q = kaggleQuota;
+  const show = !!(q && q.available);
+  if (kaggleChip) kaggleChip.hidden = !show;
+  const panel = document.getElementById('kaggle-quota-panel');
+  if (!show) {
+    if (panel) panel.innerHTML = '';
+    return;
+  }
+  const g = q.gpu;
+  if (q.state !== 'ok' || !g) {
+    kaggleChip.querySelector('.kq-left').textContent = q.state === 'error' ? 'unavailable' : '…';
+    kaggleChip.querySelector('.kq-sub').textContent = '';
+    kaggleChip.title = q.error ? `Kaggle quota unavailable: ${q.error}` : 'Asking Kaggle…';
+    if (panel) panel.innerHTML = `<p>${q.state === 'error' ? 'Could not read the quota from Kaggle: ' + escapeHtml(q.error || '') : 'Asking Kaggle for this week\'s quota…'}</p>`;
+    return;
+  }
+  const usedPct = g.allowed_s ? Math.min(100, 100 * g.used_s / g.allowed_s) : 0;
+  const resPct = g.allowed_s ? Math.min(100 - usedPct, 100 * g.reserved_s / g.allowed_s) : 0;
+  const leftFrac = g.allowed_s ? g.remaining_s / g.allowed_s : 0;
+  const resets = fmtResetsIn(q.resets_at);
+  kaggleChip.classList.toggle('low', leftFrac < 0.3 && leftFrac >= 0.1);
+  kaggleChip.classList.toggle('out', leftFrac < 0.1);
+  kaggleChip.querySelector('.kq-used').style.width = `${usedPct}%`;
+  kaggleChip.querySelector('.kq-reserved').style.width = `${resPct}%`;
+  kaggleChip.querySelector('.kq-left').textContent = `${fmtHoursMinutes(g.remaining_s)} left`;
+  kaggleChip.querySelector('.kq-sub').textContent = `of ${g.allowed_h} h`;
+  kaggleChip.title = `Kaggle GPU this week: ${fmtHoursMinutes(g.used_s)} used`
+    + (g.reserved_s ? `, ${fmtHoursMinutes(g.reserved_s)} reserved by running kernels` : '')
+    + `, ${fmtHoursMinutes(g.remaining_s)} left of ${g.allowed_h} h. ${resets}.`
+    + (q.error ? ` (last refresh failed: ${q.error})` : '') + ' Click for details.';
+  if (panel) {
+    const tpu = q.tpu && q.tpu.allowed_s ? `<dt>TPU</dt><dd>${fmtHoursMinutes(q.tpu.remaining_s)} left of ${q.tpu.allowed_h} h (unused by RUgiar)</dd>` : '';
+    panel.innerHTML = `
+      <h3 style="margin:.2rem 0 0">This week's GPU budget <span class="hw-badge">live from Kaggle</span></h3>
+      <div class="kq-panel-bar"><span class="kq-used" style="width:${usedPct}%"></span><span class="kq-reserved" style="width:${resPct}%"></span></div>
+      <dl>
+        <dt>Left</dt><dd><strong>${fmtHoursMinutes(g.remaining_s)}</strong> of ${g.allowed_h} h</dd>
+        <dt>Used</dt><dd>${fmtHoursMinutes(g.used_s)}</dd>
+        <dt>Running now</dt><dd>${g.reserved_s ? fmtHoursMinutes(g.reserved_s) + ' reserved by running kernels' : 'nothing'}</dd>
+        <dt>Resets</dt><dd>${escapeHtml(resets)}</dd>
+        ${tpu}
+      </dl>
+      <p>Kaggle counts wall-clock time while a GPU kernel runs, including its setup. One kernel trains two variants side by side on its two GPUs, so a 100-minute round costs about 1 h 45 min of this budget: ${Math.floor(g.remaining_s / 6300)} more rounds like that fit before the reset. Unused hours do not carry over.</p>`;
+  }
+  if (typeof trainBackendHint !== 'undefined' && trainBackend === 'kaggle') {
+    const base = 'Runs on a free Kaggle GPU kernel instead of this machine’s CPU — much faster, and there’s no live iteration count while it runs. Clone-from uploads the base checkpoint to Kaggle automatically (as a private Dataset) before the kernel starts.';
+    const mins = Number(trainMinutes && trainMinutes.value) || 0;
+    const short = mins && mins * 60 > g.remaining_s ? ` ⚠ This job asks for ${mins} min but only ${fmtHoursMinutes(g.remaining_s)} are left.` : '';
+    trainBackendHint.textContent = `${base} Budget: ${fmtHoursMinutes(g.remaining_s)} of ${g.allowed_h} h left this week (${resets}).${short}`;
+  }
+}
+
+function refreshKaggleQuota(force = false) {
+  call('kaggle_quota', force ? { force: true } : {}).then((q) => {
+    kaggleQuota = q;
+    renderKaggleQuota();
+    clearTimeout(kaggleQuotaRetry);
+    // The server answers at once and fetches in the background, so the
+    // very first answer is 'loading' — ask again shortly instead of waiting
+    // a full minute.
+    if (q.available && q.state === 'loading') kaggleQuotaRetry = setTimeout(refreshKaggleQuota, 3000);
+  }).catch((e) => console.warn('kaggle_quota unavailable:', e.message));
+}
+setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) refreshKaggleQuota(); }, 60000);
+if (kaggleChip) kaggleChip.addEventListener('click', () => { refreshKaggleQuota(true); if (openDrawerName !== 'hardware') openDrawer('hardware'); });
+
 function refreshSystemInfo() {
   call('system_info').then((info) => {
     systemInfo = info;
@@ -2949,6 +3584,7 @@ const trainTargetVarsGroup = $('#train-target-vars-group');
 const trainPushRow = $('#train-push-row');
 const trainIters = $('#train-iters');
 const trainMinutes = $('#train-minutes');
+trainMinutes.addEventListener('input', () => { if (trainBackend === 'kaggle') renderKaggleQuota(); });
 const trainEnvs = $('#train-envs');
 const trainEnvsHint = $('#train-envs-hint');
 const trainVxLo = $('#train-vx-lo'), trainVxHi = $('#train-vx-hi');
@@ -3467,6 +4103,7 @@ function setTrainBackend(value) {
   trainBackendHint.textContent = trainBackend === 'kaggle'
     ? 'Runs on a free Kaggle GPU kernel instead of this machine’s CPU — much faster, and there’s no live iteration count while it runs. Clone-from uploads the base checkpoint to Kaggle automatically (as a private Dataset) before the kernel starts.'
     : '';
+  renderKaggleQuota();
   refreshCloneFromMismatchWarning();
 }
 
@@ -4190,6 +4827,85 @@ function copyToClipboard(text, btn) {
   }).catch(() => { btn.textContent = 'Copy failed'; });
 }
 
+// ---- watching a policy while it is being made (José, 2026-12-11) ----
+// A training launched outside the web (portions.py) leaves live cuts of itself in the web:
+// policies `<run>_it<N>`, the newest named in its card (job.snapshot, by live_snapshot.py).
+// "Watch live" puts the newest cut on the robot and keeps following each new one, always
+// through request_switch (the SafetyGovernor decides). It stops when you press it again (back
+// to the policy you had) or when you pick any other policy yourself. The Monitor switch turns
+// the cuts off in the trainer (set_run_monitor): the training goes on, nothing is cut.
+let watchRun = null; // {id, last, confirmed, back}
+
+function followWatchedRun(jobs) {
+  if (!watchRun || !latestStatus) return;
+  const job = jobs.find((j) => j.id === watchRun.id);
+  if (!job || job.status !== 'running') { watchRun = null; return; }
+  const { active, pending } = latestStatus;
+  if (watchRun.last && active === watchRun.last) watchRun.confirmed = true;
+  if (watchRun.confirmed && active !== watchRun.last && pending !== watchRun.last) {
+    watchRun = null; // another policy was chosen: stop following
+    return;
+  }
+  const cut = job.snapshot;
+  if (cut && cut !== watchRun.last && (latestStatus.policies || []).includes(cut)) {
+    send('request_switch', { name: cut });
+    watchRun.last = cut;
+    watchRun.confirmed = false;
+  }
+}
+
+function liveCutsRow(job) {
+  const box = document.createElement('div');
+  box.className = 'job-live-row';
+  if (job.backend && job.backend !== 'local') {
+    box.textContent = `👁 no live cuts while it runs on ${job.backend}`;
+    return box;
+  }
+  const watching = watchRun && watchRun.id === job.id;
+  const watchBtn = document.createElement('button');
+  watchBtn.type = 'button';
+  watchBtn.className = 'job-copy-btn' + (watching ? ' on' : '');
+  watchBtn.textContent = watching ? '👁 Watching live' : '👁 Watch live';
+  watchBtn.disabled = !job.snapshot && !watching;
+  watchBtn.title = 'Run the newest cut of this training on the robot and follow each new cut. '
+    + 'Press again to go back to the policy you had.';
+  watchBtn.onclick = () => {
+    if (watchRun && watchRun.id === job.id) {
+      const back = watchRun.back;
+      watchRun = null;
+      if (back && latestStatus && back !== latestStatus.active) send('request_switch', { name: back });
+    } else {
+      watchRun = { id: job.id, last: null, confirmed: false, back: latestStatus && latestStatus.active };
+      followWatchedRun(latestStatus.training_jobs || []);
+    }
+  };
+  box.appendChild(watchBtn);
+
+  const monBtn = document.createElement('button');
+  monBtn.type = 'button';
+  monBtn.className = 'job-copy-btn' + (job.monitor ? ' on' : '');
+  monBtn.textContent = job.monitor ? '⏺ Monitor on' : '⏸ Monitor off';
+  monBtn.title = job.monitor
+    ? 'Stop cutting this training (it keeps training, untouched)'
+    : 'Cut it again: the next cut is the newest checkpoint';
+  monBtn.onclick = () => send('set_run_monitor', { run_id: job.id, on: !job.monitor });
+  box.appendChild(monBtn);
+
+  const info = document.createElement('span');
+  info.className = 'job-live-info';
+  if (!job.monitor) {
+    info.textContent = 'no cuts: training alone';
+  } else if (job.snapshot) {
+    const ago = job.snapshot_at ? formatDuration(Date.now() / 1000 - job.snapshot_at) : '?';
+    info.textContent = `newest cut: iteration ${job.snapshot_iter}, ${ago} ago`
+      + (job.snapshot_cost_s ? ` (a cut costs ~${job.snapshot_cost_s} s, lowest priority)` : '');
+  } else {
+    info.textContent = 'waiting for the first cut…';
+  }
+  box.appendChild(info);
+  return box;
+}
+
 function renderTrainingJobs(jobs) {
   // Dedupe on everything except elapsed_s's raw per-tick ticking — elapsed_s
   // pushes every status update while a job runs (~10Hz), and rebuilding
@@ -4208,7 +4924,8 @@ function renderTrainingJobs(jobs) {
   // never move again, which is exactly what happened here. A coarse 5s
   // elapsed bucket gives it a heartbeat without going back to 10Hz.
   const key = jobs.map((j) => `${j.id}:${j.status}:${j.error || ''}:${j.iterations_done ?? ''}:` +
-    `${j.kaggle_kernel_slug || ''}:${j.status === 'running' ? Math.floor(j.elapsed_s / 5) : ''}`).join('|');
+    `${j.kaggle_kernel_slug || ''}:${j.phase || ''}:${j.note || ''}:` +
+    `${j.status === 'running' ? Math.floor(j.elapsed_s / 5) : ''}`).join('|');
   if (key === renderedTrainingJobsKey) return;
   const justFinished = renderedTrainingJobsKey !== null &&
     jobs.some((j) => j.status === 'done' && !renderedTrainingJobsKey.includes(`${j.id}:done`));
@@ -4257,6 +4974,15 @@ function renderTrainingJobs(jobs) {
     // and job.command is the equivalent `rugiar distill ...` invocation (see
     // TrainingManager.start_distillation()), so only the label needs to
     // know the difference.
+    // A run started outside the web (a script, a ladder of portions): read-only here, see
+    // training.py's LIVE_RUNS_DIR. Its phase (training / exam / install) says what it is doing.
+    if (job.external) {
+      const badge = document.createElement('span');
+      badge.className = 'job-backend-badge';
+      badge.title = 'Launched outside the web (script or ladder); shown read-only';
+      badge.textContent = job.phase ? `🔁 ${job.phase}` : '🔁 external';
+      nameGroup.appendChild(badge);
+    }
     if (job.job_type === 'distill') {
       const badge = document.createElement('span');
       badge.className = 'job-backend-badge';
@@ -4267,9 +4993,15 @@ function renderTrainingJobs(jobs) {
     const statusEl = document.createElement('span');
     statusEl.className = 'job-status';
     statusEl.textContent = job.status !== 'running' ? job.status
-      : job.job_type === 'distill' ? 'distilling…' : 'training…';
+      : job.job_type === 'distill' ? 'distilling…' : job.external && job.phase ? `${job.phase}…` : 'training…';
     head.appendChild(statusEl);
     row.appendChild(head);
+    if (job.note) {
+      const note = document.createElement('div');
+      note.className = 'job-progress-meta';
+      note.textContent = job.note;
+      row.appendChild(note);
+    }
 
     if (job.status === 'running') {
       const { pct, etaText } = jobProgress(job);
@@ -4329,6 +5061,9 @@ function renderTrainingJobs(jobs) {
     copyBtn.onclick = () => copyToClipboard(job.command, copyBtn);
     cmdRow.appendChild(copyBtn);
     row.appendChild(cmdRow);
+
+    if (job.external) row.appendChild(liveCutsRow(job));
+    if (watchRun && watchRun.id === job.id) row.classList.add('watching');
 
     if (job.error) {
       const err = document.createElement('div');
@@ -4685,7 +5420,9 @@ function buildMetricMenu(series) {
 // give the eye a constant reference — without them the same pixel column
 // means a different fraction-of-training on every policy, which is what
 // made stepping through policies with ↑/↓ feel like the chart "jumped".
-function renderSeriesChart(series, specs) {
+// opts (the live chart): xMin/xMax fix the x span instead of the series' own, tick(frac) labels
+// the ticks, ghost = an earlier series drawn faint on the same scales, for comparison.
+function renderSeriesChart(series, specs, opts = {}) {
   const width = 560, height = 100, pad = 4, tickH = 8;
   const plotH = height - tickH;
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -4693,7 +5430,8 @@ function renderSeriesChart(series, specs) {
   svg.classList.add('info-chart');
 
   const iterations = series.map((p) => p.iteration);
-  const xMin = Math.min(...iterations), xMax = Math.max(...iterations) || 1;
+  const xMin = opts.xMin ?? Math.min(...iterations), xMax = opts.xMax ?? (Math.max(...iterations) || 1);
+  const ghost = opts.ghost || [];
   const progress = (it) => (xMax === xMin ? 0 : (it - xMin) / (xMax - xMin)); // 0..1, this run's own span
   const xScale = (it) => pad + (width - 2 * pad) * progress(it);
 
@@ -4708,21 +5446,25 @@ function renderSeriesChart(series, specs) {
     label.setAttribute('x', x.toFixed(1)); label.setAttribute('y', height - 1);
     label.setAttribute('text-anchor', frac === 0 ? 'start' : frac === 1 ? 'end' : 'middle');
     label.classList.add('info-chart-tick');
-    label.textContent = `${Math.round(frac * 100)}%`;
+    label.textContent = opts.tick ? opts.tick(frac) : `${Math.round(frac * 100)}%`;
     svg.appendChild(label);
   }
 
   for (const spec of specs) {
-    const values = series.map((p) => p[spec.key]);
+    const values = [...series, ...ghost].map((p) => p[spec.key]).filter((v) => v != null);
     const yMax = Math.max(...values, 1e-6), yMin = Math.min(...values, 0);
     const yScale = (v) => plotH - pad - (plotH - 2 * pad) * ((v - yMin) / ((yMax - yMin) || 1));
-    const points = series.map((p) => `${xScale(p.iteration).toFixed(1)},${yScale(p[spec.key]).toFixed(1)}`).join(' ');
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-    line.setAttribute('points', points);
-    line.setAttribute('fill', 'none');
-    line.setAttribute('stroke', spec.color);
-    line.setAttribute('stroke-width', '1.5');
-    svg.appendChild(line);
+    for (const [pts, faint] of [[ghost, true], [series, false]]) {
+      const ok = pts.filter((p) => p[spec.key] != null && p.iteration <= xMax);
+      if (ok.length < 2) continue;
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      line.setAttribute('points', ok.map((p) => `${xScale(p.iteration).toFixed(1)},${yScale(p[spec.key]).toFixed(1)}`).join(' '));
+      line.setAttribute('fill', 'none');
+      line.setAttribute('stroke', spec.color);
+      line.setAttribute('stroke-width', faint ? '1' : '1.5');
+      if (faint) line.setAttribute('stroke-opacity', '0.25');
+      svg.appendChild(line);
+    }
   }
   return svg;
 }
@@ -4949,8 +5691,368 @@ function renderMetricList(wrap, rows, info, interactive, checkboxes, refreshChar
   return wrap;
 }
 
+// ---- network architecture (José, 2026-12-05) ----
+// A button next to the Task row (or a double-click on the task's name)
+// unfolds a drawing of the policy's actor network right below it: the real
+// layer sizes read from its weights, every input term with what it means,
+// and what the outputs drive. Backed by ControlService.get_policy_architecture()
+// (legged_gym/control/architecture.py). Names need the policy to belong to
+// the task this driver runs; for another task only the layers are drawn.
+// Built so a later version can light up live activations on the same boxes.
+function attachNetworkToggle(section, name) {
+  const dl = section.querySelector('dl.info-kv');
+  const taskDd = dl && [...dl.querySelectorAll('dt')].find((dt) => dt.textContent === 'Task')?.nextElementSibling;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'net-toggle-btn';
+  btn.textContent = 'Show neural network';
+  const panel = document.createElement('div');
+  panel.className = 'net-panel';
+  panel.hidden = true;
+  let loaded = false;
+  const toggle = () => {
+    panel.hidden = !panel.hidden;
+    btn.textContent = panel.hidden ? 'Show neural network' : 'Hide neural network';
+    if (!panel.hidden && !loaded) {
+      loaded = true;
+      panel.textContent = 'Loading…';
+      call('get_policy_architecture', { name }).then((arch) => {
+        panel.innerHTML = '';
+        panel.appendChild(arch ? renderNetwork(arch) : infoEmpty('No network information for this policy.'));
+      }).catch((e) => { panel.textContent = `Couldn't load the network: ${e.message}`; });
+    }
+  };
+  btn.addEventListener('click', toggle);
+  if (taskDd) {
+    taskDd.classList.add('net-task-name');
+    taskDd.title = 'Double-click to show this family\'s neural network';
+    taskDd.addEventListener('dblclick', toggle);
+  }
+  (dl && dl.nextSibling) ? section.insertBefore(btn, dl.nextSibling) : section.appendChild(btn);
+  section.insertBefore(panel, btn.nextSibling);
+}
+
+function infoEmpty(text) {
+  const p = document.createElement('p');
+  p.className = 'info-empty';
+  p.textContent = text;
+  return p;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, text) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+function renderNetwork(arch) {
+  const wrap = document.createElement('div');
+  const layers = arch.layers || [];
+  if (!layers.length) {
+    wrap.appendChild(infoEmpty('Could not read this policy\'s layers.'));
+    return wrap;
+  }
+  const sizes = [layers[0].in, ...layers.map((l) => l.out)];
+  const params = layers.reduce((n, l) => n + l.in * l.out + l.out, 0);
+
+  const summary = document.createElement('div');
+  summary.className = 'net-summary';
+  summary.textContent = `Actor MLP · ${sizes.join(' → ')} · ${arch.activation} · `
+    + `${params.toLocaleString()} parameters · weights from ${arch.weights_from}`;
+  wrap.appendChild(summary);
+
+  // Columns: inputs (one box per observation term, height ~ its width),
+  // hidden layers, outputs. Box heights use sqrt so a 512-wide layer and a
+  // 3-wide gyro both stay visible.
+  const W = 560, H = 300, padY = 14;
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'net-svg', role: 'img' });
+  const nCols = sizes.length;
+  const colX = (i) => 70 + i * ((W - 140) / (nCols - 1));
+  const maxS = Math.sqrt(Math.max(...sizes));
+  const hFor = (n) => Math.max(14, (H - 2 * padY) * Math.sqrt(n) / maxS);
+  const inputs = arch.inputs || [];
+
+  // input column
+  const inBoxes = [];
+  if (inputs.length) {
+    const total = inputs.reduce((a, t) => a + t.total, 0);
+    const avail = H - 2 * padY - 3 * (inputs.length - 1);
+    let y = padY;
+    inputs.forEach((t) => {
+      const h = Math.max(10, avail * t.total / total);
+      inBoxes.push({ y, h, t });
+      y += h + 3;
+    });
+    const scale = (H - 2 * padY) / (y - 3 - padY);
+    let yy = padY;
+    inBoxes.forEach((b) => { b.h *= scale; b.y = yy; yy += b.h + 3 * scale; });
+  }
+  const colBoxes = sizes.map((n, i) => {
+    const h = i === 0 && inBoxes.length ? H - 2 * padY : hFor(n);
+    return { x: colX(i), y: (H - h) / 2, h, n };
+  });
+
+  // connections first (under the boxes)
+  for (let i = 0; i < nCols - 1; i++) {
+    const a = colBoxes[i], b = colBoxes[i + 1];
+    const fans = 9;
+    for (let k = 0; k < fans; k++) {
+      for (let m = 0; m < fans; m++) {
+        if ((k + m) % 2) continue;
+        svg.appendChild(svgEl('line', {
+          x1: a.x + 14, y1: a.y + a.h * (k + 0.5) / fans, x2: b.x - 14, y2: b.y + b.h * (m + 0.5) / fans,
+          class: 'net-edge',
+        }));
+      }
+    }
+  }
+  // input boxes
+  if (inBoxes.length) {
+    inBoxes.forEach(({ y, h, t }) => {
+      const r = svgEl('rect', { x: colX(0) - 14, y, width: 28, height: h, rx: 3, fill: hashColor(t.name), class: 'net-box' });
+      r.appendChild(svgEl('title', {}, `${t.name}: ${t.per_frame} × ${t.history} frames = ${t.total}\n${t.doc}`));
+      svg.appendChild(r);
+      if (h >= 9) {
+        svg.appendChild(svgEl('text', { x: colX(0) - 18, y: y + h / 2 + 3, class: 'net-label', 'text-anchor': 'end' },
+          `${t.name} ${t.total}`));
+      }
+    });
+  } else {
+    const b = colBoxes[0];
+    svg.appendChild(svgEl('rect', { x: b.x - 14, y: b.y, width: 28, height: b.h, rx: 3, class: 'net-box net-input' }));
+  }
+  // hidden + output columns
+  colBoxes.forEach((b, i) => {
+    if (i === 0) return;
+    const out = i === nCols - 1;
+    const r = svgEl('rect', { x: b.x - 14, y: b.y, width: 28, height: b.h, rx: 6,
+      class: out ? 'net-box net-output' : 'net-box net-hidden' });
+    r.appendChild(svgEl('title', {}, out ? `${b.n} outputs` : `${b.n} neurons, ${arch.activation}`));
+    svg.appendChild(r);
+    // a few neuron dots inside, as a hint that each column is neurons
+    const dots = Math.min(7, Math.floor(b.h / 12));
+    for (let k = 0; k < dots; k++) {
+      svg.appendChild(svgEl('circle', { cx: b.x, cy: b.y + b.h * (k + 0.5) / dots, r: 3, class: 'net-dot' }));
+    }
+    svg.appendChild(svgEl('text', { x: b.x, y: b.y + b.h + 12, class: 'net-label', 'text-anchor': 'middle' }, String(b.n)));
+    svg.appendChild(svgEl('text', { x: b.x, y: b.y - 5, class: 'net-label net-sub', 'text-anchor': 'middle' },
+      out ? 'output' : `hidden ${i}`));
+  });
+  svg.appendChild(svgEl('text', { x: colX(0), y: H - 1, class: 'net-label net-sub', 'text-anchor': 'middle' },
+    `input ${sizes[0]}`));
+  wrap.appendChild(svg);
+
+  // How it works, in words.
+  const hist = inputs.length ? Math.max(...inputs.map((t) => t.history)) : null;
+  const how = document.createElement('p');
+  how.className = 'net-explain';
+  how.textContent = 'How to read it: every control step (50 per second) the robot packs what it senses into one '
+    + `list of ${sizes[0]} numbers`
+    + (hist && hist > 1 ? ` — each sensor's last ${hist} readings, oldest first, so the network can feel motion and trends —` : '')
+    + '. Each neuron of the first hidden layer multiplies all of those numbers by its own learned weights, adds '
+    + `them up with a bias and passes the sum through ${arch.activation} (negative sums are squashed, positive ones `
+    + 'pass). The next layers do the same with the previous layer\'s neurons, so they build features on top of '
+    + `features. The last layer has no activation: its ${sizes[sizes.length - 1]} numbers are the action. `
+    + (arch.action || '');
+  wrap.appendChild(how);
+
+  if (!arch.names_available) {
+    if (arch.names_note) wrap.appendChild(infoEmpty(arch.names_note));
+    return wrap;
+  }
+
+  // Inputs: one row per term, with its meaning and (folded) the names of
+  // every number in it.
+  const inHead = document.createElement('h4');
+  inHead.className = 'net-head';
+  inHead.textContent = `Inputs (${sizes[0]})`;
+  wrap.appendChild(inHead);
+  inputs.forEach((t) => wrap.appendChild(netTermRow(t.name, hashColor(t.name),
+    `${t.per_frame}${t.history > 1 ? ` × ${t.history} frames = ${t.total}` : ''}`, t.doc, t.labels)));
+
+  const outHead = document.createElement('h4');
+  outHead.className = 'net-head';
+  outHead.textContent = `Outputs (${(arch.outputs || []).length})`;
+  wrap.appendChild(outHead);
+  wrap.appendChild(netTermRow('action', 'var(--accent)', String((arch.outputs || []).length), arch.action, arch.outputs));
+  return wrap;
+}
+
+function netTermRow(name, color, size, doc, labels) {
+  const row = document.createElement('details');
+  row.className = 'net-term';
+  const sum = document.createElement('summary');
+  const sw = document.createElement('span');
+  sw.className = 'info-chart-check-swatch';
+  sw.style.background = color;
+  sum.appendChild(sw);
+  const b = document.createElement('b');
+  b.textContent = ` ${name} `;
+  sum.appendChild(b);
+  const sz = document.createElement('span');
+  sz.className = 'net-size';
+  sz.textContent = `[${size}] `;
+  sum.appendChild(sz);
+  sum.appendChild(document.createTextNode(doc || ''));
+  row.appendChild(sum);
+  if (labels && labels.length) {
+    const list = document.createElement('div');
+    list.className = 'net-labels';
+    list.textContent = labels.map((l, i) => `${i}: ${l}`).join(' · ');
+    row.appendChild(list);
+  }
+  return row;
+}
+
+// ---- live rewards of the robot in the web (José, 2026-12-09) ----
+// The same curves as a training's Result chart, for the case running now. The chart starts empty
+// when a new order appears (the two balls: Random points) or an episode starts, and fills left to
+// right as its seconds pass; the previous order stays faint behind it for comparison. The server
+// sends env 0's reward terms averaged in 0.1 s bins (MjlabAdapter._reward_tick). The curves shown
+// follow the same checkboxes as Result.
+let liveSeries = [];       // this order: [{iteration: s since it started, reward, episode_length, rew_<term>...}]
+let livePrev = [];         // the previous order, drawn faint
+let liveT0 = 0, liveLastI = 0, liveOrder = null, liveChartWrap = null, liveDrawAt = 0, livePolicy = null;
+
+function liveStartOrder(t, order) {
+  if (liveSeries.length > 1) livePrev = liveSeries;
+  liveSeries = []; liveT0 = t; liveOrder = order;
+}
+
+function ingestLiveRewards(status) {
+  const live = status.live_rewards;
+  if (!live || !live.bins) return;
+  if (livePolicy !== status.active) {  // another policy: start over
+    livePolicy = status.active; livePrev = []; liveStartOrder(0, null); liveLastI = 0;
+  }
+  for (const b of live.bins) {
+    if (b.i <= liveLastI) continue;
+    liveLastI = b.i;
+    const t = b.i * live.dt_s;
+    const n = b.order ? b.order.n : null;
+    if (b.reset || (n != null && (liveOrder == null || n !== liveOrder.n)) || !liveSeries.length && liveT0 === 0) {
+      liveStartOrder(t - live.dt_s, b.order || null);
+    }
+    if (b.order && liveOrder && b.order.n === liveOrder.n) liveOrder = b.order;  // reached_s comes later
+    const p = { iteration: t - liveT0, reward: b.total, episode_length: b.episode_s };
+    for (const [k, v] of Object.entries(b.terms || {})) p[`rew_${k}`] = v;
+    liveSeries.push(p);
+  }
+  const now = performance.now();
+  if (liveChartWrap && document.body.contains(liveChartWrap) && now - liveDrawAt > 200) {
+    liveDrawAt = now;
+    drawLiveChart();
+  }
+}
+
+function drawLiveChart() {
+  if (!liveChartWrap) return;
+  const ref = liveSeries.length ? liveSeries : livePrev;
+  if (!ref.length) { liveChartWrap.textContent = 'waiting for the next order…'; return; }
+  const menu = buildMetricMenu(ref);
+  let active = menu.filter((s) => selectedChartKeys.has(s.key) && s.key !== 'episode_length');
+  if (!active.length) active = menu.filter((s) => s.key === 'reward');
+  const end = (xs) => (xs.length ? xs[xs.length - 1].iteration : 0);
+  const span = Math.max(10, Math.ceil(Math.max(end(liveSeries), end(livePrev)) / 5) * 5);
+  const svg = renderSeriesChart(liveSeries.length ? liveSeries : [{ iteration: 0 }], active,
+    { xMin: 0, xMax: span, ghost: livePrev, tick: (f) => `${Math.round(f * span)} s` });
+  // Expected length of this order (a + b x distance, settle_calib.py) and when it got within 12 cm.
+  const NS = 'http://www.w3.org/2000/svg';
+  const vline = (t, color, dash, tip) => {
+    if (t == null || t > span) return;
+    const x = 4 + (560 - 8) * (t / span);
+    const l = document.createElementNS(NS, 'line');
+    l.setAttribute('x1', x.toFixed(1)); l.setAttribute('x2', x.toFixed(1));
+    l.setAttribute('y1', '0'); l.setAttribute('y2', '92');
+    l.setAttribute('stroke', color); l.setAttribute('stroke-width', '2');
+    if (dash) l.setAttribute('stroke-dasharray', dash);
+    const ti = document.createElementNS(NS, 'title'); ti.textContent = tip; l.appendChild(ti);
+    svg.appendChild(l);
+  };
+  vline(liveOrder?.expected_s, 'var(--warn, #e0a030)', '6 4',
+    `expected settling: ${liveOrder?.expected_s} s for ${liveOrder?.d0} m (calibration fit)`);
+  vline(liveOrder?.reached_s, 'var(--ok, #3fb950)', '2 3', `hands within 12 cm at ${liveOrder?.reached_s} s`);
+  // Where each curve settles (José: "es claro cuando se alcanza el máximo, promedio o mínimo de
+  // cada señal"): the last moment it is still more than 10 % of its own range away from its level
+  // of the last second. A tick in the curve's color at the top; provisional while the order runs.
+  const settleOf = (xs, key) => {
+    const v = xs.map((p) => p[key]).filter((x) => x != null);
+    if (v.length < 12) return null;
+    const lvl = v.slice(-10).reduce((a, x) => a + x, 0) / 10;
+    const band = 0.1 * ((Math.max(...v) - Math.min(...v)) || 1);
+    let k = -1;
+    for (let i = 0; i < v.length; i++) if (Math.abs(v[i] - lvl) > band) k = i;
+    return k < 0 ? 0 : xs[Math.min(k + 1, xs.length - 1)].iteration;
+  };
+  const settles = [];
+  for (const spec of active) {
+    const t = settleOf(liveSeries, spec.key);
+    if (t == null || t > span) continue;
+    settles.push(`${spec.label} ${t.toFixed(1)} s`);
+    const x = 4 + (560 - 8) * (t / span);
+    const tick = document.createElementNS(NS, 'line');
+    tick.setAttribute('x1', x.toFixed(1)); tick.setAttribute('x2', x.toFixed(1));
+    tick.setAttribute('y1', '0'); tick.setAttribute('y2', '14');
+    tick.setAttribute('stroke', spec.color); tick.setAttribute('stroke-width', '3');
+    const ti = document.createElementNS(NS, 'title'); ti.textContent = `${spec.label} settles at ${t.toFixed(1)} s`;
+    tick.appendChild(ti);
+    svg.appendChild(tick);
+  }
+  // "Now": where the curves are being written, top to bottom of the chart.
+  if (liveSeries.length) {
+    const x = 4 + (560 - 8) * (end(liveSeries) / span);
+    const now = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    now.setAttribute('x1', x.toFixed(1)); now.setAttribute('x2', x.toFixed(1));
+    now.setAttribute('y1', '0'); now.setAttribute('y2', '92');
+    now.setAttribute('stroke', 'var(--accent2)'); now.setAttribute('stroke-width', '1.5');
+    svg.appendChild(now);
+  }
+  liveChartWrap.replaceChildren(svg);
+  const sec = liveChartWrap.parentElement;
+  const head = sec?.querySelector('.info-live-head');
+  if (head) {
+    const z = liveOrder?.z;
+    head.textContent = `${liveOrder ? `point ${liveOrder.n}${z != null ? ` at ${Math.round(z * 100)} cm` : ''}` : 'this episode'}`
+      + (liveOrder?.d0 != null ? ` · ${liveOrder.d0} m away · expected ${liveOrder.expected_s} s (orange)` : '')
+      + (liveOrder?.reached_s != null ? ` · reached at ${liveOrder.reached_s} s (green)` : '')
+      + ` · ${end(liveSeries).toFixed(1)} s`;
+  }
+  const vals = sec?.querySelector('.info-live-values');
+  const last = liveSeries[liveSeries.length - 1];
+  if (vals && last) {
+    vals.textContent = active.map((s) => `${s.label}: ${Number(last[s.key]).toFixed(3)}`).join('   ·   ')
+      + (settles.length ? `   —   settles at (ticks on top): ${settles.join(' · ')}` : '');
+  }
+}
+
+function renderLiveSection() {
+  const section = infoSection('Live — this robot now');
+  const head = document.createElement('div');
+  head.className = 'info-chart-caption info-live-head';
+  head.style.textAlign = 'left';
+  section.appendChild(head);
+  liveChartWrap = document.createElement('div');
+  section.appendChild(liveChartWrap);
+  const caption = document.createElement('div');
+  caption.className = 'info-chart-caption';
+  caption.textContent = 'starts empty when the two balls appear (a new point) or an episode starts, and fills as its '
+    + 'seconds pass; faint: the previous one. 0.1 s bins, each curve on its own range. Same checkboxes as Result below.';
+  section.appendChild(caption);
+  const vals = document.createElement('div');
+  vals.className = 'info-chart-caption info-live-values';
+  vals.style.textAlign = 'left';
+  section.appendChild(vals);
+  drawLiveChart();
+  return section;
+}
+
 function renderPolicyInfo(info) {
   const frag = document.createDocumentFragment();
+  if (info.name && info.name === latestStatus?.active && latestStatus?.live_rewards) {
+    frag.appendChild(renderLiveSection());
+  }
 
   // Result (stat cards + chart) always renders FIRST — see #policy-info-top
   // in index.html — so comparing policies with ↑/↓ never requires
@@ -4984,7 +6086,8 @@ function renderPolicyInfo(info) {
 
       const caption = document.createElement('div');
       caption.className = 'info-chart-caption';
-      caption.textContent = `${series[0].iteration}→${series[series.length - 1].iteration} iterations, normalized to % of this run`;
+      caption.textContent = `${series[0].iteration}→${series[series.length - 1].iteration} iterations, normalized to % of this run`
+        + (info.metrics_from ? ` — curves of ${info.metrics_from}: this policy is a merge with no run of its own` : '');
       results.appendChild(caption);
 
       // Checked state comes from the module-level selectedChartKeys, not a
@@ -5013,6 +6116,18 @@ function renderPolicyInfo(info) {
           refreshChart();
         });
         checklistHead.appendChild(selectAllBtn);
+        const defaultBtn = document.createElement('button');
+        defaultBtn.type = 'button';
+        defaultBtn.className = 'info-chart-select-all-btn';
+        defaultBtn.textContent = `Default (${METRIC_SPECS.length})`;
+        defaultBtn.title = 'Back to the default curves: episode length, mean reward, action noise std';
+        defaultBtn.addEventListener('click', () => {
+          selectedChartKeys.clear();
+          for (const spec of METRIC_SPECS) selectedChartKeys.add(spec.key);
+          syncCheckboxes();
+          refreshChart();
+        });
+        checklistHead.appendChild(defaultBtn);
         results.appendChild(checklistHead);
 
         renderMetricList(listWrap, rows, info, true, checkboxes, refreshChart, syncCheckboxes);
@@ -5035,6 +6150,7 @@ function renderPolicyInfo(info) {
     ['Trained via', info.trained_via],
     ['Created', fmtDate(info.created_at)],
   ]));
+  attachNetworkToggle(provenance, info.name);
   if (info.command) {
     const cmd = document.createElement('code');
     cmd.className = 'info-cmd';

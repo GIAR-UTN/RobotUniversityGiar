@@ -1,0 +1,11 @@
+{
+ "task": "Rugiar-G1Edu-Hands",
+ "created_at": 1796407200.0,
+ "trained_via": "kaggle (kaggle/hands_expand_vs_scratch v5, T4, 4096 envs, 100 min, run hands_v4_fine2)",
+ "simulator": "mjlab",
+ "category": "g1edu-mjlab-velocity",
+ "base_policy": "g1edu_hands_v3",
+ "iterations_done": 1340,
+ "reward_scales": {"track_lin_vel_xy_fine": 2.0, "track_yaw_rate_fine": 1.0},
+ "note": "v4 task: 20% pure sidestep and 10% turn-in-place commands, height resampled every 2-5 s mid-stride, fine xy/yaw tracking terms (x2 here). Scripted sim eval vs v3: sidestep standing +0.38/-0.32 m/s (cmd 0.4; v3 +0.23/-0.04), crouched +0.32/-0.27 (cmd 0.3; v3 +0.03/-0.08), forward 1.0 -> 0.95 (v3 0.84), back -0.42 (v3 -0.32), crouched turn 0.56 (v3 0.40); standing right turn 0.65 of 1.0 (v3 0.84). Hands >= 7.5 cm from the legs' surface, no falls, one transient 92% torque backing up crouched (as v3). train_checkpoint.pt is model_1206; the ONNX is the final iteration. Sim only."
+}

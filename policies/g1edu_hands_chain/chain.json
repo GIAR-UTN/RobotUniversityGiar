@@ -1,0 +1,223 @@
+{
+ "base_name": "g1edu_hands_v6",
+ "major": 6,
+ "minor": 12,
+ "head": "policies/g1edu_hands_v6_8/train_checkpoint.pt",
+ "head_onnx": "policies/g1edu_hands_v6_8/checkpoint.onnx",
+ "head_name": "g1edu_hands_v6_8",
+ "blocks": [
+  {
+   "version": "6.1",
+   "name": "hands_v6_1",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_reverse_turn"
+   ],
+   "iterations": 20,
+   "reward": 54.659476585388184,
+   "episode_length": 435.7,
+   "minutes": 3.0,
+   "from": "g1edu_hands_v6"
+  },
+  {
+   "version": "6.2",
+   "name": "hands_v6_2",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_sidestep_then_turn",
+    "val_crouch_patrol",
+    "val_reverse_turn",
+    "val_lateral_crouch_transitions",
+    "val_grip_and_turn",
+    "val_crouch_reverse_sidestep",
+    "val_fast_turns_reverse"
+   ],
+   "iterations": 150,
+   "reward": 122.8354451751709,
+   "episode_length": 1000.0,
+   "minutes": 11.0,
+   "from": "g1edu_hands_v6_1"
+  },
+  {
+   "version": "6.3",
+   "name": "hands_v6_3",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_crouch_patrol",
+    "val_reverse_turn",
+    "val_grip_and_turn",
+    "val_crouch_reverse_sidestep",
+    "val_fast_turns_reverse"
+   ],
+   "iterations": 150,
+   "reward": 121.72619255065918,
+   "episode_length": 1000.0,
+   "minutes": 10.9,
+   "from": "g1edu_hands_v6_2"
+  },
+  {
+   "version": "6.4",
+   "name": "hands_v6_4",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_crouch_patrol",
+    "val_reverse_turn",
+    "val_lateral_crouch_transitions",
+    "val_grip_and_turn",
+    "val_crouch_reverse_sidestep",
+    "val_fast_turns_reverse"
+   ],
+   "iterations": 150,
+   "reward": 121.85405509948731,
+   "episode_length": 1000.0,
+   "minutes": 10.9,
+   "from": "g1edu_hands_v6_3"
+  },
+  {
+   "version": "6.5",
+   "name": "hands_v6_5",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_sidestep_then_turn",
+    "val_crouch_patrol",
+    "val_speed_changes",
+    "val_grip_and_turn",
+    "val_crouch_reverse_sidestep",
+    "val_cut_side_step"
+   ],
+   "iterations": 150,
+   "reward": 119.6011483001709,
+   "episode_length": 1000.0,
+   "minutes": 10.9,
+   "from": "g1edu_hands_v6_4"
+  },
+  {
+   "version": "6.6",
+   "name": "hands_v6_6",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_grip_and_turn",
+    "val_crouch_reverse_sidestep",
+    "val_cut_side_step"
+   ],
+   "iterations": 150,
+   "reward": 118.83806602478028,
+   "episode_length": 1000.0,
+   "minutes": 11.2,
+   "from": "g1edu_hands_v6_5"
+  },
+  {
+   "version": "6.7",
+   "name": "hands_v6_7",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_sidestep_then_turn",
+    "val_grip_and_turn",
+    "val_fast_turns_reverse"
+   ],
+   "iterations": 100,
+   "reward": 117.40713018417358,
+   "episode_length": 995.47,
+   "minutes": 11.7,
+   "from": "g1edu_hands_v6_6"
+  },
+  {
+   "version": "6.8",
+   "name": "hands_v6_8",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [],
+   "iterations": 100,
+   "reward": 120.10918411254883,
+   "episode_length": 1000.0,
+   "minutes": 11.4,
+   "from": "g1edu_hands_v6_7"
+  },
+  {
+   "version": "6.9",
+   "name": "hands_v6_9",
+   "accepted": false,
+   "why": "4 cases worse than g1edu_hands_v6_8",
+   "worse_cases": [
+    "val_sidestep_then_turn",
+    "val_reverse_turn",
+    "val_grip_and_turn",
+    "val_crouch_reverse_sidestep"
+   ],
+   "iterations": 100,
+   "reward": 120.77694145202636,
+   "episode_length": 1000.0,
+   "minutes": 11.4,
+   "from": "g1edu_hands_v6_8"
+  },
+  {
+   "version": "6.9",
+   "name": "hands_v6_9",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_sidestep_then_turn",
+    "val_grip_and_turn"
+   ],
+   "iterations": 100,
+   "reward": 120.77319046020507,
+   "episode_length": 1000.0,
+   "minutes": 11.7,
+   "from": "g1edu_hands_v6_8"
+  },
+  {
+   "version": "6.10",
+   "name": "hands_v6_10",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_fast_turns_reverse"
+   ],
+   "iterations": 100,
+   "reward": 120.18544021606445,
+   "episode_length": 1000.0,
+   "minutes": 11.7,
+   "from": "g1edu_hands_v6_9"
+  },
+  {
+   "version": "6.11",
+   "name": "hands_v6_11",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_grip_and_turn",
+    "val_crouch_reverse_sidestep",
+    "val_cut_side_step"
+   ],
+   "iterations": 100,
+   "reward": 117.94155059814453,
+   "episode_length": 1000.0,
+   "minutes": 11.7,
+   "from": "g1edu_hands_v6_10"
+  },
+  {
+   "version": "6.12",
+   "name": "hands_v6_12",
+   "accepted": true,
+   "why": "ok",
+   "worse_cases": [
+    "val_fast_turns_reverse"
+   ],
+   "iterations": 90,
+   "reward": 120.98716529846192,
+   "episode_length": 1000.0,
+   "minutes": 11.5,
+   "from": "g1edu_hands_v6_11"
+  }
+ ],
+ "seed": 113,
+ "anchor_onnx": "policies/g1edu_hands_v6_8/checkpoint.onnx",
+ "rollback": "2026-12-05: head rolled back from v6.12 to v6.8 (v6.9-v6.12 lost turn tracking, 0.85->0.64 rad/s); skills gate vs anchor added"
+}
