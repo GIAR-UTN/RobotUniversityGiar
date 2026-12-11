@@ -36,10 +36,9 @@ os.chdir(REPO)
 sys.path.insert(0, os.path.join(REPO, "logs/tools"))
 from live_run import update as live  # noqa: E402
 
-PY = "../RobotUniversityGiar/.venv-mjlab/bin/python"
+from paths import PY, WEB_POLICIES, link_into_web  # noqa: E402
 ENV = {**os.environ, "SIMULATOR": "mjlab", "PYTHONPATH": ""}
 RUNS = "logs/rsl_rl/rugiar_g1_edu_antagonist"
-HANDS = os.path.abspath("../RobotUniversityGiar-hands/policies")
 WS = "ws://localhost:9017/ws"
 
 ap = argparse.ArgumentParser()
@@ -132,9 +131,7 @@ def snapshot(run, n, ckpt):
     if os.path.exists(rlog):
         subprocess.run([PY, "logs/tools/curves.py", p, rlog], env=ENV, check=False, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
-    link = os.path.join(HANDS, name)
-    if not os.path.lexists(link):
-        os.symlink(os.path.abspath(p), link)
+    link_into_web(p, name)
     return name
 
 
@@ -143,7 +140,7 @@ def drop(name):
     r = call(("delete_policy", {"name": name}))
     if r is None or "error" in r[0]:
         return False
-    link = os.path.join(HANDS, name)
+    link = os.path.join(WEB_POLICIES, name)
     if os.path.islink(link):
         os.unlink(link)
     shutil.rmtree(f"policies/{name}", ignore_errors=True)

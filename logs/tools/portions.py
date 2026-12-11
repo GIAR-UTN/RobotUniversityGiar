@@ -22,7 +22,8 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.chdir(REPO)
-PY = "../RobotUniversityGiar/.venv-mjlab/bin/python"
+sys.path.insert(0, os.path.join(REPO, "logs/tools"))
+from paths import PY, link_into_web  # noqa: E402
 OUT = "logs/point_volume"
 ENV = {**os.environ, "SIMULATOR": "mjlab", "PYTHONPATH": ""}
 PREFIX = "g1edu_antagonist_point_volume"
@@ -93,9 +94,7 @@ def install(ckpt, run_log, base_name, top, ev):
                "trained_via": f"local RL, stage point_volume, points 0-{top} m, from {base_name} ({ckpt})",
                "gate": {x: y for x, y in ev.items() if x != "cases"}}, open(f"{p}/meta.json", "w"), indent=1)
     subprocess.run([PY, "logs/tools/curves.py", p, run_log], env=ENV, check=False)
-    hands = os.path.abspath("../RobotUniversityGiar-hands/policies/" + name)
-    if not os.path.lexists(hands):
-        os.symlink(os.path.abspath(p), hands)
+    link_into_web(p, name)
     subprocess.run([PY, "logs/tools/rf.py"], env=ENV, check=False)
     return p
 
