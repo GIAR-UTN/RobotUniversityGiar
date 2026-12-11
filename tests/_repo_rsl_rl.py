@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def require_repo_rsl_rl():
     mod = sys.modules.get("rsl_rl")
-    if mod is not None and not str(getattr(mod, "__file__", "") or "").startswith(str(ROOT)):
+    # compare with ROOT/rsl_rl itself: in CI the venvs live INSIDE the repo (ROOT/.venv-mjlab/...)
+    if mod is not None and not str(getattr(mod, "__file__", "") or "").startswith(str(ROOT / "rsl_rl")):
         pytest.skip(f"another rsl_rl ({mod.__file__}) is already loaded in this session; "
                     "covered by the Genesis job", allow_module_level=True)
