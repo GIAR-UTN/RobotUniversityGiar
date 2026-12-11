@@ -274,26 +274,40 @@ def test_random_points_in_the_cylinder(adapter):
         assert _command(adapter)[0, 3].item() == pytest.approx(0.5) and term.cfg.reach_frame == "fingertips"
         adapter.set_random_points(True, z_max=0.8)
         first = adapter.walk_target["random"]["point"]
-        adapter.RANDOM_TIMEOUT_S = 3 * adapter.env.step_dt   # a miss: the next point comes
+        r = adapter.walk_target["random"]                   # the order lasts a + b x d0 + hold
+        assert r["fit"] == {"a": 1.34, "b": 2.29, "hold": 1.0}
+        assert r["order_s"] == pytest.approx(1.34 + 2.29 * r["d0"] + 1.0, abs=0.02)
+        adapter.set_order_fit(0.0, 0.0, 3 * adapter.env.step_dt)   # a short order: a miss, the next comes
+        assert adapter.walk_target["random"]["order_s"] == pytest.approx(3 * adapter.env.step_dt, abs=0.01)
         for _ in range(4):
             adapter.before_step()
         r = adapter.walk_target["random"]
         assert r["missed"] == 1 and r["n"] == 2 and r["point"] != first
-        adapter.RANDOM_TOUCH_M = 10.0                       # reached at once, the next after the dwell
-        adapter.RANDOM_DWELL_S = 2 * adapter.env.step_dt
+        adapter.RANDOM_TOUCH_M = 10.0                       # reached at once, the next when the order ends
         for _ in range(4):
             adapter.before_step()
         r = adapter.walk_target["random"]
         assert r["touched"] >= 1 and r["n"] >= 3 and r["mean_time_s"] is not None
+        with pytest.raises(ValueError):
+            adapter.set_order_fit(a=float("nan"))
+        adapter.set_order_fit(b=99.0)                       # clamped, the others kept
+        assert adapter.order_fit["b"] == adapter.ORDER_FIT_LIMITS[1] and adapter.order_fit["a"] == 0.0
+        adapter.set_order_fit(*adapter.SETTLE_FIT, adapter.ORDER_HOLD_S)
         adapter.set_sticks([0.3, 0], [0, 0])                # a hand on the sticks ends it
         assert adapter.walk_target["random"] is None
+        hands = term.reach_pos_w()[0].clone()                # the baby run's scene: by each hand, 3 s
+        adapter.set_random_points(True, z_max=1.2, near_hands=True)
+        r = adapter.walk_target["random"]
+        assert r["near_hands"] and r["order_s"] == adapter.HAND_NEAR_S
+        assert float((term.target_w[0] - hands).norm(dim=-1).max()) < 0.6
         adapter.set_random_points(True)
+        assert not adapter.walk_target["random"]["near_hands"]
         adapter.set_random_points(False)
         assert adapter.walk_target["random"] is None and _command(adapter).abs().sum() == 0
         adapter.set_policy_stage("walk_point")            # back to a palm, unit magnitudes
         assert term.cfg.object_radius == 0 and term.cfg.reach_frame == "palm"
     finally:
-        for k in ("RANDOM_TIMEOUT_S", "RANDOM_TOUCH_M", "RANDOM_DWELL_S"):
+        for k in ("RANDOM_TOUCH_M",):
             adapter.__dict__.pop(k, None)
         adapter.set_sticks([0, 0], [0, 0])
         adapter.set_policy_stage("walk")
@@ -331,3 +345,5 @@ def test_service_surface(adapter):
         svc.set_point_height(0.1)
     with pytest.raises(NotImplementedError):
         svc.set_random_points(True)
+    with pytest.raises(NotImplementedError):
+        svc.set_order_fit(1.0, 2.0, 0.5)

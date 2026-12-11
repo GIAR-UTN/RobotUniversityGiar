@@ -445,13 +445,21 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
     """Random points: each hand's ball is drawn in this range x OBJECT_RADIUS, as in training."""
     RANDOM_TOUCH_M = 0.12
     """Random points: a hand this near its point (m, palm to aim) has reached it."""
-    SETTLE_FIT = (1.15, 2.78)
+    SETTLE_FIT = (1.34, 2.29)
     """Expected settling time of an order, a + b x d (s, d = farthest hand to its point in m when it
-    appears): legged_gym/scripts/settle_calib.py's median fit (antagonist worktree), point_floor,
-    2026-12-09. The web marks it on the live chart: the event length to train with."""
-    RANDOM_DWELL_S, RANDOM_TIMEOUT_S = 1.5, 20.0
-    """Random points: the next one comes this long after both hands reached theirs, or
-    after the timeout if they did not (a miss): time enough to walk in from the edge."""
+    appears): legged_gym/scripts/settle_calib.py's median fit (antagonist worktree) on a
+    fingertip-trained policy (pv_40cm_s501 model_1085), 2026-12-10; point_floor gave 1.15 + 2.78 d.
+    The web marks it on the live chart: the event length to train with."""
+    ORDER_HOLD_S = 1.0
+    """Random points (José, 2026-12-09: train and show only the TRANSIENT): each order lasts
+    a + b x d0 + hold seconds (SETTLE_FIT plus this short hold), then the next comes, reached
+    or not. Tunable live with set_order_fit (the web's three fields next to Random points)."""
+    ORDER_FIT_LIMITS = (0.0, 30.0)
+    HAND_NEAR_S = 3.0
+    """Random points "near the hands" (José, 2026-12-10, the baby run): each point drawn right
+    next to its hand, more above than below (HandTargetCommand._bring_to_hands, as in training
+    with --hand_near), every order this long, fixed."""
+    """set_order_fit: each of a, b (s/m) and hold is clamped to this range."""
     """set_point_height's limits (m). walk_point trains 0-0.2 m so far: higher is untrained, for when it is."""
     NEW_ORDER_RAD = 0.17
     """A stick that moves less than this (10 deg) keeps the order, so a shaky
@@ -464,6 +472,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         self._stick_zone = "far"        # the band the sticks move in: "far" | "reach" | "all"
         self._point_z = self.POINT_Z    # set_point_height: height of the sticks' points and of set_hand_point's default
         self._random = None             # set_random_points: the running test, or None
+        self._order_fit = (*self.SETTLE_FIT, self.ORDER_HOLD_S)  # set_order_fit: (a, b, hold) of an order's length
         self._volume = False            # point_volume policy: magnitudes are ball sizes
         self._sizes = [1.0, 1.0]        # point_volume: each hand's ball, x OBJECT_RADIUS
         self._mode = "stick"            # "stick" | "sticks" | "point"
@@ -677,12 +686,14 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         if self._point:
             self._term().target_w[..., 2] = self._point_z
 
-    def set_random_points(self, on: bool, z_max: float | None = None) -> None:
+    def set_random_points(self, on: bool, z_max: float | None = None, near_hands: bool = False) -> None:
         """Random points (José, 2026-12-09), the scene point_volume trains on: a place drawn
         at random in the cylinder over the figure (uniform over its area, from the torso's
         edge to the outer one, 0..z_max m high), both hands 20 cm apart around it, fixed in
-        the world. The next comes RANDOM_DWELL_S after both palms got within RANDOM_TOUCH_M
-        of theirs, or after RANDOM_TIMEOUT_S (a miss). Off = the points are taken away."""
+        the world. Each order lasts its settling time, a + b x d0 + hold (set_order_fit, d0 =
+        farthest hand to its point when it appears), then the next comes: reached if both
+        hands got within RANDOM_TOUCH_M of theirs by then, missed if not. Off = the points
+        are taken away."""
         if not on:
             if self._random is not None:
                 self._random = None
@@ -694,11 +705,13 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         if not math.isfinite(z_max):
             raise ValueError("z_max must be finite")
         z_max = max(self.POINT_Z_RANGE[0], min(self.POINT_Z_RANGE[1], z_max))
-        self._random = {"z_max": z_max, "n": 0, "touched": 0, "missed": 0, "times": []}
+        self._random = {"z_max": z_max, "n": 0, "touched": 0, "missed": 0, "times": [], "near_hands": bool(near_hands)}
         self._next_random_point()
 
     def _next_random_point(self) -> None:
         r, fig = self._random, self._term().figure
+        if r.get("near_hands"):
+            return self._next_point_near_hands()
         a = random.uniform(-math.pi, math.pi)
         lv = math.sqrt(random.uniform(fig.inner ** 2, fig.outer ** 2))  # uniform over the area
         rad = lv / float(fig.level(math.cos(a), math.sin(a)))
@@ -711,8 +724,54 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         term = self._term()
         on = term.magnitude[0] > 0
         d0 = float(term.aim_error()[0][on].max()) if bool(on.any()) else 0.0
-        a, b = self.SETTLE_FIT
-        r.update(d0=round(d0, 3), expected_s=round(a + b * d0, 2))
+        a, b, hold = self._order_fit
+        r.update(d0=round(d0, 3), expected_s=round(a + b * d0, 2), order_s=round(a + b * d0 + hold, 2))
+
+    def _next_point_near_hands(self) -> None:
+        """The baby run's scene: each hand's point a few cm from it, mostly above (training's
+        _bring_to_hands with the same defaults), fixed in the world, HAND_NEAR_S seconds."""
+        r, term, dev = self._random, self._term(), self.env.device
+        self._sizes = [random.uniform(*self.RANDOM_SIZES) for _ in range(2)]
+        mag = torch.tensor([[s if self._volume else 1.0 for s in self._sizes]], device=dev).expand(self.num_envs, 2)
+        walk_z, term.cfg.walk_z = term.cfg.walk_z, (0.0, r["z_max"])
+        try:
+            term._bring_to_hands(self._ids, torch.ones(len(self._ids), dtype=torch.bool, device=dev), mag)
+        finally:
+            term.cfg.walk_z = walk_z
+        self._mode, self._order = "hands", None
+        self._pin_command()
+        p = term.hand_points()[0].mean(0).tolist()
+        z = float(term.target_w[0, :, 2].mean())
+        self._point_z = z
+        r.update(point=[round(p[0], 3), round(p[1], 3), round(z, 3)], zone=term.figure.zone(*p), ticks=0, reached=None,
+                 best_m=None)
+        r["n"] += 1
+        on = term.magnitude[0] > 0
+        d0 = float(term.aim_error()[0][on].max()) if bool(on.any()) else 0.0
+        a, b, _ = self._order_fit
+        r.update(d0=round(d0, 3), expected_s=round(a + b * d0, 2), order_s=self.HAND_NEAR_S)
+
+    def set_order_fit(self, a: float | None = None, b: float | None = None, hold: float | None = None) -> None:
+        """An order's length = a + b x d0 + hold (s; d0 in m), for the random points: José tunes
+        it watching the live settle ticks. None keeps a value. Applies from the next order on,
+        the running one's length is redrawn too so a change shows at once."""
+        lo, hi = self.ORDER_FIT_LIMITS
+        vals = []
+        for new_v, cur in zip((a, b, hold), self._order_fit):
+            v = cur if new_v is None else float(new_v)
+            if not math.isfinite(v):
+                raise ValueError("order fit values must be finite")
+            vals.append(max(lo, min(hi, v)))
+        self._order_fit = tuple(vals)
+        r = self._random
+        if r is not None and r.get("d0") is not None and not r.get("near_hands"):
+            a, b, hold = self._order_fit
+            r.update(expected_s=round(a + b * r["d0"], 2), order_s=round(a + b * r["d0"] + hold, 2))
+
+    @property
+    def order_fit(self) -> dict:
+        a, b, hold = self._order_fit
+        return {"a": a, "b": b, "hold": hold}
 
     def _random_tick(self) -> None:
         r = self._random
@@ -728,10 +787,9 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
             r["reached"] = t
             r["touched"] += 1
             r["times"] = (r["times"] + [round(t, 1)])[-50:]
-        if r["reached"] is not None and t - r["reached"] >= self.RANDOM_DWELL_S:
-            self._next_random_point()
-        elif r["reached"] is None and t >= self.RANDOM_TIMEOUT_S:
-            r["missed"] += 1
+        if t >= r["order_s"]:                               # the transient is over: next order
+            if r["reached"] is None:
+                r["missed"] += 1
             self._next_random_point()
 
     @property
@@ -743,7 +801,8 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
                 "missed": r["missed"], "elapsed_s": round(r["ticks"] * self.env.step_dt, 1),
                 "reached_s": None if r["reached"] is None else round(r["reached"], 1), "best_m": r["best_m"],
                 "mean_time_s": round(sum(r["times"]) / len(r["times"]), 1) if r["times"] else None,
-                "touch_m": self.RANDOM_TOUCH_M, "timeout_s": self.RANDOM_TIMEOUT_S}
+                "touch_m": self.RANDOM_TOUCH_M, "order_s": r.get("order_s"), "expected_s": r.get("expected_s"),
+                "d0": r.get("d0"), "fit": self.order_fit, "near_hands": r.get("near_hands", False)}
 
     def set_walk_target(self, x: float, y: float, magnitude: float = 1.0) -> None:
         """Walk to (x, y) m in the current heading frame at magnitude x top speed."""
@@ -835,7 +894,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         r = self._random
         if r is not None:
             return {"n": r["n"], "z": round(self._point_z, 3), "d0": r.get("d0"), "expected_s": r.get("expected_s"),
-                    "reached_s": None if r["reached"] is None else round(r["reached"], 2)}
+                    "order_s": r.get("order_s"), "reached_s": None if r["reached"] is None else round(r["reached"], 2)}
         return None
 
     def send_action(self, action: torch.Tensor):

@@ -499,13 +499,17 @@ by the launcher (logs/tools/live_run.py in the antagonist worktree does it):
 
   {"id", "policy_name", "task", "command", "log_path", "pid", "started_at",
    "max_minutes"?, "max_iterations"?, "num_envs"?, "base_policy"?, "phase"?, "note"?,
-   "status"?: "running" | "done" | "failed", "finished_at"?}
+   "status"?: "running" | "done" | "failed", "finished_at"?,
+   "snapshot"?, "snapshot_iter"?, "snapshot_at"?, "snapshot_cost_s"?, "monitor"?: bool, "backend"?}
 
+snapshot* is the newest cut of the run that is already a policy in the web (written by the
+antagonist worktree's logs/tools/live_snapshot.py); monitor=false asks that watcher to stop
+cutting (the training itself never waits on it). set_monitor() is the only write the web does.
 Read-only here: the web never starts, stops or deletes these. Progress comes from the tail of
 log_path (mjlab_train's "Learning iteration N/M"); a run whose pid is gone without a final status
 is shown as "stopped"."""
 
-_ITER_RE = re.compile(rb"Learning iteration (\d+)/(\d+)")
+_ITER_RE_BYTES = re.compile(rb"Learning iteration (\d+)/(\d+)")
 
 
 class ExternalRuns:
@@ -537,7 +541,7 @@ class ExternalRuns:
             with open(log_path, "rb") as f:
                 f.seek(0, os.SEEK_END)
                 f.seek(max(0, f.tell() - self.TAIL_BYTES))
-                found = _ITER_RE.findall(f.read())
+                found = _ITER_RE_BYTES.findall(f.read())
         except OSError:
             return None
         return int(found[-1][0]) + 1 if found else None
@@ -573,11 +577,34 @@ class ExternalRuns:
                 "finished_at": None if state == "running" else end,
                 "elapsed_s": round(end - started, 1), "error": d.get("error"),
                 "log_path": d.get("log_path"), "base_policy": d.get("base_policy"),
-                "phase": d.get("phase"), "note": d.get("note"), "backend": "local", "job_type": "train",
+                "phase": d.get("phase"), "note": d.get("note"), "backend": d.get("backend") or "local",
+                "job_type": "train", "snapshot": d.get("snapshot"), "snapshot_iter": d.get("snapshot_iter"),
+                "snapshot_at": d.get("snapshot_at"), "snapshot_cost_s": d.get("snapshot_cost_s"),
+                "monitor": bool(d.get("monitor", True)),
             })
         out.sort(key=lambda j: -j["started_at"])
         self._cache = out
         return out
+
+
+    def set_monitor(self, run_id: str, on: bool) -> dict:
+        """Live cuts of an external run on (True) or off. Only the "monitor" key is written, the
+        launcher owns the rest of the file; the run keeps training either way."""
+        rid = run_id[4:] if run_id.startswith("ext:") else run_id
+        if not rid or "/" in rid or rid.startswith("."):
+            raise ValueError(f"bad run id {run_id!r}")
+        fp = self.folder / f"{rid}.json"
+        if not fp.exists():
+            raise ValueError(f"no external run {rid!r}")
+        d = json.loads(fp.read_text())
+        if (d.get("backend") or "local") != "local":
+            raise ValueError(f"{rid} runs on {d.get('backend')}: no live cuts there")
+        d["monitor"] = bool(on)
+        tmp = fp.with_name(fp.name + ".tmp")
+        tmp.write_text(json.dumps(d, indent=1))
+        os.replace(tmp, fp)
+        self._at = 0.0  # next status() re-reads
+        return {"id": f"ext:{rid}", "monitor": d["monitor"]}
 
 
 class TrainingManager:
@@ -2075,6 +2102,9 @@ class TrainingManager:
                 job.status = "failed"
                 job.error = f"training process exited cleanly but its result file was unreadable: {e}"
         return newly_done
+
+    def set_run_monitor(self, run_id: str, on: bool) -> dict:
+        return self._external.set_monitor(run_id, on)
 
     def status(self) -> List[dict]:
         own = [j.to_dict() for j in sorted(self.jobs.values(), key=lambda j: -j.started_at)]

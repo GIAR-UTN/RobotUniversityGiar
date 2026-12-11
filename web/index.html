@@ -959,6 +959,11 @@
   }
   .job-copy-btn:hover{border-color:var(--accent2); color:var(--accent2);}
   .job-copy-btn.copied{border-color:var(--accent2); color:var(--accent2);}
+  .job-copy-btn.on{border-color:var(--accent2); color:var(--accent2);}
+  .job-copy-btn:disabled{opacity:.45; cursor:default;}
+  .job-live-row{display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; font-size:12px;}
+  .job-live-info{opacity:.8;}
+  .job-row.watching{outline:1px solid var(--accent2); outline-offset:2px;}
   .job-row .job-error{margin-top:.3rem; color:var(--danger); font-size:.7rem;}
 
   footer{padding:.35rem 1rem; font-size:.72rem; color:var(--muted); border-top:1px solid var(--line);}
@@ -1291,7 +1296,12 @@
           </svg>
           <p class="sticks-key"><label><input type="checkbox" id="random-points"> Random points in the cylinder</label>
             up to <input type="number" id="random-zmax" value="1.0" min="0" max="1.2" step="0.1" style="width:4em"> m high
+            <label title="As the baby run trains: each point a few cm from its hand, mostly above, 3 s each"><input type="checkbox" id="random-near"> near the hands</label>
             <span id="random-info" class="field-hint"></span></p>
+          <p class="sticks-key" title="Each order lasts its settling time, then the next comes, reached or not. Tune it watching the live ticks (Info dock).">Order length:
+            <input type="number" id="order-a" value="1.34" min="0" max="30" step="0.05" style="width:4.5em"> s +
+            <input type="number" id="order-b" value="2.29" min="0" max="30" step="0.1" style="width:4.5em"> s/m &times; distance +
+            <input type="number" id="order-hold" value="1.0" min="0" max="30" step="0.1" style="width:4em"> s hold</p>
           <p class="sticks-key" id="stick-zone" role="radiogroup" aria-label="Where the sticks put the points">Sticks move in:
             <label><input type="radio" name="stick-zone" value="far" checked> Blue (walk there)</label>
             <label><input type="radio" name="stick-zone" value="reach"> Green (point with the hands)</label>

@@ -173,6 +173,13 @@ class ControlService:
         if self.training is not None:
             self.training.forget_source(name)
 
+    def set_run_monitor(self, run_id: str, on: bool = True) -> dict:
+        """Live cuts of a training running outside the web (its card's 👁 switch). Off: the
+        training goes on without being cut; on again: the next cut is the newest checkpoint."""
+        if self.training is None:
+            raise NotImplementedError("no training manager")
+        return self.training.set_run_monitor(run_id, on)
+
     def refresh_local_policies(self) -> list:
         """Rescans ./policies/<name>/ for folders not yet loaded into THIS
         running process and loads/registers each one — the counterpart to
@@ -984,15 +991,25 @@ class ControlService:
         fn(zone)
         return {"ok": True}
 
-    def set_random_points(self, on: bool, z_max: Optional[float] = None) -> dict:
+    def set_random_points(self, on: bool, z_max: Optional[float] = None, near_hands: bool = False) -> dict:
         """Antagonist family: random points in the cylinder over the figure, one after the
         other (the next once both hands reached theirs, or after a timeout): the scene the
         point_volume stage trains on. Status: walk_target.random (counts, times)."""
         fn = getattr(self.adapter, "set_random_points", None)
         if fn is None:
             raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
-        fn(bool(on), z_max)
+        fn(bool(on), z_max, bool(near_hands))
         return {"ok": True}
+
+    def set_order_fit(self, a: Optional[float] = None, b: Optional[float] = None, hold: Optional[float] = None) -> dict:
+        """Antagonist family: length of each random-points order, a + b x d0 + hold seconds
+        (d0 = farthest hand to its point when it appears, m): the settling time to show and
+        train with. None keeps a value. Status: walk_target.random.fit."""
+        fn = getattr(self.adapter, "set_order_fit", None)
+        if fn is None:
+            raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
+        fn(a, b, hold)
+        return {"ok": True, "fit": self.adapter.order_fit}
 
     def set_point_height(self, z: float) -> dict:
         """Antagonist family: height above the floor (m) of the hands' points from now on,

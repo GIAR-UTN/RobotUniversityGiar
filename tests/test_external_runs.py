@@ -63,3 +63,27 @@ def test_policy_created_dates_the_folder_and_caches(tmp_path, monkeypatch):
     assert s._policy_created("missing") is None
     (tmp_path / "policies" / "missing").mkdir()
     assert s._policy_created("missing") is None     # cached until the server restarts
+
+
+def test_monitor_switch_and_live_cut_fields(tmp_path):
+    """The card's 👁 row: newest cut passed through, monitor on by default, set_monitor writes
+    only that key, refuses unknown ids, path tricks and Kaggle runs (no live cuts there)."""
+    import pytest
+    from legged_gym.control.service import ControlService
+    from legged_gym.control.training import TrainingManager
+    _write(tmp_path, "r", pid=os.getpid(), snapshot="r_it50", snapshot_iter=50, note="keep me")
+    tm = TrainingManager(external_dir=tmp_path)
+    j = tm.status()[0]
+    assert (j["snapshot"], j["snapshot_iter"], j["monitor"], j["backend"]) == ("r_it50", 50, True, "local")
+    s = ControlService.__new__(ControlService)
+    s.training = tm
+    assert s.set_run_monitor("ext:r", False) == {"id": "ext:r", "monitor": False}
+    d = json.loads((tmp_path / "r.json").read_text())
+    assert d["monitor"] is False and d["note"] == "keep me"
+    assert tm.status()[0]["monitor"] is False       # re-read at once, not after REFRESH_S
+    for bad in ("ext:nope", "ext:../r", ""):
+        with pytest.raises(ValueError):
+            tm.set_run_monitor(bad, True)
+    _write(tmp_path, "k", pid=os.getpid(), backend="kaggle")
+    with pytest.raises(ValueError):
+        tm.set_run_monitor("ext:k", False)

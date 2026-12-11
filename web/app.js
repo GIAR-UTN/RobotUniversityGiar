@@ -1199,6 +1199,7 @@ function applyStatus(status) {
     updateCommandUI();
   }
 
+  followWatchedRun(status.training_jobs || []);
   renderTrainingJobs(status.training_jobs || []);
   renderTelemetry(status.telemetry);
   onRaceTelemetry();
@@ -2522,20 +2523,37 @@ function drawIso(wt) {
   $('#iso-points').replaceChildren(...pts);
   const r = wt.random;
   $('#random-points').checked = !!r;
+  if (r && document.activeElement !== $('#random-near')) $('#random-near').checked = !!r.near_hands;
   $('#random-info').textContent = r
     ? `point ${r.n} (${r.zone === 'far' ? 'blue' : 'green'}, ${Math.round(r.point[2] * 100)} cm high): `
       + (r.reached_s != null ? `reached in ${r.reached_s} s` : `${r.elapsed_s} s, nearest ${Math.round((r.best_m ?? 0) * 100)} cm`)
       + ` · reached ${r.touched}, missed ${r.missed}` + (r.mean_time_s != null ? `, ${r.mean_time_s} s on average` : '')
-      + ` (within ${Math.round(r.touch_m * 100)} cm, ${r.timeout_s} s at most)`
+      + ` (within ${Math.round(r.touch_m * 100)} cm; this order ${r.order_s} s for ${r.d0} m)`
     : '';
+  if (r?.fit) {  // show the server's fit, except in a field being edited
+    for (const k of ['a', 'b', 'hold']) {
+      const el = $(`#order-${k}`);
+      if (document.activeElement !== el) el.value = r.fit[k];
+    }
+  }
 }
 $('#random-points').addEventListener('change', (ev) => {
-  if (localControlEnabled) send('set_random_points', { on: ev.target.checked, z_max: Number($('#random-zmax').value) });
+  if (localControlEnabled) send('set_random_points', { on: ev.target.checked, z_max: Number($('#random-zmax').value), near_hands: $('#random-near').checked });
+  ev.target.blur();
+});
+for (const k of ['a', 'b', 'hold']) {
+  $(`#order-${k}`).addEventListener('change', (ev) => {
+    const v = Number(ev.target.value);
+    if (localControlEnabled && Number.isFinite(v)) send('set_order_fit', { [k]: v });
+  });
+}
+$('#random-near').addEventListener('change', (ev) => {
+  if (localControlEnabled && $('#random-points').checked) send('set_random_points', { on: true, z_max: Number($('#random-zmax').value), near_hands: ev.target.checked });
   ev.target.blur();
 });
 $('#random-zmax').addEventListener('change', () => {
   isoHeightDrawn = null;
-  if (localControlEnabled && $('#random-points').checked) send('set_random_points', { on: true, z_max: Number($('#random-zmax').value) });
+  if (localControlEnabled && $('#random-points').checked) send('set_random_points', { on: true, z_max: Number($('#random-zmax').value), near_hands: $('#random-near').checked });
 });
 
 let zonePickedT = 0;
@@ -4809,6 +4827,85 @@ function copyToClipboard(text, btn) {
   }).catch(() => { btn.textContent = 'Copy failed'; });
 }
 
+// ---- watching a policy while it is being made (José, 2026-12-11) ----
+// A training launched outside the web (portions.py) leaves live cuts of itself in the web:
+// policies `<run>_it<N>`, the newest named in its card (job.snapshot, by live_snapshot.py).
+// "Watch live" puts the newest cut on the robot and keeps following each new one, always
+// through request_switch (the SafetyGovernor decides). It stops when you press it again (back
+// to the policy you had) or when you pick any other policy yourself. The Monitor switch turns
+// the cuts off in the trainer (set_run_monitor): the training goes on, nothing is cut.
+let watchRun = null; // {id, last, confirmed, back}
+
+function followWatchedRun(jobs) {
+  if (!watchRun || !latestStatus) return;
+  const job = jobs.find((j) => j.id === watchRun.id);
+  if (!job || job.status !== 'running') { watchRun = null; return; }
+  const { active, pending } = latestStatus;
+  if (watchRun.last && active === watchRun.last) watchRun.confirmed = true;
+  if (watchRun.confirmed && active !== watchRun.last && pending !== watchRun.last) {
+    watchRun = null; // another policy was chosen: stop following
+    return;
+  }
+  const cut = job.snapshot;
+  if (cut && cut !== watchRun.last && (latestStatus.policies || []).includes(cut)) {
+    send('request_switch', { name: cut });
+    watchRun.last = cut;
+    watchRun.confirmed = false;
+  }
+}
+
+function liveCutsRow(job) {
+  const box = document.createElement('div');
+  box.className = 'job-live-row';
+  if (job.backend && job.backend !== 'local') {
+    box.textContent = `👁 no live cuts while it runs on ${job.backend}`;
+    return box;
+  }
+  const watching = watchRun && watchRun.id === job.id;
+  const watchBtn = document.createElement('button');
+  watchBtn.type = 'button';
+  watchBtn.className = 'job-copy-btn' + (watching ? ' on' : '');
+  watchBtn.textContent = watching ? '👁 Watching live' : '👁 Watch live';
+  watchBtn.disabled = !job.snapshot && !watching;
+  watchBtn.title = 'Run the newest cut of this training on the robot and follow each new cut. '
+    + 'Press again to go back to the policy you had.';
+  watchBtn.onclick = () => {
+    if (watchRun && watchRun.id === job.id) {
+      const back = watchRun.back;
+      watchRun = null;
+      if (back && latestStatus && back !== latestStatus.active) send('request_switch', { name: back });
+    } else {
+      watchRun = { id: job.id, last: null, confirmed: false, back: latestStatus && latestStatus.active };
+      followWatchedRun(latestStatus.training_jobs || []);
+    }
+  };
+  box.appendChild(watchBtn);
+
+  const monBtn = document.createElement('button');
+  monBtn.type = 'button';
+  monBtn.className = 'job-copy-btn' + (job.monitor ? ' on' : '');
+  monBtn.textContent = job.monitor ? '⏺ Monitor on' : '⏸ Monitor off';
+  monBtn.title = job.monitor
+    ? 'Stop cutting this training (it keeps training, untouched)'
+    : 'Cut it again: the next cut is the newest checkpoint';
+  monBtn.onclick = () => send('set_run_monitor', { run_id: job.id, on: !job.monitor });
+  box.appendChild(monBtn);
+
+  const info = document.createElement('span');
+  info.className = 'job-live-info';
+  if (!job.monitor) {
+    info.textContent = 'no cuts: training alone';
+  } else if (job.snapshot) {
+    const ago = job.snapshot_at ? formatDuration(Date.now() / 1000 - job.snapshot_at) : '?';
+    info.textContent = `newest cut: iteration ${job.snapshot_iter}, ${ago} ago`
+      + (job.snapshot_cost_s ? ` (a cut costs ~${job.snapshot_cost_s} s, lowest priority)` : '');
+  } else {
+    info.textContent = 'waiting for the first cut…';
+  }
+  box.appendChild(info);
+  return box;
+}
+
 function renderTrainingJobs(jobs) {
   // Dedupe on everything except elapsed_s's raw per-tick ticking — elapsed_s
   // pushes every status update while a job runs (~10Hz), and rebuilding
@@ -4964,6 +5061,9 @@ function renderTrainingJobs(jobs) {
     copyBtn.onclick = () => copyToClipboard(job.command, copyBtn);
     cmdRow.appendChild(copyBtn);
     row.appendChild(cmdRow);
+
+    if (job.external) row.appendChild(liveCutsRow(job));
+    if (watchRun && watchRun.id === job.id) row.classList.add('watching');
 
     if (job.error) {
       const err = document.createElement('div');
