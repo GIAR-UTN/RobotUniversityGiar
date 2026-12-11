@@ -6070,7 +6070,7 @@ def step(self, obs):
     --policy stable:/path/to/unitree_rl_gym/deploy/pre_train/g1/motion.pt \
     --policy crouch:logs/g1_crouch/&lt;run_name&gt;/exported/policy_lstm_1.pt \
     --active stable
-# open http://localhost:9006 — Restart / Pause / per-policy switch buttons,
+# open http://localhost:9021 — Restart / Pause / per-policy switch buttons,
 # a live "active policy" label, running against Genesis via viser (a web-based
 # 3D viewer — Genesis's own native window has a rendering bug on this Mac/asset
 # combination, so viser is what actually works here).</code></pre>
@@ -6119,7 +6119,11 @@ def step(self, obs):
 // vx, vy in m/s, yaw in rad/s — clamped server-side to the exact envelope
 // the active policy was trained across (out-of-range values are silently
 // clamped, not rejected). Call this at whatever rate your controller polls
-// (e.g. every gamepad tick) — there's no need to throttle it yourself.</code></pre>
+// (e.g. every gamepad tick) — there's no need to throttle it yourself.
+//
+// Height-capable tasks (e.g. Rugiar-G1Edu-Velocity-Height) also accept
+// "height": 0.60 — target base height in meters, clamped to that task's
+// trained height range. Omit it to leave the current height unchanged.</code></pre>
         </details>
 
         <p>The rest of the surface — every method <code>ControlServer</code> will dispatch:</p>
@@ -6127,7 +6131,7 @@ def step(self, obs):
           <thead><tr><th>method</th><th>params</th><th>what it does</th></tr></thead>
           <tbody>
             <tr><td><code>status</code></td><td>—</td><td>one-shot snapshot of everything the ~10Hz broadcast (below) already pushes you</td></tr>
-            <tr><td><code>set_command</code></td><td><code>vx, vy, yaw</code></td><td>manual walking velocity — see above</td></tr>
+            <tr><td><code>set_command</code></td><td><code>vx, vy, yaw[, height]</code></td><td>manual walking velocity — see above. <code>height</code> is optional and only meaningful on height-capable tasks.</td></tr>
             <tr><td><code>request_switch</code></td><td><code>name</code></td><td>cross-fade to a different loaded policy (§12)</td></tr>
             <tr><td><code>pause</code> / <code>resume</code></td><td>—</td><td>hold position / resume the policy loop</td></tr>
             <tr><td><code>restart</code></td><td>—</td><td>sim: instant reset. Real: NOT instant — re-runs the zero-torque → move-to-default → hold sequence from §9, gated by the physical remote. Grayed out entirely when <code>status().capabilities.restart</code> is <code>false</code>.</td></tr>
@@ -6231,8 +6235,8 @@ def step(self, obs):
           <summary><span>Review any single checkpoint, live, in the browser</span> <span class="file">legged_gym/scripts/play.py</span></summary>
           <pre><code>python legged_gym/scripts/play.py --task=g1_crouch --cpu --num_envs=1 \
     --load_run=&lt;run_name&gt; --ckpt=200 \
-    --viewer=viser --viser_port=9006
-# open http://localhost:9006 — omit --ckpt for the latest checkpoint in that run.
+    --viewer=viser --viser_port=9021
+# open http://localhost:9021 — omit --ckpt for the latest checkpoint in that run.
 # Genesis's own native window has a rendering bug on this Mac/asset combination,
 # so --viewer=viser (a web view) is what actually works, same as the swap demo.</code></pre>
         </details>
@@ -6283,7 +6287,7 @@ rugiar train --task g1 --name my_first_walk_v2 \
           <ul style="margin-bottom:0;">
             <li>While it's running: <code>rugiar</code> streams the live training log to the terminal — watch <strong>mean reward</strong>, <strong>mean episode length</strong>, and <strong>action noise std</strong> scroll by every iteration (see "The three vitals," right below).</li>
             <li>The control web's Create Policy panel shows the exact same three numbers as live-updating result tiles, if a job was launched from the browser instead — same underlying <code>TrainingManager</code>, so a job started from either door shows up in the other.</li>
-            <li>Once you have any checkpoint: <strong>watch it, don't just read the numbers</strong> — <code>python legged_gym/scripts/play.py --task=g1 --load_run=&lt;run_name&gt; --ckpt=&lt;N&gt; --viewer=viser --viser_port=9006</code>, then open <code>http://localhost:9006</code>. A good-looking reward curve is not proof a policy walks — see "Watch a checkpoint before trusting it" in §14, and the anti-patterns list at the end of this section.</li>
+            <li>Once you have any checkpoint: <strong>watch it, don't just read the numbers</strong> — <code>python legged_gym/scripts/play.py --task=g1 --load_run=&lt;run_name&gt; --ckpt=&lt;N&gt; --viewer=viser --viser_port=9021</code>, then open <code>http://localhost:9021</code>. A good-looking reward curve is not proof a policy walks — see "Watch a checkpoint before trusting it" in §14, and the anti-patterns list at the end of this section.</li>
           </ul>
         </div>
 

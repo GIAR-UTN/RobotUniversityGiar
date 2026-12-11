@@ -18,7 +18,7 @@ from legged_gym.utils.props import (
     default_rough_terrain_props, ROUGH_TERRAIN_TRACK_LENGTH, ROUGH_TERRAIN_START_GAP,
     ROUGH_TERRAIN_MAX_STEP, ROUGH_TERRAIN_STEP_CURVE_K, ROUGH_TERRAIN_BASE_HEIGHT,
     ROUGH_TERRAIN_SPAWN_SETBACK,
-    default_agility_course_props,
+    default_agility_course_props, default_agility_mini_props,
 )
 from legged_gym.utils.competition_props import (
     default_factory_handling_props, default_factory_sorting_props,
@@ -71,6 +71,8 @@ _OBSTACLE_COURSE_PROPS, _OBSTACLE_COURSE_LENGTH = default_obstacle_course_props(
 # Same reasoning as _OBSTACLE_COURSE_PROPS above -- default_agility_course_props() is
 # deterministic too.
 _AGILITY_COURSE_PROPS, _AGILITY_COURSE_LENGTH = default_agility_course_props()
+_AGILITY_MINI_PROPS, _AGILITY_MINI_LENGTH, _ = default_agility_mini_props(stairs=False)
+_AGILITY_MINI_STAIRS_PROPS, _AGILITY_MINI_STAIRS_LENGTH, _ = default_agility_mini_props(stairs=True)
 
 
 SCENARIOS: dict = {
@@ -211,6 +213,41 @@ SCENARIOS: dict = {
         web_options=lambda opts: {"track_length": _AGILITY_COURSE_LENGTH},
         ready_button_visible=True,
         ready_button_armed_by_default=True,
+    ),
+    # The agility course cut to the minimum, as a quick benchmark: corridor +
+    # duck bar, and the same plus a short flight of steps. See
+    # props.py::default_agility_mini_props().
+    "agility_mini": Scenario(
+        name="agility_mini",
+        spawn_props=lambda opts: _AGILITY_MINI_PROPS,
+        init_state_rot=RACE_SPAWN_ROT,
+        fail_to_terminal_time_s=RACE_FAIL_HOLD_S,
+        web_options=lambda opts: {"track_length": _AGILITY_MINI_LENGTH},
+        ready_button_visible=True,
+        ready_button_armed_by_default=True,
+    ),
+    "agility_mini_stairs": Scenario(
+        name="agility_mini_stairs",
+        spawn_props=lambda opts: _AGILITY_MINI_STAIRS_PROPS,
+        init_state_rot=RACE_SPAWN_ROT,
+        fail_to_terminal_time_s=RACE_FAIL_HOLD_S,
+        web_options=lambda opts: {"track_length": _AGILITY_MINI_STAIRS_LENGTH},
+        ready_button_visible=True,
+        ready_button_armed_by_default=True,
+    ),
+    # Moving tiles (José, 2026-12-06): an 11x11 field of 0.35 m tiles whose
+    # heights change twice per training iteration, the floor of the antagonist
+    # "stand_tiles" stage. mjlab only: the tiles are mocap bodies driven by
+    # events, built by mjlab_tasks/moving_tiles.py::add_moving_tiles() (the
+    # SAME function the training stage calls) from
+    # legged_gym/control/mjlab_scenarios.py, not static props -- so the
+    # Genesis drivers show an empty arena for it. Options override the
+    # training defaults (e.g. max_height=0.05 to raise the bar).
+    "moving_tiles": Scenario(
+        name="moving_tiles",
+        spawn_props=lambda opts: [],
+        web_options=lambda opts: dict(opts),
+        ready_button_visible=True,
     ),
 }
 

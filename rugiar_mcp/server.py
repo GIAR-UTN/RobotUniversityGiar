@@ -132,9 +132,11 @@ async def get_command_limits() -> dict:
     cfg = await _fetch_config()
     ranges = cfg.get("command_ranges", {})
     limit = status.get("operator_speed_limit", 1.0)
-    def scale(r):
-        return [r[0]*limit, r[1]*limit]
-    effective = {k: scale(v) for k, v in ranges.items()}
+    def scale(key, r):
+        # Height is a target, not a speed: the operator speed limit caps
+        # velocities only, so leave a `height` range untouched.
+        return r if key == "height" else [r[0]*limit, r[1]*limit]
+    effective = {k: scale(k, v) for k, v in ranges.items()}
     return {
         "trained_ranges": ranges,
         "operator_speed_limit": limit,
@@ -145,11 +147,15 @@ async def get_command_limits() -> dict:
     }
 
 @mcp.tool()
-async def set_velocity(vx: float, vy: float, yaw: float, accel: Optional[float] = None) -> dict:
+async def set_velocity(vx: float, vy: float, yaw: float, accel: Optional[float] = None,
+                       height: Optional[float] = None) -> dict:
     """Tell the robot to move at a specific forward, sideways, and turning speed.
     If accel is provided, the command ramps smoothly from the current speed to the target
-    over time = |delta| / accel. If accel is omitted, the command takes effect immediately."""
-    logging.info(f"[MCP] set_velocity called with vx={vx}, vy={vy}, yaw={yaw}, accel={accel}")
+    over time = |delta| / accel. If accel is omitted, the command takes effect immediately.
+    `height` (meters) is only accepted by height-capable tasks (e.g.
+    Rugiar-G1Edu-Velocity-Height); omit it to leave the current height unchanged."""
+    logging.info(f"[MCP] set_velocity called with vx={vx}, vy={vy}, yaw={yaw}, "
+                 f"height={height}, accel={accel}")
     await _ensure_connected()
     status = await client.get_status()
     if not status:
@@ -157,9 +163,12 @@ async def set_velocity(vx: float, vy: float, yaw: float, accel: Optional[float] 
     cur = status.get("command", {"vx":0.0,"vy":0.0,"yaw":0.0})
     cur_vx, cur_vy, cur_yaw = float(cur.get("vx",0)), float(cur.get("vy",0)), float(cur.get("yaw",0))
     target_vx, target_vy, target_yaw = float(vx), float(vy), float(yaw)
+    cmd = {"vx": target_vx, "vy": target_vy, "yaw": target_yaw}
+    if height is not None:
+        cmd["height"] = float(height)
     if accel is None:
-        await client.call("set_command", {"vx": target_vx, "vy": target_vy, "yaw": target_yaw})
-        return {"mode":"immediate","target":{"vx":target_vx,"vy":target_vy,"yaw":target_yaw}}
+        await client.call("set_command", cmd)
+        return {"mode":"immediate","target":cmd}
     accel = float(accel)
     if accel <= 0:
         raise ValueError("accel must be > 0")
@@ -175,7 +184,7 @@ async def set_velocity(vx: float, vy: float, yaw: float, accel: Optional[float] 
             dy = target_vy - cur_y
             dz = target_yaw - cur_z
             if abs(dx) < 1e-3 and abs(dy) < 1e-3 and abs(dz) < 1e-3:
-                await client.call("set_command", {"vx": target_vx, "vy": target_vy, "yaw": target_yaw})
+                await client.call("set_command", cmd)
                 break
             step_x = max(-accel*dt, min(accel*dt, dx))
             step_y = max(-accel*dt, min(accel*dt, dy))
@@ -183,12 +192,85 @@ async def set_velocity(vx: float, vy: float, yaw: float, accel: Optional[float] 
             cur_x += step_x
             cur_y += step_y
             cur_z += step_z
-            await client.call("set_command", {"vx": cur_x, "vy": cur_y, "yaw": cur_z})
+            step_cmd = {"vx": cur_x, "vy": cur_y, "yaw": cur_z}
+            if height is not None:
+                step_cmd["height"] = float(height)
+            await client.call("set_command", step_cmd)
             await asyncio.sleep(dt)
     task = asyncio.create_task(ramp())
     _ramp_tasks[key] = task
     est = max(abs(target_vx-cur_vx), abs(target_vy-cur_vy), abs(target_yaw-cur_yaw))/accel
-    return {"mode":"ramped","target":{"vx":target_vx,"vy":target_vy,"yaw":target_yaw},"accel":accel,"time_estimate_s": est}
+    return {"mode":"ramped","target":cmd,"accel":accel,"time_estimate_s": est}
+
+async def _call(method: str, params: dict) -> dict:
+    await _ensure_connected()
+    return await client.call(method, params)
+
+@mcp.tool()
+async def set_hand_point(hand: str, x: Optional[float] = None, y: float = 0.0, z: Optional[float] = None,
+                         size: Optional[float] = None) -> dict:
+    """Antagonist family (walk_far / walk_point policies): put a hand's target point and leave it
+    fixed in the world, like an object seen by a camera. hand = "left", "right" or "both" (both =
+    one place, the hands 20 cm apart). x ahead, y left, in metres from the robot's centre now;
+    z = height above the floor (omit = the current point height, see set_point_height).
+    Out of reach (blue band) the robot walks there upright; within reach (green) it crouches
+    and points the hand at it. x omitted = take that hand's point away (both = stand still).
+    size = radius (m) of the object there, for a point_volume policy: its fingertips make a ring
+    of that radius round it (0.024-0.06 m trained; omit = the largest)."""
+    logging.info(f"[MCP] set_hand_point {hand} x={x} y={y} z={z}")
+    params = {"hand": hand, "y": y}
+    if x is not None:
+        params["x"] = x
+    if z is not None:
+        params["z"] = z
+    if size is not None:
+        params["size"] = size
+    return await _call("set_hand_point", params)
+
+@mcp.tool()
+async def set_point_height(z: float) -> dict:
+    """Antagonist family: height above the floor (m) of the hands' points from now on, the
+    ones already given included -- what the gamepad's L/R buttons change. walk_point is
+    trained for 0-0.2 m so far."""
+    logging.info(f"[MCP] set_point_height z={z}")
+    return await _call("set_point_height", {"z": z})
+
+@mcp.tool()
+async def set_random_points(on: bool, z_max: Optional[float] = None, near_hands: bool = False) -> dict:
+    """Antagonist family: random points in the transparent cylinder over the ellipse (0..z_max m
+    high), one after the other: each order lasts its settling time (set_order_fit), then the
+    next comes, counted reached if both hands got within 12 cm by then, missed if not.
+    near_hands=True: the baby run's scene -- each point a few cm from its hand, mostly above, 3 s each. The scene the point_volume stage trains on. Watch get_status()
+    walk_target.random for the point, touched/missed counts and times. on=False stops it."""
+    logging.info(f"[MCP] set_random_points on={on} z_max={z_max}")
+    params = {"on": on, "near_hands": near_hands}
+    if z_max is not None:
+        params["z_max"] = z_max
+    return await _call("set_random_points", params)
+
+@mcp.tool()
+async def set_order_fit(a: Optional[float] = None, b: Optional[float] = None, hold: Optional[float] = None) -> dict:
+    """Antagonist family: length of each random-points order = a + b x d0 + hold seconds (d0 =
+    farthest hand to its point when it appears, m). Default 1.34 + 2.29 x d0 + 1.0 (settle_calib
+    fit). Omitted values are kept. Read it back in get_status() walk_target.random.fit."""
+    logging.info(f"[MCP] set_order_fit a={a} b={b} hold={hold}")
+    params = {k: v for k, v in (("a", a), ("b", b), ("hold", hold)) if v is not None}
+    return await _call("set_order_fit", params)
+
+@mcp.tool()
+async def set_sticks(left: list[float], right: list[float]) -> dict:
+    """Antagonist family, joystick-compatible: one stick per hand, each [ahead, left] in -1..1,
+    placed in the banded ellipse around the robot ([0, 0] = released, that hand has no order).
+    Same message the web keyboard and a gamepad send."""
+    logging.info(f"[MCP] set_sticks left={left} right={right}")
+    return await _call("set_sticks", {"left": left, "right": right})
+
+@mcp.tool()
+async def set_stick_zone(zone: str) -> dict:
+    """Antagonist family: the band set_sticks places its points in: "far" (blue, walk there),
+    "reach" (green, point with the hands) or "all"."""
+    logging.info(f"[MCP] set_stick_zone {zone}")
+    return await _call("set_stick_zone", {"zone": zone})
 
 @mcp.tool()
 async def get_camera_frame_base64() -> dict:

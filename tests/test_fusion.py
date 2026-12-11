@@ -34,6 +34,8 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from tests._repo_rsl_rl import require_repo_rsl_rl  # noqa: E402
+require_repo_rsl_rl()
 
 
 def _stub_package(dotted_name: str):

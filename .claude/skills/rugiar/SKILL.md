@@ -122,7 +122,7 @@ python legged_gym/scripts/rugiar_driver.py \
     --policy <policy_b>:policies/<policy_b>/checkpoint.pt \
     --active <policy_a> --control_port 9013
 # open http://localhost:9013 — switch policies, pause/restart, E-STOP,
-# drive velocity commands live; :9006 is the raw 3D view (printed at startup)
+# drive velocity commands live; :9021 is the raw 3D view (printed at startup)
 ```
 
 ### Connecting to a real robot
@@ -222,7 +222,7 @@ For `streamable-http`, point a client at `http://<host>:<MCP_PORT>/mcp`
 web — no policy switching, just watch one policy):
 ```bash
 python legged_gym/scripts/play.py --task=g1 --load_run=<run> --ckpt=<N> \
-    --viewer=viser --viser_port=9006
+    --viewer=viser --viser_port=9021
 ```
 See "How to know if a checkpoint actually walks" below — this is the single
 most important habit in this whole skill: a good reward curve is not
@@ -962,7 +962,7 @@ rugiar train --task g1 --name retrain --from_policy retrain \
   has its raw training run under `logs/<task>/<run>/` (not yet cleaned up):
   ```bash
   python legged_gym/scripts/play.py --task=g1 --load_run=<run> --ckpt=<N> \
-      --viewer=viser --viser_port=9006
+      --viewer=viser --viser_port=9021
   ```
   `<run>` is the `Aug09_...` -style directory name under `logs/g1/` (the raw
   checkpoint's source; a policy's `meta.json` doesn't store this path directly —

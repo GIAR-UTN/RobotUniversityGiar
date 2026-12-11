@@ -1,0 +1,10 @@
+{
+ "task": "Rugiar-G1Edu-Hands",
+ "created_at": 1796385600.0,
+ "trained_via": "kaggle (kaggle/hands_expand_vs_scratch v4, T4, 4096 envs, 100 min)",
+ "simulator": "mjlab",
+ "category": "g1edu-mjlab-velocity",
+ "base_policy": "g1edu_hands_v2",
+ "iterations_done": 1215,
+ "note": "v3 task: half the commands crouched with their own velocity, no mjlab velocity curriculum, hand-leg clearance/contact and above-height penalties. Scripted sim eval: crouched at 0.45-0.47 m it walks forward 0.52 / 0.95 m/s (cmd 0.5 / 1.0), backward -0.35, turns 0.78 rad/s; grip closes 0.97/0.82 and splits per hand while walking; hands >= 8.9 cm from the legs' surface; no falls. Lateral walking crouched is still weak. Sim only."
+}

@@ -13,3 +13,4 @@ is literally named `src`, which is part of why it isn't pip-installable
 """
 from . import tracking  # noqa: F401
 from . import velocity  # noqa: F401
+from . import antagonist  # noqa: F401

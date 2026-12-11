@@ -199,6 +199,12 @@ def apply_scenario_to_mjlab_cfg(cfg, scenario_name: Optional[str], option_overri
     scenario, options = sc.resolve_scenario(ns)
     props = scenario.spawn_props(options)
 
+    if scenario.name == "moving_tiles":
+        # Same builder and defaults as the antagonist "stand_tiles" training
+        # stage; --scenario-option KEY=VALUE overrides its keyword arguments.
+        from mjlab_tasks.moving_tiles import add_moving_tiles
+        add_moving_tiles(cfg, **options)
+
     # Every prop is another collider in this single-world PLAY scene. The flat
     # G1 task leaves cfg.sim.nconmax at None, whose heuristic allocates ~48
     # contacts -- not enough once the course props touch the robot ("broadphase

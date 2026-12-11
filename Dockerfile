@@ -10,7 +10,7 @@
 #   * PyTorch 2.9.0 + CUDA 12.8 on linux/amd64 (includes Blackwell/sm_120
 #     GPU support); generic CPU PyTorch on other architectures (e.g.
 #     linux/arm64, such as Apple Silicon under Colima/Docker Desktop)
-#   * viser web viewer (port 9006)
+#   * viser web viewer (port 9021)
 #   * FastAPI unified control web / WebSocket bridge (port 9013)
 #
 # This image builds and runs on any host architecture. On linux/amd64 with
@@ -24,7 +24,7 @@
 #   docker build -t robotuniversitygiar:genesis .
 #
 # Run interactively:
-#   docker run --rm -it -p 9006:9006 -p 9013:9013 \
+#   docker run --rm -it -p 9021:9021 -p 9013:9013 \
 #        -v $(pwd)/policies:/workspace/policies:ro \
 #        robotuniversitygiar:genesis bash
 #
@@ -93,7 +93,7 @@ COPY pyproject.toml ./
 # Genesis on CPU (or Metal, outside Docker) via the GENESIS_BACKEND=cpu path.
 RUN uv venv --python 3.12 .venv \
  && . .venv/bin/activate \
- && uv pip install -r pyproject.toml --extra genesis,mcp \
+ && uv pip install -r pyproject.toml --extra genesis,mcp,hub \
  && if [ "$(uname -m)" = "x86_64" ]; then \
         echo "x86_64 host: installing CUDA-enabled PyTorch (cu128, sm_120 support)"; \
         uv pip install "torch==2.9.0+cu128" "torchvision==0.24.0+cu128" \
@@ -147,9 +147,9 @@ ENV PATH="/workspace/RobotUniversityGiar/.venv/bin:$PATH"
 COPY docker-entrypoint.sh /workspace/RobotUniversityGiar/docker-entrypoint.sh
 
 # ---- Expose ports used by swap_experiment.py ---------------------------------
-# 9006 -> viser web viewer
+# 9021 -> viser web viewer
 # 9013 -> unified control web (when --control_port 9013 is passed)
-EXPOSE 9006 9013
+EXPOSE 9021 9013
 
 # Invoking via bash avoids any host-side permission issues with the copied
 # script's execute bit.
