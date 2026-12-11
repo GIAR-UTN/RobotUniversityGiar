@@ -31,7 +31,7 @@ def _is_closed(ws) -> bool:
 class ControlClient:
     def __init__(self):
         self.host = os.getenv("CONTROL_HOST", "localhost")
-        self.port = int(os.getenv("CONTROL_PORT", "9013"))
+        self.port = int(os.getenv("CONTROL_PORT", "9017"))
         self.token = os.getenv("CONTROL_TOKEN", "")
         self.ws_url = f"ws://{self.host}:{self.port}/ws"
         if self.token:
