@@ -27,6 +27,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests._repo_rsl_rl import require_repo_rsl_rl  # noqa: E402
+require_repo_rsl_rl()
 
 from legged_gym.scripts.rugiar_driver import _sibling_meta_simulator
 

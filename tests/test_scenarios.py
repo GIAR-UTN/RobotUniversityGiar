@@ -46,6 +46,8 @@ class TestScenarioRegistry(unittest.TestCase):
             "factory_handling", "factory_sorting", "hospital_pharmacy",
             "hospital_dispensing", "hotel_reception", "hotel_cleaning",
             "warehouse_sorting", "obstacle_course", "agility_course",
+            # quick agility benchmarks, and the antagonist stand_tiles floor
+            "agility_mini", "agility_mini_stairs", "moving_tiles",
         })
 
     def test_default_spawns_no_props(self):
