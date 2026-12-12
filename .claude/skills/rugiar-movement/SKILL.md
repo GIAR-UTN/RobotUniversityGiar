@@ -122,8 +122,8 @@ export SIMULATOR=genesis
 python legged_gym/scripts/rugiar_driver.py \
     --policy <policy_a>:policies/<policy_a>/checkpoint.pt \
     --policy <policy_b>:policies/<policy_b>/checkpoint.pt \
-    --active <policy_a> --control_port 9013
-# open http://localhost:9013 — switch policies, pause/restart, E-STOP,
+    --active <policy_a> --control_port 9017
+# open http://localhost:9017 — switch policies, pause/restart, E-STOP,
 # drive velocity commands live; :9021 is the raw 3D view (printed at startup)
 ```
 

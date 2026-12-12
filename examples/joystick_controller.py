@@ -29,19 +29,19 @@ It sends two kinds of messages:
        python legged_gym/scripts/rugiar_driver.py \\
            --policy stable:policies/stable/checkpoint.pt \\
            --policy other:policies/other/checkpoint.pt \\
-           --control_port 9013
+           --control_port 9017
    (`las ports audit` / `lsof -iTCP -sTCP:LISTEN` first if unsure whether
    one is already up — reuse it instead of starting a second one.)
 
 3) Try it with NO gamepad first, just to prove the connection works — this
    sends a scripted forward/turn loop instead of reading a joystick:
-       python examples/joystick_controller.py ws://localhost:9013 --demo
+       python examples/joystick_controller.py ws://localhost:9017 --demo
    You should see "Connected to ..." and a "[status] active=..." line.
    Ctrl-C to stop.
 
 4) With a real gamepad plugged in, and knowing the policy names the server
    loaded (check its startup log, or the web UI's policy panel):
-       python examples/joystick_controller.py ws://localhost:9013 \\
+       python examples/joystick_controller.py ws://localhost:9017 \\
            --policies stable other
    Left stick = walk (forward/strafe), right stick X = turn. See "BUTTON
    MAP" below for what each button does.

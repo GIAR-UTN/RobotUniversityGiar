@@ -11,7 +11,7 @@
 #     GPU support); generic CPU PyTorch on other architectures (e.g.
 #     linux/arm64, such as Apple Silicon under Colima/Docker Desktop)
 #   * viser web viewer (port 9021)
-#   * FastAPI unified control web / WebSocket bridge (port 9013)
+#   * FastAPI unified control web / WebSocket bridge (port 9017)
 #
 # This image builds and runs on any host architecture. On linux/amd64 with
 # the NVIDIA Container Runtime (--gpus all), Genesis and PyTorch will see
@@ -24,7 +24,7 @@
 #   docker build -t robotuniversitygiar:genesis .
 #
 # Run interactively:
-#   docker run --rm -it -p 9021:9021 -p 9013:9013 \
+#   docker run --rm -it -p 9021:9021 -p 9017:9017 \
 #        -v $(pwd)/policies:/workspace/policies:ro \
 #        robotuniversitygiar:genesis bash
 #
@@ -148,8 +148,8 @@ COPY docker-entrypoint.sh /workspace/RobotUniversityGiar/docker-entrypoint.sh
 
 # ---- Expose ports used by swap_experiment.py ---------------------------------
 # 9021 -> viser web viewer
-# 9013 -> unified control web (when --control_port 9013 is passed)
-EXPOSE 9021 9013
+# 9017 -> unified control web (--control_port 9017, the rugiar drive / LAS default)
+EXPOSE 9021 9017
 
 # Invoking via bash avoids any host-side permission issues with the copied
 # script's execute bit.

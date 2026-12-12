@@ -50,7 +50,7 @@ async def _ensure_connected():
 
 async def _fetch_config():
     host = os.getenv("CONTROL_HOST", "localhost")
-    port = os.getenv("CONTROL_PORT", "9013")
+    port = os.getenv("CONTROL_PORT", "9017")
     url = f"http://{host}:{port}/config"
     async with httpx.AsyncClient(timeout=5.0) as http:
         r = await http.get(url)
@@ -281,7 +281,7 @@ async def get_camera_frame_base64() -> dict:
     if _camera_cache["data"] and now - _camera_cache["ts"] < _CAMERA_CACHE_TTL_MS:
         return {"base64": _camera_cache["data"], "cached": True}
     host = os.getenv("CONTROL_HOST", "localhost")
-    port = os.getenv("CONTROL_PORT", "9013")
+    port = os.getenv("CONTROL_PORT", "9017")
     url = f"http://{host}:{port}/camera.mjpg"
     # /camera.mjpg is an unbounded MJPEG stream (server never closes the
     # connection) — httpx.get() would block forever waiting for a body that
@@ -315,7 +315,7 @@ async def get_depth_camera_frame_base64() -> dict:
     if _depth_camera_cache["data"] and now - _depth_camera_cache["ts"] < _CAMERA_CACHE_TTL_MS:
         return {"base64": _depth_camera_cache["data"], "cached": True}
     host = os.getenv("CONTROL_HOST", "localhost")
-    port = os.getenv("CONTROL_PORT", "9013")
+    port = os.getenv("CONTROL_PORT", "9017")
     url = f"http://{host}:{port}/depth.mjpg"
     # /depth.mjpg is an unbounded MJPEG stream — same fetch pattern as /camera.mjpg.
     async with httpx.AsyncClient(timeout=5.0) as http:
