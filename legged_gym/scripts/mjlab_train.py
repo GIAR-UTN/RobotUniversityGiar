@@ -191,6 +191,11 @@ def build_parser() -> argparse.ArgumentParser:
                              "motion_body_ang_vel, action_rate_l2, joint_limit, self_collisions). "
                              "Positive rewards, negative penalizes; setting exactly 0.0 makes "
                              "RewardManager skip the term entirely (its chart series stays, at 0)")
+    parser.add_argument('--noise_std', type=float, default=None,
+                        help="with --from_checkpoint: raise every action's exploration std to at least this "
+                             "(raw muscle units; the checkpoints sit at 0.01-0.12 and never move with "
+                             "entropy_coef 0). José, 2026-12-13: an 'electroshock' of noise so the policy takes "
+                             "big jumps; std stays learnable and settles back on its own")
     parser.add_argument('--entropy_coef', type=float, default=None,
                         help="PPO's exploration-noise bonus weight (default: the task's own "
                              "agent_cfg.algorithm.entropy_coef)")
@@ -482,6 +487,21 @@ def main():
         for g in runner.alg.optimizer.param_groups:
             g["lr"] = lr
 
+    if cli.noise_std is not None:
+        import torch as _t
+        _dist = runner.alg.actor.distribution
+        _p = getattr(_dist, "std_param", None)
+        if _p is None:
+            _p = getattr(_dist, "log_std_param")
+            with _t.no_grad():
+                _p.clamp_(min=float(_t.log(_t.tensor(cli.noise_std))))
+            _now = _p.detach().exp()
+        else:
+            with _t.no_grad():
+                _p.clamp_(min=cli.noise_std)
+            _now = _p.detach()
+        print(f"  [noise_std] exploration std raised to >= {cli.noise_std} "
+              f"(now mean {_now.mean():.3f}, min {_now.min():.3f})")
     if cli.learning_rate is not None:
         set_lr(cli.learning_rate)
         print(f"  learning rate set to {cli.learning_rate:.2e}")
