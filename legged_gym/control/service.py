@@ -17,6 +17,7 @@ write-up in the README.
 from __future__ import annotations
 
 import os
+import warnings
 import re
 import math
 import time
@@ -116,6 +117,11 @@ class ControlService:
         # restart_requested below, except a family switch's "actual work" is
         # a process self-relaunch (see switch_family()'s docstring for why).
         self.family_switch_requested: Optional[str] = None
+        # Tasks trained in stages: the stage the viewer env was built for (the driver sets it), and
+        # a pending (stage, policy) relaunch when a policy of another stage is picked -- so the env,
+        # its rewards and episode length are always those of the policy driving (F1).
+        self.env_stage: Optional[str] = None
+        self.stage_switch_requested: Optional[tuple] = None
         # Set by switch_motion() to the requested clip's repo-root-relative
         # path, drained once per tick by rugiar_driver_mjlab.py's control_tick
         # — same split as family_switch_requested above, and for the same
@@ -123,6 +129,13 @@ class ControlService:
         # fresh env, so a motion switch is also a process self-relaunch (see
         # switch_motion()'s docstring). Always None on a non-mjlab session.
         self.motion_switch_requested: Optional[str] = None
+        # Neuro lab (docs/neuro_lab_plan.md): live activations, limb stimuli, shaking experiments.
+        from legged_gym.control.neuro_lab import NeuroLab
+        self.lab = NeuroLab(self)
+        # The scene the Training tab plays (WATCH), owned here and not by the page, so a reload or
+        # a second client sees what is running (docs/web_architecture_review.md, F3/6.1). None =
+        # idle: the active policy with no order, which is how the server starts.
+        self._scene: Optional[dict] = None
         # Turns a (name, checkpoint_path, task) triple into a loaded, in-process
         # Policy compatible with THIS running sim's obs/action space — see
         # refresh_local_policies() below. Lives outside ControlService/
@@ -157,6 +170,12 @@ class ControlService:
     # ---- the "human or autonomous, same call" surface ----
 
     def request_switch(self, name: str) -> bool:
+        stage = getattr(self.supervisor.policies.get(name), "stage", "") or ""
+        if self.env_stage and stage and stage != self.env_stage and not self.safety.tripped:
+            # Another stage's policy: the env must be rebuilt for it (the driver relaunches on the
+            # same ports, the page reconnects by itself).
+            self.stage_switch_requested = (stage, name)
+            return True
         return self.supervisor.request_switch(name)
 
     def delete_policy(self, name: str) -> None:
@@ -330,6 +349,10 @@ class ControlService:
         # When each policy was made (epoch s; None = unknown), so the web lists the newest
         # first (José, 2026-12-09: "ordena las policies por antigüedad, las más nuevas arriba").
         s["policy_created"] = {name: self._policy_created(name) for name in s["policies"]}
+        # Curriculum stage of each policy (meta.json), so the lab's Training tab lists the
+        # policies of the training it shows.
+        s["policy_stage"] = {name: getattr(self.supervisor.policies[name], "stage", "") or ""
+                             for name in s["policies"]}
         # Adapter-declared, not UI-hardcoded — see SimAdapter/RealAdapter's
         # backend_name/capabilities class attributes. Lets a control web
         # show the same panel for sim and real, graying out what the
@@ -370,6 +393,10 @@ class ControlService:
         if self.training is not None:
             s["training_jobs"] = self.training.status()
         s["telemetry"] = self._telemetry()
+        s["scene"] = self.scene_status()
+        s["env_stage"] = self.env_stage
+        if self.stage_switch_requested is not None:
+            s["relaunching_for_stage"] = self.stage_switch_requested[0]
         return s
 
     def _telemetry(self) -> Optional[dict]:
@@ -999,6 +1026,8 @@ class ControlService:
         if fn is None:
             raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
         fn(bool(on), z_max, bool(near_hands))
+        if not on and self._scene is not None and self._scene.get("kind") != "investigation":
+            self._scene = None  # its stimulus was taken away: nothing plays any more
         return {"ok": True}
 
     def set_order_fit(self, a: Optional[float] = None, b: Optional[float] = None, hold: Optional[float] = None) -> dict:
@@ -1085,6 +1114,158 @@ class ControlService:
         if adapter_estop is not None:
             adapter_estop()
 
+    # ---- neuro lab (docs/neuro_lab_plan.md) ----
+
+    def lab_poll(self, since: int = 0) -> dict:
+        """New frames since frame `since`; also keeps the lab's recording lease alive."""
+        return self.lab.poll(int(since))
+
+    def lab_info(self, name: Optional[str] = None) -> dict:
+        return self.lab.info(name or self.supervisor.active_name)
+
+    def lab_weights(self, name: Optional[str] = None) -> Optional[dict]:
+        return self.lab.weights(name or self.supervisor.active_name)
+
+    def lab_select_joint(self, joint: Optional[int] = None) -> dict:
+        """Show one joint's muscles (or position) as a can on the robot in the 3D view."""
+        return self.lab.select_joint(joint)
+
+    def lab_reward_terms(self) -> list:
+        """The running task's reward terms: weight and what each one pays for."""
+        return self.lab.reward_terms()
+
+    def lab_experiment_definition(self, experiment_id: Optional[str] = None) -> dict:
+        """The experiment the lab shows: its question, protocol and planned trial schedule."""
+        return self.lab.definition(experiment_id)
+
+    def lab_experiment_start(self, **kw) -> dict:
+        return self.lab.start_experiment(**kw)
+
+    def lab_experiment_stop(self) -> Optional[dict]:
+        return self.lab.stop_experiment()
+
+    def lab_experiment_status(self) -> Optional[dict]:
+        return self.lab.experiment_status()
+
+    def lab_experiments(self) -> list:
+        from legged_gym.control.neuro_lab import list_experiments
+        return list_experiments()
+
+    def lab_run_result(self, experiment_id: str, run_id: str) -> Optional[dict]:
+        from legged_gym.control.neuro_lab import load_run_result
+        return load_run_result(experiment_id, run_id)
+
+    def lab_robot_image(self) -> Optional[dict]:
+        """A fixed still of the robot this driver runs (PNG, base64), rendered once per task."""
+        from legged_gym.control.robot_still import robot_still
+        return robot_still(self)
+
+    # ---- the scene: what the Training tab plays (docs/web_architecture_review.md 6.1) ----
+
+    SCENE_METHODS = frozenset({
+        "set_random_points", "set_order_fit", "set_hand_point", "set_point_height", "set_sticks",
+        "set_stick_zone", "set_command", "set_random_events", "set_episode_timeout",
+    })
+    """What an experiment's watch steps may call: stimulus setters only, never a switch or a stop."""
+
+    def scene_status(self) -> Optional[dict]:
+        """The scene playing now: {id, kind, title, started}, or None (idle). An investigation's
+        scene is its experiment, also when the MCP or a script started it; it ends with it."""
+        e = self.lab.experiment
+        running = e is not None and e.get("state") == "running"
+        sc = self._scene
+        if sc is not None and sc.get("kind") == "investigation" and not (running and e.get("id") == sc["id"]):
+            self._scene = sc = None
+        if sc is None and running:
+            return {"id": e.get("id"), "kind": "investigation", "title": e.get("title"), "started": None}
+        return dict(sc) if sc is not None else None
+
+    def _experiment(self, experiment_id: str) -> dict:
+        for exp in self.lab_experiments():
+            if exp.get("id") == experiment_id:
+                return exp
+        raise ValueError(f"no experiment '{experiment_id}'")
+
+    def _run_scene_steps(self, steps: list) -> None:
+        for st in steps:
+            method = st.get("method")
+            if method not in self.SCENE_METHODS:
+                raise ValueError(f"a scene may not call '{method}' (allowed: {sorted(self.SCENE_METHODS)})")
+            getattr(self, method)(**(st.get("params") or {}))
+
+    def start_scene(self, experiment_id: str) -> Optional[dict]:
+        """Play a training's scene (its experiment.json watch.start steps) or run an
+        investigation's protocol. Whatever played before is stopped first."""
+        exp = self._experiment(experiment_id)
+        self.stop_scene()
+        if exp.get("kind") == "investigation":
+            self.lab.start_experiment(experiment_id=experiment_id)
+        else:
+            steps = (exp.get("watch") or {}).get("start") or []
+            if not steps:
+                raise ValueError(f"'{experiment_id}' has no scene to play yet (no watch.start)")
+            self._run_scene_steps(steps)
+        self._scene = {"id": experiment_id, "kind": exp.get("kind") or "training",
+                       "title": exp.get("title"), "started": time.time()}
+        return self.scene_status()
+
+    def stop_scene(self) -> dict:
+        """Back to idle: the scene's watch.stop steps, or the investigation stopped."""
+        sc = self.scene_status()
+        self._scene = None
+        if sc is not None:
+            if sc["kind"] == "investigation":
+                self.lab.stop_experiment()
+            else:
+                try:
+                    steps = (self._experiment(sc["id"]).get("watch") or {}).get("stop") or []
+                except ValueError:
+                    steps = []
+                self._run_scene_steps(steps)
+        return {"ok": True, "scene": None}
+
+    # ---- a training's background run (TRAIN) and the policy catalogue (local / published) ----
+
+    def start_experiment_training(self, experiment_id: str) -> dict:
+        """Launch the training experiment's own recipe (experiment.json "train") in the
+        background; how it evolves shows in the External runs card (curves, live cuts)."""
+        from legged_gym.control import experiment_training
+        exp = self._experiment(experiment_id)
+        if exp.get("kind") != "training":
+            raise ValueError(f"'{experiment_id}' is not a training")
+        return experiment_training.start(experiment_id, exp.get("train"))
+
+    def stop_experiment_training(self, experiment_id: str) -> dict:
+        from legged_gym.control import experiment_training
+        return experiment_training.stop(experiment_id)
+
+    def experiment_training_status(self, experiment_id: Optional[str] = None) -> dict:
+        """Every experiment's background training ({id: {pid, running, started, log, note}}), or
+        one's, with the last lines of its log."""
+        from legged_gym.control import experiment_training
+        if experiment_id is None:
+            return experiment_training.status()
+        return {**experiment_training.status(experiment_id), "tail": experiment_training.tail(experiment_id)}
+
+    def policy_table(self, experiment_id: Optional[str] = None) -> list:
+        """The policies of a training (its family and stages; all of this task without one), newest
+        first, one line each: tier (local / published) and fitness (exam score, hand, falls)."""
+        from legged_gym.control import policy_catalog
+        stages = None
+        if experiment_id:
+            stages = self._experiment(experiment_id).get("stages") or None
+        return policy_catalog.table(task=self.task_name, stages=stages)
+
+    def publish_policy(self, name: str, on: bool = True) -> dict:
+        """Publish a policy to the repository (manifest + git index) or take it back to local."""
+        from legged_gym.control import policy_catalog
+        return policy_catalog.publish(name, bool(on))
+
+    def hello(self) -> dict:
+        """Everything a page needs to paint once, in one reply: status (with the scene) and the
+        experiments of the Training combo."""
+        return {"status": self.status(), "experiments": self.lab_experiments()}
+
     # ---- the per-tick driving loop ----
 
     def tick(self, obs: torch.Tensor) -> Optional[torch.Tensor]:
@@ -1120,6 +1301,12 @@ class ControlService:
 
         action = self.supervisor.step(obs)
         self.adapter.record(obs, action, state)
+        try:
+            self.lab.on_tick(obs, action, self.supervisor.active_name)
+        except Exception as e:  # noqa: BLE001 - the lab is a viewer aid, never the sim loop's problem
+            if not getattr(self, "_lab_warned", False):
+                self._lab_warned = True
+                warnings.warn(f"neuro lab tick failed: {type(e).__name__}: {e}", stacklevel=2)
 
         if self.run_recorder.active and self._run_clock_start is not None:
             def _vec(t):

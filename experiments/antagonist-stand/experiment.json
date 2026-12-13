@@ -1,0 +1,22 @@
+{
+ "id": "antagonist-stand",
+ "title": "Stand",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "stand",
+  "stand_tiles"
+ ],
+ "order": 1,
+ "question": "First stage of the antagonist curriculum (2026-12-06). Before walking: stand still on the spot and take the training pushes without falling.",
+ "rules": [
+  "No order: the asked velocity is 0, stay on the spot and come back after a push.",
+  "No excess torque (torque saturation and load cost double).",
+  "Soles flat and not slipping (foot slip -2).",
+  "Come back to the home pose after each push; fingers at mid-range.",
+  "stand_tiles: the same on a floor of moving tiles (parked)."
+ ],
+ "status": "Done: stand_v5 is the base the walking stages grew from.",
+ "runs": [],
+ "created": "2026-12-12"
+}

@@ -1,0 +1,38 @@
+<div class="xcard">
+  <style>
+    .xcard{line-height:1.45}
+    .xcard h4{margin:.2rem 0 .5rem;font-size:1.05rem}
+    .xcard .goal{display:flex;gap:1rem;align-items:center;margin:.4rem 0 .8rem}
+    .xcard svg{flex:none}
+    .xcard table{border-collapse:collapse;font-size:.85rem;margin:.4rem 0}
+    .xcard td,.xcard th{border-bottom:1px solid #30363d;padding:.2rem .6rem;text-align:left}
+    .xcard .q{opacity:.8;font-style:italic}
+  </style>
+  <h4>Epic chapter: take a sphere with the hand</h4>
+  <div class="goal">
+    <svg width="120" height="90" viewBox="0 0 120 90" aria-label="two spheres, one per hand">
+      <circle cx="30" cy="40" r="16" fill="none" stroke="#3fb950" stroke-width="2"/>
+      <circle cx="90" cy="34" r="10" fill="none" stroke="#3fb950" stroke-width="2"/>
+      <path d="M14 70 q16 -14 32 0" fill="none" stroke="#e3b341" stroke-width="3"/>
+      <path d="M80 62 q10 -10 20 0" fill="none" stroke="#e3b341" stroke-width="3"/>
+      <text x="22" y="86" font-size="9" fill="#8b949e">left</text>
+      <text x="82" y="86" font-size="9" fill="#8b949e">right</text>
+    </svg>
+    <div>Each hand is given <b>its own sphere</b>: a target (x, y, z) and a radius carried in the
+    <b>magnitude</b>. The fingertips must close into a ring the size of that sphere, around it.
+    The robot walks, stands or crouches as the sphere's place asks.</div>
+  </div>
+  <p class="q">The real question: how far does this family (two muscles per joint, one network) get
+  at grasping? If it stalls, that is the evidence for a new family architecture.</p>
+  <table>
+    <tr><th>What we watch</th><th>Today (point_volume_v6)</th><th>Goal</th></tr>
+    <tr><td>Hand to sphere, 1 m high</td><td>65 cm below</td><td>&lt; 5 cm</td></tr>
+    <tr><td>Hand to sphere, 0.5 m</td><td>35 cm</td><td>&lt; 5 cm</td></tr>
+    <tr><td>Palm / ring aimed at it</td><td>~100&deg; off</td><td>&lt; 20&deg;</td></tr>
+    <tr><td>Ring radius vs sphere</td><td>not felt yet</td><td>&plusmn; 1.5 cm</td></tr>
+    <tr><td>Falls</td><td>&lt; 1 %</td><td>&lt; 1 %</td></tr>
+  </table>
+  <p><b>This run</b>: an exploration shock (noise &ge; 0.2) from v6 with spheres anywhere from 5 cm
+  to 1 m, so it has to stand up and reach high. <b>WATCH</b> plays the same scene; <b>TRAIN</b>
+  launches it in the background, its curves and live cuts appear in the run's card below.</p>
+</div>

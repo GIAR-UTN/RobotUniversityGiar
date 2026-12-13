@@ -1,0 +1,50 @@
+{
+ "id": "antagonist-point-volume",
+ "title": "Points in the volume (baby, brake, lift)",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "point_volume"
+ ],
+ "order": 6,
+ "question": "Points anywhere in the green cylinder, up to 1 m high, trained in short portions with an exam against a fixed anchor. Orders last as long as the hands take to settle (the transient).",
+ "rules": [
+  "Each order lasts a + b x distance + hold (order_fit), the settle time.",
+  "baby: points brought close to the hands (hand_near 0.7, 3 s).",
+  "brake: far orders ask at most sqrt(2 a d) so the robot does not overshoot into the green.",
+  "lift: points between 0.3 and 1.0 m, no floor points.",
+  "A portion is installed only if it beats the start in the exam (lower score is better)."
+ ],
+ "status": "Latest: point_volume_v6 (lift, 2026-12-11): hand error 0.453 -> 0.422 m; high points are still not reached.",
+ "runs": [],
+ "created": "2026-12-12",
+ "watch": {
+  "note": "Random points anywhere in the cylinder up to 1 m, one order after the other. Orders last 8 s, the mean of the stage's training orders.",
+  "start": [
+   {
+    "method": "set_random_points",
+    "params": {
+     "on": true,
+     "z_max": 1.0,
+     "near_hands": false
+    }
+   },
+   {
+    "method": "set_order_fit",
+    "params": {
+     "a": 6.0,
+     "b": 0.0,
+     "hold": 2.0
+    }
+   }
+  ],
+  "stop": [
+   {
+    "method": "set_random_points",
+    "params": {
+     "on": false
+    }
+   }
+  ]
+ }
+}

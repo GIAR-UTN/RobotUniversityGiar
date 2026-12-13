@@ -1,0 +1,21 @@
+{
+ "id": "antagonist-walk",
+ "title": "Walk with the targets (translation)",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "walk"
+ ],
+ "order": 2,
+ "question": "Walk to a point 2-3 m away, fixed in the world, WITHOUT turning: forwards, backwards, sideways, diagonally. The two sticks place the point, as a joystick.",
+ "rules": [
+  "The same point in the left and right target blocks, same magnitude.",
+  "No turning: walk_no_turn -3, walk_heading_hold +3.",
+  "Arrive and stop there (walk_arrive +3).",
+  "Watch torque and foot slip; fingers at mid-range.",
+  "Turning is the next stage (left vs right magnitude), not this one."
+ ],
+ "status": "walk_v1 walks; superseded by walk_far for the ellipse zones.",
+ "runs": [],
+ "created": "2026-12-12"
+}

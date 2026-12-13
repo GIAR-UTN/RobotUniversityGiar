@@ -1,0 +1,19 @@
+{
+ "id": "antagonist-walk-two",
+ "title": "Two points, turn then walk",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "walk_two"
+ ],
+ "order": 3,
+ "question": "One point PER HAND, as the two sticks place them (reach_zones), 0.6-1.0 m away. Same points: walk without turning; different angles: turn that angle, then walk.",
+ "rules": [
+  "Hands at the same height.",
+  "walk_progress +3, walk_turn -3, walk_heading_hold +3.",
+  "The weights of the runs that turned 15-19 deg."
+ ],
+ "status": "Trial stage; the curriculum went on with walk_far.",
+ "runs": [],
+ "created": "2026-12-12"
+}

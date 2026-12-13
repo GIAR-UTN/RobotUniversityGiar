@@ -1,0 +1,84 @@
+{
+ "id": "hand-pinch",
+ "title": "Pinch and shake a hand",
+ "kind": "investigation",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "question": "With the robot standing still, one hand is pinched where it is and shaken: how does that signal travel through the sensors, every hidden layer and the muscles?",
+ "rules": [
+  "The robot stands still for the whole run: no random points, no hand orders, no velocity.",
+  "Each trial: rest, then the hand is pinned where it is (a spring to a point) and that point moves along a sine on one axis, then the hand is let go and recovers.",
+  "Left and right hand, each axis (ahead, sideways, up), twice, in an order fixed by the seed.",
+  "First seen live on the Mac; later the same pinch becomes a perturbation in training."
+ ],
+ "status": "New (2026-12-12): no run yet.",
+ "protocol": {
+  "parts": [
+   "left_hand",
+   "right_hand"
+  ],
+  "axes": [
+   "x",
+   "y",
+   "z"
+  ],
+  "repeats": 2,
+  "rest_s": 1.5,
+  "shake_s": 3.0,
+  "recover_s": 2.0,
+  "frequency": 1.5,
+  "seed": 2,
+  "stimulus": "pin",
+  "pin": {
+   "amplitude_m": 0.08,
+   "stiffness": 400.0,
+   "damping": 30.0
+  },
+  "still": true
+ },
+ "runs": [
+  {
+   "run_id": "20261212-195947",
+   "policy": "g1edu_antagonist_point_volume_v6",
+   "state": "stopped",
+   "trials": 12,
+   "valid_trials": 3,
+   "file": "runs/20261212-195947.npz",
+   "protocol": {
+    "parts": [
+     "left_hand",
+     "right_hand"
+    ],
+    "axes": [
+     "x",
+     "y",
+     "z"
+    ],
+    "repeats": 2,
+    "rest_s": 1.5,
+    "shake_s": 3.0,
+    "recover_s": 2.0,
+    "frequency": 1.5,
+    "amplitudes": {
+     "left_hand": 25.0,
+     "right_hand": 25.0,
+     "left_foot": 40.0,
+     "right_foot": 40.0,
+     "pelvis": 60.0
+    },
+    "seed": 2,
+    "stimulus": "pin",
+    "pin": {
+     "amplitude_m": 0.08,
+     "stiffness": 400.0,
+     "damping": 30.0
+    },
+    "still": true
+   }
+  }
+ ],
+ "created": "2026-12-12",
+ "policies": [
+  "g1edu_antagonist_point_volume_v6"
+ ],
+ "updated": "2026-12-12T20:00:30"
+}

@@ -75,3 +75,5 @@ outputs/
 # gets folded into README.md/AGENTS.md instead (see e.g. §5b/§5c, AGENTS.md's
 # "FORK ADDITIONS" section) and the handoff file itself stays local-only.
 HANDOFF_*.md
+# Experiment run recordings (local, large): the experiment definitions and cards are tracked
+experiments/*/runs/

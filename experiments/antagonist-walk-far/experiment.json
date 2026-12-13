@@ -1,0 +1,20 @@
+{
+ "id": "antagonist-walk-far",
+ "title": "Far points (blue zone)",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "walk_far"
+ ],
+ "order": 4,
+ "question": "The far (blue) band of the ellipse: both hands carry the same random point; the robot turns to face it and goes there, fast at the outer edge, slower towards the inner border, stopped once it is within reach.",
+ "rules": [
+  "Speed comes from the distance: fast on the outer edge, slow near the green border.",
+  "Stop on arrival (walk_stand_still -6), progress pays +8, face the point (walk_face +2).",
+  "Hands in guard, level, fingers at mid-range.",
+  "The green (within reach) zone is the next stage."
+ ],
+ "status": "Approved: walk_far_v17 (2026-12-08).",
+ "runs": [],
+ "created": "2026-12-12"
+}

@@ -1,0 +1,50 @@
+{
+ "id": "antagonist-walk-point",
+ "title": "Near points (green zone): walk and point",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "walk_point"
+ ],
+ "order": 5,
+ "question": "walk_far goes on into the green zone: the far point is the legs'; as it comes near, each hand goes to its own point (left target, left hand), legs and waist helping. Points 0-20 cm above the floor.",
+ "rules": [
+  "Orders follow each other in any sequence, far ones included, so walking is not forgotten.",
+  "No order = still, both feet down.",
+  "point_reach +10 (0.4 m) and +5 (0.1 m), point_touch +6, point_dir +1.5, height_for_point +3.",
+  "Upright, hands level and wrist symmetry only count while NOT pointing.",
+  "Hand-leg clearance and self-collision costs at a quarter while crouched."
+ ],
+ "status": "point_floor is the merged result; it misses points below ~14 cm (stays ~20 cm away).",
+ "runs": [],
+ "created": "2026-12-12",
+ "watch": {
+  "note": "Random points close to the floor (0-20 cm), the scene walk_point trains on. Orders last 7 s, the mean of the stage's training orders.",
+  "start": [
+   {
+    "method": "set_random_points",
+    "params": {
+     "on": true,
+     "z_max": 0.2,
+     "near_hands": false
+    }
+   },
+   {
+    "method": "set_order_fit",
+    "params": {
+     "a": 5.0,
+     "b": 0.0,
+     "hold": 2.0
+    }
+   }
+  ],
+  "stop": [
+   {
+    "method": "set_random_points",
+    "params": {
+     "on": false
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,19 @@
+{
+ "id": "hands-joystick",
+ "title": "Walk with the joystick (Hands)",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Hands",
+ "stages": [
+  ""
+ ],
+ "order": 1,
+ "question": "The Hands family: body and fingers in one network, driven like a joystick (velocity command: forwards, sideways, turn), plus hand points.",
+ "rules": [
+  "Track the asked linear and angular velocity.",
+  "Smooth torques and no sidestep collapse (watched before every install).",
+  "Trained in short gated blocks against a fixed anchor."
+ ],
+ "status": "v6.x: completes the agility course; the robot must run the Hands family to show it live.",
+ "runs": [],
+ "created": "2026-12-12"
+}
