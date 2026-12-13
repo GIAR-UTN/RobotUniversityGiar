@@ -191,6 +191,11 @@ def build_parser() -> argparse.ArgumentParser:
                              "motion_body_ang_vel, action_rate_l2, joint_limit, self_collisions). "
                              "Positive rewards, negative penalizes; setting exactly 0.0 makes "
                              "RewardManager skip the term entirely (its chart series stays, at 0)")
+    parser.add_argument('--hand_pull', type=float, nargs=2, default=None, metavar=('NEWTONS', 'ITERS'),
+                        help="stages walk_point/point_volume: an external spring pulls each palm towards its "
+                             "point (José, 2026-12-13: 'agarrarle la mano y decirle: es aquí'), up to NEWTONS per "
+                             "hand, only within reach (hand_share), fading linearly to 0 over ITERS iterations so "
+                             "the policy has to take over. The rewards for touching are felt while it pulls")
     parser.add_argument('--noise_std', type=float, default=None,
                         help="with --from_checkpoint: raise every action's exploration std to at least this "
                              "(raw muscle units; the checkpoints sit at 0.01-0.12 and never move with "
@@ -443,7 +448,34 @@ def main():
         _clamped["obs"] += bad.sum()
         return _torch.nan_to_num(t, nan=0.0, posinf=0.0, neginf=0.0).clamp(-OBS_CLAMP, OBS_CLAMP)
 
+    _pull = {"ids": None}
+
+    def _apply_hand_pull():
+        """--hand_pull: F = min(N, N x d / 0.15) towards the point, minus damping, per palm."""
+        n0, span = cli.hand_pull
+        it = state.get("iteration", 0) or 0
+        strength = n0 * max(0.0, 1.0 - it / max(span, 1.0))
+        u = env.unwrapped
+        robot = u.scene["robot"]
+        if _pull["ids"] is None:
+            from mjlab_tasks.antagonist import mdp as _amdp
+            from mjlab_tasks.antagonist.target_command import PALM_BODIES
+            _pull["ids"], _ = robot.find_bodies(PALM_BODIES, preserve_order=True)
+            _pull["cmd"] = u.command_manager.get_term(_amdp.COMMAND)
+        ids, cmd = _pull["ids"], _pull["cmd"]
+        f = _torch.zeros(u.num_envs, len(ids), 3, device=u.device)
+        if strength > 0.0:
+            to = cmd.aim_w() - cmd.reach_pos_w()                      # [N, 2, 3]
+            d = to.norm(dim=-1, keepdim=True).clamp(min=1e-6)
+            share = cmd.hand_share().unsqueeze(-1)                     # 0 far (the legs' business) .. 1 near
+            vel = robot.data.body_link_lin_vel_w[:, ids]
+            f = share * (strength * (d / 0.15).clamp(max=1.0) * to / d - 0.1 * strength * vel)
+        robot.write_external_wrench_to_sim(f, _torch.zeros_like(f), body_ids=ids)
+        state["hand_pull_n"] = strength
+
     def _safe_step(actions):
+        if cli.hand_pull is not None:
+            _apply_hand_pull()
         obs, rew, dones, extras = _orig_step(actions)
         rew = _torch.nan_to_num(rew, nan=0.0, posinf=0.0, neginf=0.0)
         hit = rew.abs() > REWARD_CLAMP
