@@ -310,3 +310,19 @@ Gate `legged_gym/scripts/walk_point_eval.py`, lower is better. 16-24 robots per 
 
 1.0 m/s with 1.5 asked; a fixed spot behind is reached without finishing the turn; with no order it drifts ~0.3 m in 8 s and has a foot in the air 25 % of the time (both with the training pushes).
 Plain RL blocks stopped improving it (Mac blocks 25-38 all rejected, Kaggle version 4 a tie), also with the speed rewards changed on 2026-12-08 06:00 (`rel_std` 0.4, `rel_edge` 0.35), which walk_point inherits.
+
+## 2026-12-13: grasp chapter and hand pull (state before the macOS reboot)
+
+- Grasp chapter (`experiments/antagonist-grasp-sphere` in the hands worktree): noise_std 0.2,
+  lr 5e-5, no anchor, spheres 0.05-1.0 m, from point_volume_v6. Both seeds (s501, s502) did
+  not beat v6 (v6 score 5.85-5.94, hand 0.40 m, at z=1.0 m hand 0.66 m; best cut s502 it200
+  score 9.8, hand 0.51 m). No v7 installed. The noise alone does not take the hands to the ball.
+- `--hand_pull N ITERS` (external spring palm -> point, fading to 0) added to mjlab_train.py.
+  First chained run crashed at the critic warm-up (`state` not bound yet); fixed and smoke-tested.
+  NOT relaunched because of the reboot.
+- Next step: relaunch the pull test (one training line):
+  `nohup logs/tools/after_grasp_pull.sh 0 > logs/point_volume/pull.log 2>&1 &`
+  (pid 0 = start now; it picks the newest point_volume policy, v6). Then judge it against v6;
+  if it does not help, the tutor -> student DAgger (point_teacher/point_distill) is the next idea.
+- Web driver (hands worktree, 9017/9021): restart with the command in the hands AGENTS/summary,
+  `--active g1edu_antagonist_point_volume_v6`.

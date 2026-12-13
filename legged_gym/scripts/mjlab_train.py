@@ -453,7 +453,10 @@ def main():
     def _apply_hand_pull():
         """--hand_pull: F = min(N, N x d / 0.15) towards the point, minus damping, per palm."""
         n0, span = cli.hand_pull
-        it = state.get("iteration", 0) or 0
+        try:  # `state` is only bound after the critic warm-up starts logging
+            it = state.get("iteration", 0) or 0
+        except NameError:
+            it = 0
         strength = n0 * max(0.0, 1.0 - it / max(span, 1.0))
         u = env.unwrapped
         robot = u.scene["robot"]
@@ -471,7 +474,10 @@ def main():
             vel = robot.data.body_link_lin_vel_w[:, ids]
             f = share * (strength * (d / 0.15).clamp(max=1.0) * to / d - 0.1 * strength * vel)
         robot.write_external_wrench_to_sim(f, _torch.zeros_like(f), body_ids=ids)
-        state["hand_pull_n"] = strength
+        try:
+            state["hand_pull_n"] = strength
+        except NameError:
+            pass
 
     def _safe_step(actions):
         if cli.hand_pull is not None:
