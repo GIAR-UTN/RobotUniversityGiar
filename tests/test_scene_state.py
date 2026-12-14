@@ -22,7 +22,7 @@ class FakeAdapter:
     def __init__(self):
         self.random = None
 
-    def set_random_points(self, on, z_max=None, near_hands=False, z_min=None, reach_only=False):
+    def set_random_points(self, on, z_max=None, near_hands=False, z_min=None, reach_only=False, far_only=False):
         self.random = {"z_max": z_max} if on else None
 
 

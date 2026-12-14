@@ -688,7 +688,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
             self._term().target_w[..., 2] = self._point_z
 
     def set_random_points(self, on: bool, z_max: float | None = None, near_hands: bool = False,
-                          z_min: float | None = None, reach_only: bool = False) -> None:
+                          z_min: float | None = None, reach_only: bool = False, far_only: bool = False) -> None:
         """Random points (José, 2026-12-09), the scene point_volume trains on: a place drawn
         at random in the cylinder over the figure (uniform over its area, from the torso's
         edge to the outer one, 0..z_max m high), both hands 20 cm apart around it, fixed in
@@ -712,7 +712,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
             raise ValueError("z_min must be finite")
         z_min = max(self.POINT_Z_RANGE[0], min(z_max, z_min))
         self._random = {"z_min": z_min, "z_max": z_max, "n": 0, "touched": 0, "missed": 0, "times": [], "near_hands": bool(near_hands),
-                        "reach_only": bool(reach_only)}
+                        "reach_only": bool(reach_only), "far_only": bool(far_only)}
         self._next_random_point()
 
     def _next_random_point(self) -> None:
@@ -722,6 +722,9 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         if r.get("reach_only"):   # within arm's reach, ahead: no walking (the expert tutor's scene)
             a = random.uniform(-0.6, 0.6)
             lv = math.sqrt(random.uniform((fig.inner * 1.05) ** 2, 1.0))
+        elif r.get("far_only"):   # in the blue: it walks up first, then reaches
+            a = random.uniform(-math.pi, math.pi)
+            lv = math.sqrt(random.uniform(1.1 ** 2, fig.outer ** 2))
         else:
             a = random.uniform(-math.pi, math.pi)
             lv = math.sqrt(random.uniform(fig.inner ** 2, fig.outer ** 2))  # uniform over the area
