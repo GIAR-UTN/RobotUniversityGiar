@@ -69,9 +69,12 @@ class ArmCorrector(PointTeacher):
         self.upper = torch.tensor([i for i, nm in enumerate(names) if not any(k in nm for k in ("hip", "knee", "ankle", "waist"))],
                                   device=dev)
         """Arms, wrists and fingers: what the magnets move."""
-        self.stiff = legs_waist
-        """During a correction these go (rate-limited) to the squat and upright waist; every other joint
-        (arms, wrists, fingers, hip roll/yaw, ankle roll) follows where the magnets and physics take it."""
+        self.rolls = j(*(f"{s}_{k}_joint" for s in ("left", "right") for k in ("hip_roll", "hip_yaw", "ankle_roll")))
+        self.stiff = torch.cat([legs_waist, self.rolls])
+        """During a correction these go (rate-limited) to the squat, upright waist and, for hip roll/yaw and
+        ankle roll, to the student's own targets at the order's end; arms, wrists and fingers follow where
+        the magnets and physics take them. (Hip and ankle roll left limp, target = where they are, let the
+        body fall to a side with hands and feet held: José saw it, 2026-12-14.)"""
 
     FINGER_ANGLES = (3.14159, 0.9, 0.3, -0.3, -0.9)
     """Where each fingertip sits on the ring (rad, thumb first): the four fingers over the top, the
@@ -234,6 +237,8 @@ def main() -> None:
     p.add_argument("--step_rad", type=float, default=0.06, help="a label is at most this far from the joints now (rad): ~3 rad/s, a smooth move")
     p.add_argument("--beta", type=float, default=0.5, help="share of the robots that act the correction out (held by the harness)")
     p.add_argument("--reach_only", action="store_true", help="balls only within arm's reach (no walking)")
+    p.add_argument("--min_order", type=float, default=2.0, help="an order may end early (quiet) only after this many s")
+    p.add_argument("--quiet_s", type=float, default=0.5, help="quiet this long = it does not improve any more (s)")
     p.add_argument("--quiet_rad", type=float, default=0.4, help="settled: mean joint speed below this (rad/s) for 0.3 s")
     p.add_argument("--max_settle", type=float, default=2.0, help="the longest wait for the body to settle (s)")
     p.add_argument("--max_pull", type=float, default=3.0, help="the longest pull (s); it ends sooner once the tips are quiet")
@@ -300,7 +305,8 @@ def main() -> None:
     obs = wrapped.get_observations()
     t0, it, keep = time.time(), 0, []
     ends, ends_far, corrected, falls_a, falls_o = [], 0, 0, 0, 0
-    tip_err, waits, pulls = [], [], []
+    tip_err, waits, pulls, orders_s = [], [], [], []
+    prev_hb = torch.zeros(N)
     while (done := (time.time() - t0) / 60 / a.minutes) < 1.0:
         X, Y, W = [], [], []
         for _ in range(a.steps):
@@ -309,7 +315,18 @@ def main() -> None:
                 y = decode(raw, term.mid, term.half_range)
                 d = rob.data
                 # 1. An order ends: measure it; the ones within reach wait to settle, the rest start afresh.
-                ending = (cmd.time_left <= dt * 1.01) & (phase == 0)
+                # The body is quiet: it does not improve any more (mean joint speed and pelvis speed low).
+                qv = d.joint_vel[:, term.joint_ids].abs().mean(-1)
+                pv = d.root_link_lin_vel_w[:, :2].norm(dim=-1)
+                on_b = cmd.magnitude > 0
+                hb = ((cmd.aim_w() - cmd.reach_pos_w()).norm(dim=-1) * on_b).sum(-1) / on_b.sum(-1).clamp(min=1)
+                gain = (prev_hb - hb) / dt                    # hands closing in on the balls (m/s)
+                prev_hb = hb
+                quiet1 = (qv < a.quiet_rad) & (pv < 0.15) & (gain.abs() < 0.05)
+                s0 = phase == 0
+                still[s0] = torch.where(quiet1[s0], still[s0] + dt, torch.zeros_like(still[s0]))
+                # An order ends as soon as the robot is quiet (after --min_order s), or at its time limit.
+                ending = s0 & (((timer >= a.min_order) & (still >= a.quiet_s)) | (cmd.time_left <= dt * 1.01))
                 if bool(ending.any()):
                     ids = ending.nonzero().flatten()
                     hand = (cmd.aim_w() - cmd.reach_pos_w()).norm(dim=-1)
@@ -319,17 +336,15 @@ def main() -> None:
                     near = ids[(ex.reach()[ids] >= a.min_reach) & acts[ids]]
                     ends_far += int(((ex.reach()[ids] < a.min_reach)).sum())
                     finish(ids[~torch.isin(ids, near)])
-                    phase[near], timer[near], still[near] = 1, 0.0, 0.0
+                    orders_s.extend(timer[ids].tolist())
+                    phase[near], timer[near] = 1, 0.0      # quiet already: the pull starts next step
                     cmd.time_left[near] = 1e6                      # the same balls until it is corrected
                     for e in near.tolist():
                         held[e] = []
                 # 2. Settling: the policy goes on alone until the body is quiet; that is where it ended.
-                qv = d.joint_vel[:, term.joint_ids].abs().mean(-1)
-                pv = d.root_link_lin_vel_w[:, :2].norm(dim=-1)
-                quiet1 = (qv < a.quiet_rad) & (pv < 0.15)
                 s1 = phase == 1
                 still[s1] = torch.where(quiet1[s1], still[s1] + dt, torch.zeros_like(still[s1]))
-                go2 = s1 & ((still >= 0.3) | (timer >= a.max_settle))
+                go2 = s1 & ((still >= a.quiet_s) | (timer >= a.max_settle))
                 if bool(go2.any()):
                     g, h = ex.final_pose(y)
                     goal_y[go2], goal_z[go2] = g[go2], h[go2]
@@ -375,10 +390,10 @@ def main() -> None:
             fell = dones.bool() & ~extras.get("time_outs", torch.zeros_like(dones)).bool()
             falls_a += int((fell & (phase > 0)).sum())
             falls_o += int((fell & (phase == 0)).sum())
-            timer = timer + dt * (phase > 0).float()
+            timer = timer + dt
             for e in dones.nonzero().flatten().tolist():   # a fall or a reset: nothing it held teaches
                 held.pop(e, None)
-            phase[dones.bool()] = 0
+            phase[dones.bool()], timer[dones.bool()], still[dones.bool()] = 0, 0.0, 0.0
         if not X:
             continue
         X, Y, W = torch.cat(X), torch.cat(Y), torch.cat(W)
@@ -402,9 +417,10 @@ def main() -> None:
             mean_end = sum(last) / len(last) if last else float("nan")
             print(f"it {it} {100 * done:.0f} % loss {total:.5f}  hand-ball at order end {mean_end:.3f} m "
                   f"({len(ends)} orders, {corrected} corrected, {ends_far} ended far)  falls: being corrected {falls_a}, "
-                  f"tips to ring at the end of a pull {_nanmean(tip_err[-500:]):.3f} m, settle {_nanmean(waits[-500:]):.1f} s, "
+                  f"tips to ring at the end of a pull {_nanmean(tip_err[-500:]):.3f} m, order {_nanmean(orders_s[-500:]):.1f} s, settle {_nanmean(waits[-500:]):.1f} s, "
                   f"pull {_nanmean(pulls[-500:]):.1f} s, "
-                  f"own orders {falls_o}", flush=True)
+                  f"own orders {falls_o} | iteration: {a.steps} steps = {a.steps * dt:.2f} s simulated x {N} robots, "
+                  f"{(time.time() - t0) / (it + 1):.2f} s of wall time", flush=True)
             if not torch.isfinite(torch.tensor(total)):
                 raise SystemExit("diverged")
         it += 1
