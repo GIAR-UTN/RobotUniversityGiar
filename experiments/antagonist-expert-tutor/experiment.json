@@ -1,0 +1,44 @@
+{
+ "id": "antagonist-expert-tutor",
+ "title": "Expert tutor: torso and hands placed for the ball",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "point_volume"
+ ],
+ "order": 8,
+ "question": "Can an expert-system tutor (deterministic corrections of torso, legs and hands) teach a policy to place itself for the balls, where reward alone and an external hand pull did not?",
+ "rules": [
+  "The network proposes first; the tutor corrects; the student copies only the behaviour (joint targets), never weights (DAgger).",
+  "Near the balls: legs to the squat whose pelvis height suits the balls' height, feet stay on the floor, waist upright.",
+  "Hands: inverse kinematics to grasp each ball from where the torso is.",
+  "A harness on the pelvis (executed robots only) holds it at that height, upright and a fixed 35 cm from the balls' middle; it fades to 0 at 80 % of the run.",
+  "A decaying share of robots (50 % to 15 %) executes the corrections; the rest drive alone and are only labelled.",
+  "The exam runs with no tutor and no harness, against the start policy."
+ ],
+ "status": "Opened 2026-12-14 from point_volume_v6. Before it: noise shock and hand pull did not beat v6.",
+ "runs": [],
+ "created": "2026-12-14",
+ "watch": {
+  "note": "Random balls anywhere up to 1 m, one per hand, orders of 8 s.",
+  "start": [
+   {"method": "set_random_points", "params": {"on": true, "z_max": 1.0, "near_hands": false}},
+   {"method": "set_order_fit", "params": {"a": 6.0, "b": 0.0, "hold": 2.0}}
+  ],
+  "stop": [
+   {"method": "set_random_points", "params": {"on": false}}
+  ]
+ },
+ "train": {
+  "cwd": "../RobotUniversityGiar-antagonist",
+  "argv": [
+   "python", "legged_gym/scripts/point_correct.py",
+   "--start", "policies/g1edu_antagonist_point_volume_v6/train_checkpoint.pt",
+   "--out", "../RobotUniversityGiar-hands/policies/tutor_v6_a",
+   "--body", "--harness", "1", "--reach", "0.35",
+   "--num_envs", "256", "--minutes", "30", "--threads", "8", "--exam"
+  ],
+  "log": "logs/point_volume/tutor.log",
+  "note": "From point_volume_v6 (any policy can be the start: change --start); 30 min of corrections, then the exam."
+ }
+}

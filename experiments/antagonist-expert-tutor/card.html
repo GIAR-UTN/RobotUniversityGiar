@@ -1,0 +1,47 @@
+<div class="xcard">
+  <style>
+    .xcard{line-height:1.45}
+    .xcard h4{margin:.2rem 0 .5rem;font-size:1.05rem}
+    .xcard .row{display:flex;gap:1rem;align-items:center;margin:.4rem 0 .8rem}
+    .xcard svg{flex:none}
+    .xcard ol{margin:.3rem 0 .6rem 1.1rem;padding:0}
+    .xcard table{border-collapse:collapse;font-size:.85rem;margin:.4rem 0}
+    .xcard td,.xcard th{border-bottom:1px solid #30363d;padding:.2rem .6rem;text-align:left}
+    .xcard .q{opacity:.8;font-style:italic}
+  </style>
+  <h4>A different kind of training: an expert tutor corrects the puppet</h4>
+  <div class="row">
+    <svg width="150" height="130" viewBox="0 0 150 130" aria-label="robot squatting, torso held upright, hands on two balls">
+      <line x1="10" y1="122" x2="140" y2="122" stroke="#8b949e"/>
+      <rect x="38" y="116" width="16" height="6" fill="#8b949e"/><rect x="60" y="116" width="16" height="6" fill="#8b949e"/>
+      <path d="M46 116 L36 92 L52 72 M68 116 L78 92 L62 72" stroke="#c9d1d9" stroke-width="4" fill="none"/>
+      <rect x="47" y="34" width="20" height="40" rx="4" fill="#c9d1d9"/>
+      <line x1="57" y1="34" x2="57" y2="6" stroke="#e3b341" stroke-dasharray="3 3"/>
+      <text x="61" y="12" font-size="9" fill="#e3b341">harness</text>
+      <path d="M50 42 L82 56 L104 52 M64 42 L92 70 L112 74" stroke="#c9d1d9" stroke-width="3" fill="none"/>
+      <circle cx="110" cy="50" r="7" fill="none" stroke="#3fb950" stroke-width="2"/>
+      <circle cx="118" cy="76" r="7" fill="none" stroke="#3fb950" stroke-width="2"/>
+      <path d="M67 90 H110" stroke="#58a6ff" stroke-dasharray="2 3"/><text x="76" y="100" font-size="9" fill="#58a6ff">fixed reach</text>
+    </svg>
+    <div>Like a skilled drone pilot flying while a network learns which signals call for which reaction, or the
+    motion copy that follows a reference: <b>someone who knows says "at this moment, like this"</b>, and the
+    network learns to get there by itself. Here the one who knows is an expert system.</div>
+  </div>
+  <ol>
+    <li><b>The network proposes</b> its 41 joint targets, as on the robot.</li>
+    <li><b>The tutor corrects</b> near the balls: feet on the floor, legs to the height the balls ask, torso upright and
+      moved parallel to itself to a fixed distance from them, hands to grasp each ball.</li>
+    <li><b>Some robots act it out</b> held by a fading harness; the others drive alone and are only told the correction.</li>
+    <li><b>The student copies the behaviour</b>, not the weights. It starts from point_volume_v6, but any policy can be the start.</li>
+  </ol>
+  <p class="q">Why: the noise shock and the hand pull did not beat v6. A reward says "better or worse"; a correction says
+  "these joints, now". It should also undo the crouch v6 got stuck in from its first stage.</p>
+  <table>
+    <tr><th>What we watch</th><th>Start (point_volume_v6)</th><th>Goal</th></tr>
+    <tr><td>Hand to ball, mean</td><td>41 cm</td><td>&lt; 10 cm</td></tr>
+    <tr><td>Hand to ball, 1 m high</td><td>67 cm</td><td>&lt; 10 cm</td></tr>
+    <tr><td>Falls</td><td>1 %</td><td>&le; 2 %</td></tr>
+  </table>
+  <p class="q">Later: the balls' positions (left and right, radius in the magnitude) will come from an external system
+  reading the real robot's camera; the policy's inputs stay the same.</p>
+</div>
