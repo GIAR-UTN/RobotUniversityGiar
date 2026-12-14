@@ -41,11 +41,11 @@ from .point_teacher import ARM_KEYS, PointTeacher, _smooth, arm_table
 class ArmCorrector(PointTeacher):
     """PointTeacher's arm inverse kinematics (``_solve``) without its legs."""
 
-    def __init__(self, env, gain: float, body: bool = False):  # noqa: D107 (no super().__init__: no leg teachers)
+    def __init__(self, env, gain: float, body: bool = False, table_path: str | None = None):  # noqa: D107
         dev = env.device
         self.env, self.cmd = env, env.command_manager.get_term(mdp.COMMAND)
         self.term = env.action_manager.get_term(mdp.ACTION_TERM)
-        self.table = {k: v.to(dev) for k, v in arm_table().items()}
+        self.table = {k: v.to(dev) for k, v in (arm_table(path=table_path) if table_path else arm_table()).items()}
         names = list(self.term.joint_names)
         self.arms = torch.tensor([[names.index(f"{s}_{k}_joint") for k in ARM_KEYS] for s in ("left", "right")], device=dev)
         self.mirror = torch.tensor([[1.0] * 7, [-1.0 if ("roll" in k or "yaw" in k) else 1.0 for k in ARM_KEYS]], device=dev)
@@ -135,6 +135,12 @@ def main() -> None:
     p.add_argument("--exam", action="store_true", help="at the end, the point_volume exam (walk_point_eval) of start and result; "
                                                        "the result's meta.json gets its gate")
     a = p.parse_args()
+    if "{n}" in a.out:  # one new policy per run: the first free number
+        n = 1
+        while os.path.exists(a.out.format(n=n)):
+            n += 1
+        a.out = a.out.format(n=n)
+        print("out", a.out, flush=True)
 
     import mjlab_tasks.antagonist.g1_edu_antagonist_env_cfg as cfgmod
     orig = cfgmod.rugiar_g1_edu_antagonist_env_cfg

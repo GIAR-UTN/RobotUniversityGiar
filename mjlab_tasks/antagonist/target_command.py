@@ -706,7 +706,32 @@ class HandTargetCommand(CommandTerm):
         self.turn[env_ids], self.face[env_ids] = 0.0, False
         self.time_left[env_ids] = float("inf")  # hold until changed
 
+    ghosts: list = []
+    """Viewer only: (qpos, rgba, label) robots drawn see-through, e.g. the tutor's correction (point_correct.py)."""
+    arrows: list = []
+    """Viewer only: (start, end, rgba) extra arrows, e.g. where the tutor's harness pulls the pelvis."""
+
+    def _ghost_model(self, rgba):
+        import copy
+        cache = self.__dict__.setdefault("_ghost_models", {})
+        if rgba not in cache:
+            m = copy.deepcopy(self._env.sim.mj_model)
+            for gi in range(m.ngeom):
+                if m.geom_contype[gi] != 0 or m.geom_conaffinity[gi] != 0:
+                    m.geom_rgba[gi, 3] = 0
+                else:
+                    m.geom_rgba[gi] = rgba
+            cache[rgba] = m
+        return cache[rgba]
+
     def _debug_vis_impl(self, visualizer: "DebugVisualizer") -> None:
+        for qpos, rgba, label in self.ghosts:
+            visualizer.add_ghost_mesh(qpos, self._ghost_model(tuple(rgba)), alpha=float(rgba[3]), label=label)
+        for p0, p1, rgba in self.arrows:
+            visualizer.add_arrow(p0, p1, tuple(rgba), width=0.012)
+        self._draw_points(visualizer)
+
+    def _draw_points(self, visualizer: "DebugVisualizer") -> None:
         if self.cfg.walk_axis:
             self._walk_vis(visualizer)
             return
