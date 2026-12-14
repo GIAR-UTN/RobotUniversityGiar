@@ -753,7 +753,9 @@ def main():
         # damping skill's own output (hold the default pose against the PD
         # controller), which is the right thing to feed a viewer that is
         # going to step the physics regardless.
-        return zero_action if action is None else action
+        action = zero_action if action is None else action
+        flt = getattr(adapter, "filter_action", None)  # the tutor view acts an order's correction out
+        return flt(action) if flt is not None else action
 
     viewer = ViserPlayViewer(env, control_tick, viser_server=viser_server)
     service.lab.viser_viewer = viewer  # its scene offset: the 3D view follows the robot

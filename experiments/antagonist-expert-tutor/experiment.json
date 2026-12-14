@@ -1,27 +1,26 @@
 {
  "id": "antagonist-expert-tutor",
- "title": "Expert tutor: torso and hands placed for the ball",
+ "title": "Expert tutor: magnets on the fingertips, end-of-order corrections",
  "kind": "training",
  "family": "Rugiar-G1Edu-Antagonist",
  "stages": [
   "point_volume"
  ],
  "order": 8,
- "question": "Can an expert-system tutor (deterministic corrections of torso, legs and hands) teach a policy to place itself for the balls, where reward alone and an external hand pull did not?",
+ "question": "Can an expert tutor that corrects the END of each order (fingertip magnets on a ring round each ball, torso to the right height) teach a policy to place its hands, where reward alone and a constant pull did not?",
  "rules": [
-  "The network proposes first; the tutor corrects; the student copies only the behaviour (joint targets), never weights (DAgger).",
-  "Balls from torso height up: 0.6 to 1.3 m (2026-12-14: what fails is torso height and above; the floor ones made v6 crouch).",
-  "Near the balls: legs to the squat whose pelvis height suits the balls' height, feet stay on the floor, waist upright.",
-  "Hands: inverse kinematics to grasp each ball from where the torso is.",
-  "A harness on the pelvis (executed robots only) holds it at that height, upright and a fixed 35 cm from the balls' middle; it fades to 0 at 80 % of the run.",
-  "A decaying share of robots (50 % to 15 %) executes the corrections; the rest drive alone and are only labelled.",
-  "The exam runs with no tutor and no harness, against the start policy."
+  "The policy plays each order to the end alone. Only then the expert corrects: one more 1.5 s with the same balls.",
+  "Balls from torso height up: 0.6 to 1.3 m.",
+  "The correction: fingertip magnets pull each fingertip to its place on a ring of the ball's radius round it (four fingers over, thumb under) and each palm just behind it; legs step to the squat of the height the balls ask, waist upright; a harness holds the pelvis. Physics moves the rest.",
+  "Half of the robots act it out; the student learns what their arms, wrists and fingers did (the joints 0.2 s later), never weights. Legs keep the student's own balance.",
+  "Outside corrections the student's own targets are labels too (weight 0.5): what it already does is not forgotten.",
+  "The exam runs with no tutor, no magnets and no harness, against the start policy."
  ],
- "status": "Opened 2026-12-14 from point_volume_v6. Before it: noise shock and hand pull did not beat v6.",
+ "status": "2026-12-14: end-of-order magnets tried in short runs: fingertips end ~6 cm from their ring, no falls; learning only arms and fingers keeps the walk.",
  "runs": [],
  "created": "2026-12-14",
  "watch": {
-  "note": "Balls from torso height up (0.6-1.3 m), orders of 8 s. Green see-through robot = where the tutor puts the body; yellow arrow = its harness; every 3 s it holds 1.5 s to compare.",
+  "note": "Balls 0.6-1.3 m, orders of 8 s. At the end of each order: green ghost = where the expert takes the body, a 1 s pause, then the magnets pull the fingertips onto the ball for 1.5 s; then the next order.",
   "start": [
    {
     "method": "set_random_points",
@@ -44,9 +43,8 @@
     "method": "set_tutor_view",
     "params": {
      "on": true,
-     "gain": 0.6,
-     "every_s": 3.0,
-     "hold_s": 1.5
+     "period_s": 1.5,
+     "hold_s": 1.0
     }
    }
   ],
@@ -74,11 +72,6 @@
    "policies/g1edu_antagonist_point_volume_v6/train_checkpoint.pt",
    "--out",
    "../RobotUniversityGiar-hands/policies/tutor_v6_{n}",
-   "--body",
-   "--harness",
-   "1",
-   "--reach",
-   "0.35",
    "--num_envs",
    "256",
    "--minutes",
@@ -93,7 +86,7 @@
   ],
   "log": "logs/point_volume/tutor.log",
   "note": "From point_volume_v6 (change --start for another policy): 30 min of corrections on balls 0.6-1.3 m, then the exam.",
-  "each": "One new run from point_volume_v6: tutor corrections on 256 robots, then the exam against v6. The result appears in the list below as tutor_v6_N.",
+  "each": "One new run from point_volume_v6: 30 min of end-of-order corrections on 256 robots, then the exam against v6. The result appears below as tutor_v6_N.",
   "duration": "30 min + 5 min exam"
  }
 }

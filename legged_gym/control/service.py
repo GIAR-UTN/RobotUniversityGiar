@@ -1031,14 +1031,14 @@ class ControlService:
             self._scene = None  # its stimulus was taken away: nothing plays any more
         return {"ok": True}
 
-    def set_tutor_view(self, on: bool, gain: float = 0.6, every_s: float = 3.0, hold_s: float = 1.5) -> dict:
-        """Antagonist family: the expert tutor's correction drawn on the live robot (a green
-        see-through robot = where the tutor would put it; a yellow arrow = its harness), with a
-        hold every every_s seconds so it can be seen. The tutor chapter's WATCH turns it on."""
+    def set_tutor_view(self, on: bool, period_s: float = 1.5, hold_s: float = 1.0) -> dict:
+        """Antagonist family: the expert tutor (point_correct.py) on the live robot, as it trains: at the
+        end of each random-point order, arrows to where the fingertip magnets take the fingertips, a
+        hold_s pause, then period_s of magnets, squat and harness. The tutor chapter's WATCH turns it on."""
         fn = getattr(self.adapter, "set_tutor_view", None)
         if fn is None:
             raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
-        fn(bool(on), float(gain), float(every_s), float(hold_s))
+        fn(bool(on), float(period_s), float(hold_s))
         return {"ok": True}
 
     def set_order_fit(self, a: Optional[float] = None, b: Optional[float] = None, hold: Optional[float] = None) -> dict:

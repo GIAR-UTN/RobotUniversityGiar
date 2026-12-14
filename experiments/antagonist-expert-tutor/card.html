@@ -28,14 +28,15 @@
     network learns to get there by itself. Here the one who knows is an expert system.</div>
   </div>
   <ol>
-    <li><b>The network proposes</b> its 41 joint targets, as on the robot.</li>
-    <li><b>The tutor corrects</b> near the balls: feet on the floor, legs to the height the balls ask, torso upright and
-      moved parallel to itself to a fixed distance from them, hands to grasp each ball.</li>
-    <li><b>Some robots act it out</b> held by a fading harness; the others drive alone and are only told the correction.</li>
-    <li><b>The student copies the behaviour</b>, not the weights. It starts from point_volume_v6, but any policy can be the start.</li>
+    <li><b>The policy plays its order to the end, alone.</b> No expert drives it in real time: that is what the network is for.</li>
+    <li><b>Then the expert corrects the end:</b> for 1.5 s more, with the same balls, a magnet in each fingertip pulls it to its place on a
+      ring the size of the ball (four fingers over, thumb under), each palm just behind it; legs to the squat the height asks, torso
+      upright, a harness on the pelvis. Physics moves every other joint.</li>
+    <li><b>The student copies what the body did</b> (its arms, wrists and fingers 0.2 s later), not weights. Legs keep its own balance.</li>
+    <li>Then the next order. It starts from point_volume_v6, but any policy can be the start.</li>
   </ol>
   <p class="q">Why: the noise shock and the hand pull did not beat v6. A reward says "better or worse"; a correction says
-  "these joints, now". It should also undo the crouch v6 got stuck in from its first stage.</p>
+  "this is where your fingers end". It should also undo the crouch v6 got stuck in from its first stage.</p>
   <table>
     <tr><th>What we watch</th><th>Start (point_volume_v6)</th><th>Goal</th></tr>
     <tr><td>Hand to ball, mean</td><td>41 cm</td><td>&lt; 10 cm</td></tr>
