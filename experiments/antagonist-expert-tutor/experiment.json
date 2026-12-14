@@ -16,7 +16,7 @@
   "Outside corrections the student's own targets are labels too (weight 1): what it already does is not forgotten.",
   "The exam runs with no tutor, no magnets and no harness, against the start policy."
  ],
- "status": "2026-12-14: magnets bring the fingertips to ~7 cm of their ring with few falls. But learning it (arms only, lr 1e-5) made the policy worse in short runs: hand at order end 0.55 -> 0.85 m, more falls (no-learning baseline 0.55 m). Not yet a method that teaches.",
+ "status": "2026-12-14: tutor_v6_1 (30 min, 533 it, arms/fingers labelled from the final posture) collapsed: exam score 7.3 -> 24.5, falls 1% -> 97%. Corrections themselves work (tips ~7 cm, few falls while pulled) but plain behaviour cloning of them breaks balance after ~100 iterations. Next: PPO keeps training as usual, the tutor's final posture only as a small extra imitation term.",
  "runs": [],
  "created": "2026-12-14",
  "watch": {
