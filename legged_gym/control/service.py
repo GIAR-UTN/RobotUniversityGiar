@@ -1019,14 +1019,14 @@ class ControlService:
         return {"ok": True}
 
     def set_random_points(self, on: bool, z_max: Optional[float] = None, near_hands: bool = False,
-                          z_min: Optional[float] = None) -> dict:
+                          z_min: Optional[float] = None, reach_only: bool = False) -> dict:
         """Antagonist family: random points in the cylinder over the figure, one after the
         other (the next once both hands reached theirs, or after a timeout): the scene the
         point_volume stage trains on. Status: walk_target.random (counts, times)."""
         fn = getattr(self.adapter, "set_random_points", None)
         if fn is None:
             raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
-        fn(bool(on), z_max, bool(near_hands), z_min)
+        fn(bool(on), z_max, bool(near_hands), z_min, bool(reach_only))
         if not on and self._scene is not None and self._scene.get("kind") != "investigation":
             self._scene = None  # its stimulus was taken away: nothing plays any more
         return {"ok": True}

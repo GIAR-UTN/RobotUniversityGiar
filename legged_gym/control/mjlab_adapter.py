@@ -688,7 +688,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
             self._term().target_w[..., 2] = self._point_z
 
     def set_random_points(self, on: bool, z_max: float | None = None, near_hands: bool = False,
-                          z_min: float | None = None) -> None:
+                          z_min: float | None = None, reach_only: bool = False) -> None:
         """Random points (José, 2026-12-09), the scene point_volume trains on: a place drawn
         at random in the cylinder over the figure (uniform over its area, from the torso's
         edge to the outer one, 0..z_max m high), both hands 20 cm apart around it, fixed in
@@ -711,15 +711,20 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         if not math.isfinite(z_min):
             raise ValueError("z_min must be finite")
         z_min = max(self.POINT_Z_RANGE[0], min(z_max, z_min))
-        self._random = {"z_min": z_min, "z_max": z_max, "n": 0, "touched": 0, "missed": 0, "times": [], "near_hands": bool(near_hands)}
+        self._random = {"z_min": z_min, "z_max": z_max, "n": 0, "touched": 0, "missed": 0, "times": [], "near_hands": bool(near_hands),
+                        "reach_only": bool(reach_only)}
         self._next_random_point()
 
     def _next_random_point(self) -> None:
         r, fig = self._random, self._term().figure
         if r.get("near_hands"):
             return self._next_point_near_hands()
-        a = random.uniform(-math.pi, math.pi)
-        lv = math.sqrt(random.uniform(fig.inner ** 2, fig.outer ** 2))  # uniform over the area
+        if r.get("reach_only"):   # within arm's reach, ahead: no walking (the expert tutor's scene)
+            a = random.uniform(-0.6, 0.6)
+            lv = math.sqrt(random.uniform((fig.inner * 1.05) ** 2, 1.0))
+        else:
+            a = random.uniform(-math.pi, math.pi)
+            lv = math.sqrt(random.uniform(fig.inner ** 2, fig.outer ** 2))  # uniform over the area
         rad = lv / float(fig.level(math.cos(a), math.sin(a)))
         x, y, z = rad * math.cos(a), rad * math.sin(a), random.uniform(r.get("z_min", 0.0), r["z_max"])
         r.update(point=[round(x, 3), round(y, 3), round(z, 3)], zone=fig.zone(x, y), ticks=0, reached=None, best_m=None, tutored=False)
@@ -809,6 +814,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
                 "missed": r["missed"], "elapsed_s": round(r["ticks"] * self.env.step_dt, 1),
                 "reached_s": None if r["reached"] is None else round(r["reached"], 1), "best_m": r["best_m"],
                 "mean_time_s": round(sum(r["times"]) / len(r["times"]), 1) if r["times"] else None,
+                "tutor": self._tutor_status(),
                 "touch_m": self.RANDOM_TOUCH_M, "order_s": r.get("order_s"), "expected_s": r.get("expected_s"),
                 "d0": r.get("d0"), "fit": self.order_fit, "near_hands": r.get("near_hands", False)}
 
@@ -939,6 +945,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
             if t < order_s:
                 return False
             if float(ex.reach()[0]) < 0.3:              # ended far: a fresh start, as in training
+                tu["last"] = f"order {self._random['n']} ended far (reach {float(ex.reach()[0]):.2f}): no correction"
                 self._tutor_restart()
                 return True
             tu.update(phase=1, timer=0.0, still=0.0)
@@ -960,6 +967,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
                 self._term().arrows = []
                 if tu["hold"] > 0:
                     _time.sleep(tu["hold"])             # the final posture: what the student learns
+                tu["last"] = f"order {self._random['n']} corrected: settled, pulled {tu['timer']:.1f} s"
                 self._tutor_restart()
             return True
         return True
@@ -981,6 +989,17 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         self.reset()
         if self._random is not None:
             self._next_random_point()
+
+    def _tutor_status(self) -> dict | None:
+        """The tutor's phase for the status: what it is doing with this order's end, and why."""
+        tu = getattr(self, "_tutor", None)
+        if tu is None:
+            return None
+        ex = tu["ex"]
+        names = ("own order", "settling", "pulled")
+        return {"phase": names[tu["phase"]], "timer_s": round(tu["timer"], 2), "still_s": round(tu["still"], 2),
+                "reach": round(float(ex.reach()[0]), 2), "last": tu.get("last"),
+                "pelvis_z": round(float(ex.rob.data.root_link_pos_w[0, 2]), 3)}
 
     def _tutor_draw(self) -> None:
         tu, term = self._tutor, self._term()
