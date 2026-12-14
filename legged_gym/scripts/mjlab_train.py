@@ -149,6 +149,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--point_z_min', type=float, default=None,
                         help="stage point_volume: lowest point height (m); also drops the stage's share of "
                              "floor points (José, 2026-12-11: forget the floor for a while, it cannot even reach it)")
+    parser.add_argument('--point_mix', type=float, nargs=3, default=None, metavar=('STAND', 'NEAR', 'APPROACH'),
+                        help="--stage point_volume: shares of the orders with no point, a point already in "
+                             "reach, a fixed point in the blue it walks up to (the rest: far points held)")
     parser.add_argument('--point_z_new', type=float, default=None,
                         help="stage point_volume with --point_z_max: the last portion's top; 40 %% of the "
                              "points go between it and --point_z_max, the slice that is new")
@@ -283,6 +286,15 @@ def main():
             cmd.rel_new_z, cmd.new_z = 0.4, (max(float(cli.point_z_new), z_min), float(cli.point_z_max))
             print(f"[point_volume] 40 % of them between {cmd.new_z[0]} and {cli.point_z_max} m")
         print(f"[point_volume] points from {z_min} up to {cli.point_z_max} m")
+    if cli.point_mix is not None:
+        if cli.stage != "point_volume":
+            parser.error("--point_mix only applies to --stage point_volume")
+        if sum(cli.point_mix) > 1.0 or min(cli.point_mix) < 0.0:
+            parser.error("--point_mix shares must be >= 0 and add up to at most 1")
+        cmd = next(iter(env_cfg.commands.values()))
+        cmd.rel_stand, cmd.rel_near, cmd.rel_approach = (float(x) for x in cli.point_mix)
+        print(f"[point_volume] orders: {cmd.rel_stand:.0%} none, {cmd.rel_near:.0%} in reach, "
+              f"{cmd.rel_approach:.0%} walk up to a fixed point, the rest far points held")
     if cli.order_fit is not None or cli.rel_order_fit is not None:
         cmd = next(iter(env_cfg.commands.values()))
         if not getattr(cmd, "walk_point", False):
