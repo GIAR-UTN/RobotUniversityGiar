@@ -930,8 +930,8 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         self._tutor = {"ex": ex, "hold": max(0.0, min(5.0, float(hold_s))), "phase": 0, "timer": 0.0, "still": 0.0,
                        "goal_y": None, "goal_z": None}
 
-    TUTOR_QUIET_RAD, TUTOR_MAX_SETTLE, TUTOR_MAX_PULL = 0.4, 2.0, 3.0
-    """Same as point_correct.py's --quiet_rad, --max_settle, --max_pull."""
+    TUTOR_QUIET_RAD, TUTOR_MAX_SETTLE, TUTOR_MAX_PULL, TUTOR_MIN_ORDER, TUTOR_QUIET_S = 0.4, 2.0, 3.0, 2.0, 0.5
+    """Same as point_correct.py's --quiet_rad, --max_settle, --max_pull, --min_order, --quiet_s."""
 
     def _tutor_tick(self, t: float, order_s: float) -> bool:
         """The order's end as training plays it. True while the tutor owns the order (no next point yet)."""
@@ -941,19 +941,27 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         import time as _time
         ex, dt = tu["ex"], self.env.step_dt
         d, jid = ex.rob.data, ex.term.joint_ids
-        if tu["phase"] == 0:
-            if t < order_s:
+        term = ex.cmd
+        on_b = term.magnitude[0] > 0
+        hb = float(((term.aim_w() - term.reach_pos_w())[0].norm(dim=-1) * on_b).sum() / on_b.sum().clamp(min=1))
+        gain, tu["hb"] = (tu.get("hb", hb) - hb) / dt, hb   # hands closing in on the balls (m/s)
+        quiet = (float(d.joint_vel[0, jid].abs().mean()) < self.TUTOR_QUIET_RAD and float(d.root_link_lin_vel_w[0, :2].norm()) < 0.15
+                 and abs(gain) < 0.05)
+        if tu["phase"] == 0:                            # its order: ends once quiet (it does not improve any more)
+            tu["still"] = tu["still"] + dt if quiet else 0.0
+            if not ((t >= self.TUTOR_MIN_ORDER and tu["still"] >= self.TUTOR_QUIET_S) or t >= order_s):
                 return False
+            tu["times"] = {"order_s": round(t, 1)}
             if float(ex.reach()[0]) < 0.3:              # ended far: a fresh start, as in training
                 tu["last"] = f"order {self._random['n']} ended far (reach {float(ex.reach()[0]):.2f}): no correction"
                 self._tutor_restart()
                 return True
-            tu.update(phase=1, timer=0.0, still=0.0)
+            tu.update(phase=1, timer=0.0)               # quiet already: the pull starts right away
         tu["timer"] += dt
         if tu["phase"] == 1:                            # settling: the policy alone, until the body is quiet
-            quiet = float(d.joint_vel[0, jid].abs().mean()) < self.TUTOR_QUIET_RAD and float(d.root_link_lin_vel_w[0, :2].norm()) < 0.15
             tu["still"] = tu["still"] + dt if quiet else 0.0
-            if tu["still"] >= 0.3 or tu["timer"] >= self.TUTOR_MAX_SETTLE:
+            if tu["still"] >= self.TUTOR_QUIET_S or tu["timer"] >= self.TUTOR_MAX_SETTLE:
+                tu["times"]["settle_s"] = round(tu["timer"], 1)
                 g, h = ex.final_pose(ex.term.targets.clone())
                 tu.update(phase=2, timer=0.0, still=0.0, goal_y=g, goal_z=h)
                 self._tutor_draw()
@@ -967,7 +975,8 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
                 self._term().arrows = []
                 if tu["hold"] > 0:
                     _time.sleep(tu["hold"])             # the final posture: what the student learns
-                tu["last"] = f"order {self._random['n']} corrected: settled, pulled {tu['timer']:.1f} s"
+                tu["times"]["pull_s"] = round(tu["timer"], 1)
+                tu["last"] = f"order {self._random['n']} corrected: " + ", ".join(f"{k[:-2]} {v} s" for k, v in tu["times"].items())
                 self._tutor_restart()
             return True
         return True
