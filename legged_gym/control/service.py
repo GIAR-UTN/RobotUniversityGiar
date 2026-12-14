@@ -1204,20 +1204,24 @@ class ControlService:
                 raise ValueError(f"a scene may not call '{method}' (allowed: {sorted(self.SCENE_METHODS)})")
             getattr(self, method)(**(st.get("params") or {}))
 
-    def start_scene(self, experiment_id: str) -> Optional[dict]:
+    def start_scene(self, experiment_id: str, variant: Optional[str] = None) -> Optional[dict]:
         """Play a training's scene (its experiment.json watch.start steps) or run an
-        investigation's protocol. Whatever played before is stopped first."""
+        investigation's protocol. Whatever played before is stopped first. variant="validate"
+        plays the chapter's validate scene instead: the active policy alone, no tutor or helpers."""
+        if variant not in (None, "watch", "validate"):
+            raise ValueError(f"unknown scene variant '{variant}'")
+        key = variant or "watch"
         exp = self._experiment(experiment_id)
         self.stop_scene()
         if exp.get("kind") == "investigation":
             self.lab.start_experiment(experiment_id=experiment_id)
         else:
-            steps = (exp.get("watch") or {}).get("start") or []
+            steps = (exp.get(key) or {}).get("start") or []
             if not steps:
-                raise ValueError(f"'{experiment_id}' has no scene to play yet (no watch.start)")
+                raise ValueError(f"'{experiment_id}' has no scene to play yet (no {key}.start)")
             self._run_scene_steps(steps)
         self._scene = {"id": experiment_id, "kind": exp.get("kind") or "training",
-                       "title": exp.get("title"), "started": time.time()}
+                       "title": exp.get("title"), "started": time.time(), "variant": key}
         return self.scene_status()
 
     def stop_scene(self) -> dict:
@@ -1229,7 +1233,7 @@ class ControlService:
                 self.lab.stop_experiment()
             else:
                 try:
-                    steps = (self._experiment(sc["id"]).get("watch") or {}).get("stop") or []
+                    steps = (self._experiment(sc["id"]).get(sc.get("variant") or "watch") or {}).get("stop") or []
                 except ValueError:
                     steps = []
                 self._run_scene_steps(steps)

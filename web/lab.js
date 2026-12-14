@@ -1067,7 +1067,14 @@
     const b = root.querySelector('#lab-watch');
     const spec = watchSpec();
     const sc = curScene();
-    const on = !!(spec && sc && sc.id === (curTraining() || {}).id);
+    const mine = !!(sc && sc.id === (curTraining() || {}).id);
+    const on = !!(spec && mine && (sc.variant || 'watch') === 'watch');
+    const v = root.querySelector('#lab-validate'), t0 = curTraining();
+    v.hidden = !(t0 && t0.validate);
+    const von = !!(mine && sc.variant === 'validate');
+    v.classList.toggle('on', von);
+    v.textContent = von ? '■ STOP' : '✓ VALIDATE';
+    if (t0 && t0.validate && t0.validate.note) v.title = t0.validate.note;
     b.disabled = !spec;
     b.classList.toggle('on', !!on);
     b.textContent = on ? '■ STOP' : '▶ WATCH';
@@ -1078,7 +1085,7 @@
     const t = curTraining();
     if (!watchSpec() || !t) return;
     const sc = curScene();
-    const req = sc && sc.id === t.id ? call('stop_scene') : call('start_scene', { experiment_id: t.id });
+    const req = sc && sc.id === t.id && (sc.variant || 'watch') === 'watch' ? call('stop_scene') : call('start_scene', { experiment_id: t.id });
     req.then(() => (t.kind === 'investigation' ? call('lab_experiment_status').then(updateExperiment) : null))
       .catch((e) => { root.querySelector('#lab-active-note').textContent = `WATCH: ${e.message}`; });
   }
@@ -1842,6 +1849,12 @@
   root.querySelector('#lab-topk').oninput = (e) => { L.topK = +e.target.value; root.querySelector('#lab-topk-v').textContent = L.topK; L.netDirty = true; };
   root.querySelector('#lab-exp-start').onclick = startExperiment;
   root.querySelector('#lab-watch').onclick = toggleWatch;
+  root.querySelector('#lab-validate').onclick = () => {
+    const t = curTraining(), sc = curScene();
+    if (!t || !t.validate) return;
+    const req = sc && sc.id === t.id && sc.variant === 'validate' ? call('stop_scene') : call('start_scene', { experiment_id: t.id, variant: 'validate' });
+    req.catch((e) => { root.querySelector('#lab-active-note').textContent = `VALIDATE: ${e.message}`; });
+  };
   root.querySelector('#lab-train').onclick = toggleTrain;
   L.xmode = 'pulse';
   root.querySelectorAll('[data-xmode]').forEach((b) => {
