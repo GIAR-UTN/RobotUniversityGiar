@@ -1018,16 +1018,27 @@ class ControlService:
         fn(zone)
         return {"ok": True}
 
-    def set_random_points(self, on: bool, z_max: Optional[float] = None, near_hands: bool = False) -> dict:
+    def set_random_points(self, on: bool, z_max: Optional[float] = None, near_hands: bool = False,
+                          z_min: Optional[float] = None) -> dict:
         """Antagonist family: random points in the cylinder over the figure, one after the
         other (the next once both hands reached theirs, or after a timeout): the scene the
         point_volume stage trains on. Status: walk_target.random (counts, times)."""
         fn = getattr(self.adapter, "set_random_points", None)
         if fn is None:
             raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
-        fn(bool(on), z_max, bool(near_hands))
+        fn(bool(on), z_max, bool(near_hands), z_min)
         if not on and self._scene is not None and self._scene.get("kind") != "investigation":
             self._scene = None  # its stimulus was taken away: nothing plays any more
+        return {"ok": True}
+
+    def set_tutor_view(self, on: bool, gain: float = 0.6, every_s: float = 3.0, hold_s: float = 1.5) -> dict:
+        """Antagonist family: the expert tutor's correction drawn on the live robot (a green
+        see-through robot = where the tutor would put it; a yellow arrow = its harness), with a
+        hold every every_s seconds so it can be seen. The tutor chapter's WATCH turns it on."""
+        fn = getattr(self.adapter, "set_tutor_view", None)
+        if fn is None:
+            raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
+        fn(bool(on), float(gain), float(every_s), float(hold_s))
         return {"ok": True}
 
     def set_order_fit(self, a: Optional[float] = None, b: Optional[float] = None, hold: Optional[float] = None) -> dict:
@@ -1164,7 +1175,7 @@ class ControlService:
 
     SCENE_METHODS = frozenset({
         "set_random_points", "set_order_fit", "set_hand_point", "set_point_height", "set_sticks",
-        "set_stick_zone", "set_command", "set_random_events", "set_episode_timeout",
+        "set_stick_zone", "set_command", "set_random_events", "set_episode_timeout", "set_tutor_view",
     })
     """What an experiment's watch steps may call: stimulus setters only, never a switch or a stop."""
 

@@ -519,6 +519,14 @@
   .lab-pop{position:absolute; left:0; right:0; top:2.4rem; z-index:20; max-height:72vh; overflow:auto; background:var(--bg-raised); border:1px solid var(--accent2); border-radius:10px; padding:.8rem 1rem; box-shadow:0 12px 30px rgba(0,0,0,.45); font-size:.86rem;}
   .lab-pop h4{margin:.6rem 0 .3rem;}
   .lab-fixed{height:300px; overflow-y:auto;}
+  .lab-actbox{display:flex; gap:1rem; align-items:stretch; margin:.2rem 0 .55rem; padding:.6rem .75rem; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; background:var(--bg-raised, var(--bg));}
+  .lab-act-btns{display:flex; flex-direction:column; gap:.4rem; flex:none; justify-content:center;}
+  .lab-act-btns .lab-watch{min-width:11.5rem;}
+  .lab-act-spec{flex:1; min-width:0; display:flex; flex-direction:column; justify-content:center; gap:.2rem; font-size:.84rem;}
+  .lab-act-line{color:var(--muted, #8b949e);}
+  .lab-act-k{font-weight:700; color:var(--ink); text-transform:uppercase; font-size:.72rem; letter-spacing:.06em; margin-right:.3rem;}
+  .lab-act-dur{font-size:1.15rem; font-weight:800; color:#d29922; font-variant-numeric:tabular-nums;}
+  .lab-act-state{font-size:.82rem; color:var(--accent2);}
   .lab-train{border-color:#d29922; background:transparent; color:#d29922;}
   .lab-train.on{background:#d29922; color:#0b1116;}
   .lab-ptable-box{margin:.3rem 0 .4rem; font-size:.82rem;}
@@ -1839,20 +1847,29 @@
   <div class="lab-top">
     <div class="lab-row">
       <label class="lab-field">Training <select id="lab-training"></select></label>
-      <button type="button" id="lab-watch" class="lab-watch" title="Play this training's scene or this experiment's protocol on the robot">▶ WATCH</button>
-      <button type="button" id="lab-train" class="lab-watch lab-train" title="Train this chapter in the background: its own recipe (experiment.json train). Curves and live cuts appear below" hidden>⚙ TRAIN</button>
       <button type="button" id="lab-explain" class="lab-btn" title="What this training is, its rules and its reward terms">ⓘ Explanation</button>
       <span class="lab-grow"></span>
       <button type="button" id="lab-toggle-info" class="lab-btn" title="Show or hide the policy info: config, rename, curves">ℹ Policy info</button>
     </div>
     <div id="lab-explain-pop" class="lab-pop" hidden></div>
+    <div class="lab-actbox">
+      <div class="lab-act-btns">
+        <button type="button" id="lab-watch" class="lab-watch" title="Play this training's scene or this experiment's protocol on the robot">▶ WATCH</button>
+        <button type="button" id="lab-train" class="lab-watch lab-train" title="Train this chapter in the background with its own recipe (experiment.json train)" hidden>⚙ TRAIN</button>
+      </div>
+      <div class="lab-act-spec">
+        <div id="lab-act-watch" class="lab-act-line"></div>
+        <div id="lab-act-train" class="lab-act-line" hidden><span class="lab-act-k">Each TRAIN</span> <span id="lab-act-each"></span></div>
+        <div id="lab-act-dur" class="lab-act-dur" hidden></div>
+        <div id="lab-train-state" class="lab-act-state lab-ellipsis" hidden></div>
+      </div>
+    </div>
     <div class="lab-row">
       <button type="button" id="lab-prev" class="lab-btn" title="Previous policy of this training (older)">◀</button>
       <select id="lab-policy" title="The policy driving the robot: pick one to switch to it"></select>
       <button type="button" id="lab-next" class="lab-btn" title="Next policy of this training (newer)">▶</button>
       <span id="lab-policy-meta" class="lab-muted lab-ellipsis"></span>
     </div>
-    <div id="lab-train-state" class="lab-muted lab-ellipsis" hidden></div>
     <details id="lab-ptable-box" class="lab-ptable-box" open>
       <summary>Policies of this training <span class="lab-muted">· score (lower is better) · hand to target · falls · local / published</span></summary>
       <div id="lab-ptable" class="lab-ptable"></div>

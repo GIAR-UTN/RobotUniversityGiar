@@ -1093,6 +1093,15 @@
     b.classList.toggle('on', on);
     b.textContent = on ? '■ STOP TRAINING' : '⚙ TRAIN';
     b.title = can ? `Train in the background: ${t.train.note || t.train.argv.join(' ')}` : '';
+    // The action box: what WATCH plays, what one TRAIN press does and how long it lasts, next to the buttons.
+    const w = root.querySelector('#lab-act-watch');
+    w.innerHTML = '';
+    if (t && t.watch && t.watch.note) { w.appendChild(el('span', 'lab-act-k', 'Watch')); w.appendChild(document.createTextNode(t.watch.note)); }
+    root.querySelector('#lab-act-train').hidden = !can;
+    root.querySelector('#lab-act-each').textContent = can ? (t.train.each || t.train.note || '') : '';
+    const dur = root.querySelector('#lab-act-dur');
+    dur.hidden = !(can && t.train.duration);
+    dur.textContent = can && t.train.duration ? `⏱ ${t.train.duration}` : '';
     line.hidden = !st;
     if (st) {
       const when = new Date(st.started * 1000).toLocaleTimeString();

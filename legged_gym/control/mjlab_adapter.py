@@ -32,6 +32,7 @@ mjlab installed.
 from __future__ import annotations
 
 import math
+import os
 import random
 from typing import Optional
 
@@ -438,7 +439,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
     goes to its own. A point in the green zone stays fixed in the WORLD, like a thing on the floor."""
     POINT_Z = 0.1
     """Height of the points above the floor (m) to start with: the middle of the slice walk_point trains."""
-    POINT_Z_RANGE = (0.0, 1.2)
+    POINT_Z_RANGE = (0.0, 1.4)
     OBJECT_RADIUS = 0.06
     """point_volume: radius (m) of the ball of magnitude 1 (g1_edu_antagonist_env_cfg.OBJECT_RADIUS)."""
     RANDOM_SIZES = (0.4, 1.0)
@@ -686,7 +687,8 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         if self._point:
             self._term().target_w[..., 2] = self._point_z
 
-    def set_random_points(self, on: bool, z_max: float | None = None, near_hands: bool = False) -> None:
+    def set_random_points(self, on: bool, z_max: float | None = None, near_hands: bool = False,
+                          z_min: float | None = None) -> None:
         """Random points (José, 2026-12-09), the scene point_volume trains on: a place drawn
         at random in the cylinder over the figure (uniform over its area, from the torso's
         edge to the outer one, 0..z_max m high), both hands 20 cm apart around it, fixed in
@@ -705,7 +707,11 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         if not math.isfinite(z_max):
             raise ValueError("z_max must be finite")
         z_max = max(self.POINT_Z_RANGE[0], min(self.POINT_Z_RANGE[1], z_max))
-        self._random = {"z_max": z_max, "n": 0, "touched": 0, "missed": 0, "times": [], "near_hands": bool(near_hands)}
+        z_min = 0.0 if z_min is None else float(z_min)
+        if not math.isfinite(z_min):
+            raise ValueError("z_min must be finite")
+        z_min = max(self.POINT_Z_RANGE[0], min(z_max, z_min))
+        self._random = {"z_min": z_min, "z_max": z_max, "n": 0, "touched": 0, "missed": 0, "times": [], "near_hands": bool(near_hands)}
         self._next_random_point()
 
     def _next_random_point(self) -> None:
@@ -715,7 +721,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         a = random.uniform(-math.pi, math.pi)
         lv = math.sqrt(random.uniform(fig.inner ** 2, fig.outer ** 2))  # uniform over the area
         rad = lv / float(fig.level(math.cos(a), math.sin(a)))
-        x, y, z = rad * math.cos(a), rad * math.sin(a), random.uniform(0.0, r["z_max"])
+        x, y, z = rad * math.cos(a), rad * math.sin(a), random.uniform(r.get("z_min", 0.0), r["z_max"])
         r.update(point=[round(x, 3), round(y, 3), round(z, 3)], zone=fig.zone(x, y), ticks=0, reached=None, best_m=None)
         r["n"] += 1
         self._point_z = z
@@ -797,7 +803,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         r = self._random
         if r is None:
             return None
-        return {"z_max": r["z_max"], "point": r["point"], "zone": r["zone"], "n": r["n"], "touched": r["touched"],
+        return {"z_min": r.get("z_min", 0.0), "z_max": r["z_max"], "point": r["point"], "zone": r["zone"], "n": r["n"], "touched": r["touched"],
                 "missed": r["missed"], "elapsed_s": round(r["ticks"] * self.env.step_dt, 1),
                 "reached_s": None if r["reached"] is None else round(r["reached"], 1), "best_m": r["best_m"],
                 "mean_time_s": round(sum(r["times"]) / len(r["times"]), 1) if r["times"] else None,
@@ -889,6 +895,69 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         self._pin_command()
         self._random_tick()
         self._reward_tick()
+        self._tutor_tick()
+
+    TUTOR_ARM_TABLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                                   "..", "RobotUniversityGiar-antagonist", "logs", "walk_point", "arm_table.pt")
+
+    def set_tutor_view(self, on: bool, gain: float = 0.6, every_s: float = 3.0, hold_s: float = 1.5) -> None:
+        """The expert tutor's correction made visible (José, 2026-12-14): the robot is what the policy
+        does; a green see-through robot is where the tutor (point_correct.py, --body) would put it:
+        legs squatted to the height the balls ask, feet where they are, waist upright, hands on the
+        balls by inverse kinematics; a yellow arrow is where its harness pulls the pelvis. Every
+        every_s seconds the simulation holds hold_s (wall) so the eye can compare, then goes on.
+        Shown only while it corrects (balls within reach). Training does the same with no holds."""
+        term = self._term()
+        if not on:
+            self._tutor = None
+            term.ghosts, term.arrows = [], []
+            return
+        if not self._far:
+            raise ValueError("this policy takes no hand points (walk_point and point_volume do)")
+        from mjlab_tasks.antagonist.point_correct import ArmCorrector
+        path = os.path.normpath(self.TUTOR_ARM_TABLE)
+        fix = ArmCorrector(self.env, float(gain), body=True, table_path=path if os.path.exists(path) else None)
+        self._tutor = {"fix": fix, "every": max(0.5, float(every_s)), "hold": max(0.0, min(5.0, float(hold_s))), "t": 0.0}
+
+    def _tutor_tick(self) -> None:
+        tu = getattr(self, "_tutor", None)
+        if tu is None:
+            return
+        import time as _time
+        import numpy as np
+        term, fix, rob = self._term(), tu["fix"], self.env.scene[self._robot_name]
+        y = fix.term.targets
+        yc, w = fix.correct(y)
+        if float(w.max()) <= 0.0:
+            term.ghosts, term.arrows = [], []
+            return
+        qpos = np.array(self.env.sim.data.qpos[0].cpu().numpy(), dtype=np.float64)
+        ix = rob.indexing
+        jadr = ix.joint_q_adr.cpu().numpy()
+        qpos[jadr[fix.term.joint_ids.cpu().numpy()]] = yc[0].cpu().numpy()
+        free = ix.free_joint_q_adr.cpu().numpy()
+        ank = rob.data.body_link_pos_w[0, fix.ankles, 2].mean()
+        a = float(fix.squat()[0])
+        h = float(np.interp(a, fix.sq_a.cpu().numpy(), fix.sq_h.cpu().numpy()))
+        qpos[free[2]] = float(ank) + h
+        q = rob.data.root_link_quat_w[0].cpu().numpy()
+        yaw = math.atan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] ** 2 + q[3] ** 2))
+        qpos[free[3:7]] = [math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)]
+        term.ghosts = [(qpos, (0.25, 0.85, 0.35, 0.45), "tutor")]
+        pel = rob.data.root_link_pos_w[0].cpu().numpy()
+        goal = pel.copy()
+        goal[2] = float(fix.pelvis_goal()[0])
+        on = (term.magnitude[0] > 0).float().unsqueeze(-1)
+        mid = ((term.target_w[0] * on).sum(0) / on.sum().clamp(min=1.0)).cpu().numpy()
+        to = mid[:2] - pel[:2]
+        d = float(np.linalg.norm(to))
+        if d > 1e-6:
+            goal[:2] = pel[:2] + to / d * (d - 0.35)
+        term.arrows = [(pel, goal, (0.95, 0.8, 0.2, 0.9))] if np.linalg.norm(goal - pel) > 0.02 else []
+        tu["t"] += self.env.step_dt
+        if tu["hold"] > 0 and tu["t"] >= tu["every"]:
+            tu["t"] = 0.0
+            _time.sleep(tu["hold"])
 
     def _live_order(self):
         r = self._random
