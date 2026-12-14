@@ -233,6 +233,7 @@ def main() -> None:
     p.add_argument("--period", type=float, default=1.5, help="seconds played towards the final posture after each order")
     p.add_argument("--step_rad", type=float, default=0.06, help="a label is at most this far from the joints now (rad): ~3 rad/s, a smooth move")
     p.add_argument("--beta", type=float, default=0.5, help="share of the robots that act the correction out (held by the harness)")
+    p.add_argument("--reach_only", action="store_true", help="balls only within arm's reach (no walking)")
     p.add_argument("--quiet_rad", type=float, default=0.4, help="settled: mean joint speed below this (rad/s) for 0.3 s")
     p.add_argument("--max_settle", type=float, default=2.0, help="the longest wait for the body to settle (s)")
     p.add_argument("--max_pull", type=float, default=3.0, help="the longest pull (s); it ends sooner once the tips are quiet")
@@ -267,6 +268,9 @@ def main() -> None:
         cfg.episode_length_s = 60.0   # an episode = one order and its correction (finish() ends it), never cut short
         if a.z_min > 0.0:
             cmd.rel_low_z = 0.0
+        if a.reach_only:   # the tutor's scene: balls ahead within arm's reach, no walking (José, 2026-12-14)
+            cmd.rel_stand, cmd.rel_near, cmd.rel_approach = 0.0, 1.0, 0.0
+            cmd.near_level = (0.5, 1.0)
         return cfg
 
     cfgmod.rugiar_g1_edu_antagonist_env_cfg = staged
