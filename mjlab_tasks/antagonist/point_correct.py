@@ -233,7 +233,10 @@ def main() -> None:
     p.add_argument("--period", type=float, default=1.5, help="seconds played towards the final posture after each order")
     p.add_argument("--step_rad", type=float, default=0.06, help="a label is at most this far from the joints now (rad): ~3 rad/s, a smooth move")
     p.add_argument("--beta", type=float, default=0.5, help="share of the robots that act the correction out (held by the harness)")
-    p.add_argument("--keep", type=float, default=0.5, help="weight of the student's own targets as labels outside corrections")
+    p.add_argument("--quiet_rad", type=float, default=0.4, help="settled: mean joint speed below this (rad/s) for 0.3 s")
+    p.add_argument("--max_settle", type=float, default=2.0, help="the longest wait for the body to settle (s)")
+    p.add_argument("--max_pull", type=float, default=3.0, help="the longest pull (s); it ends sooner once the tips are quiet")
+    p.add_argument("--keep", type=float, default=1.0, help="weight of the student's own targets as labels outside corrections")
     p.add_argument("--harness", type=float, default=1.0, help="harness strength during the acted corrections (0 = none)")
     p.add_argument("--reach", type=float, default=0.35, help="harness: pelvis to the balls' middle, horizontally (m)")
     p.add_argument("--min_reach", type=float, default=0.3, help="an order is corrected only if its end is this much within reach")
@@ -261,6 +264,7 @@ def main() -> None:
         cfg = orig(stage=stage, **kw)
         cmd = next(iter(cfg.commands.values()))
         cmd.walk_z = (a.z_min, a.z_max)
+        cfg.episode_length_s = 60.0   # an episode = one order and its correction (finish() ends it), never cut short
         if a.z_min > 0.0:
             cmd.rel_low_z = 0.0
         return cfg
@@ -272,82 +276,105 @@ def main() -> None:
     mlp, term = runner.alg.actor.mlp, env.action_manager.get_term(mdp.ACTION_TERM)
     ex = ArmCorrector(env)
     cmd, rob, N, dt = ex.cmd, ex.rob, a.num_envs, env.step_dt
-    stiff_raw = torch.stack([2 * ex.stiff, 2 * ex.stiff + 1], -1).reshape(-1)
-    acts = torch.arange(N) < a.beta * N                  # these act the corrections out (magnets + harness)
-    left = torch.zeros(N)                                # seconds of correction left (0 = playing its order)
-    epoch = torch.zeros(N, dtype=torch.long)             # +1 at every reset: a label never crosses one
+    acts = torch.arange(N) < a.beta * N                  # these get corrections (magnets + harness)
+    phase = torch.zeros(N, dtype=torch.long)             # 0 its order, 1 settling, 2 pulled by the magnets
+    timer, still = torch.zeros(N), torch.zeros(N)        # seconds in the phase, seconds quiet
     goal_y, goal_z = torch.zeros(N, term.joint_ids.numel()), torch.zeros(N)
-    from collections import deque
-
+    held = {}                                            # env -> its states since its order ended, waiting for the label
     from mjlab.utils.lab_api.math import quat_apply
     zw = torch.tensor([0.0, 0.0, 1.0]).expand(N, 3)
-    lag = deque()                                        # the last --look steps, waiting for their label
+    u = env.unwrapped if hasattr(env, "unwrapped") else env
+
+    def finish(ids):
+        """This episode is over (one order and its correction): a fresh start next step, as in the web."""
+        if len(ids):
+            u.episode_length_buf[ids] = u.max_episode_length
+            phase[ids], timer[ids], still[ids] = 0, 0.0, 0.0
+
     opt = torch.optim.Adam(mlp.parameters(), lr=a.lr)
     env.reset()
     obs = wrapped.get_observations()
     t0, it, keep = time.time(), 0, []
-    ends, ends_far, corrected, falls_a, falls_c, falls_o = [], 0, 0, 0, 0, 0
-    tip_err = []
+    ends, ends_far, corrected, falls_a, falls_o = [], 0, 0, 0, 0
+    tip_err, waits, pulls = [], [], []
     while (done := (time.time() - t0) / 60 / a.minutes) < 1.0:
         X, Y, W = [], [], []
         for _ in range(a.steps):
             with torch.no_grad():
                 raw = mlp(obs["actor"])
                 y = decode(raw, term.mid, term.half_range)
-                # An order ends: measure it, and start its correction if it ended within reach.
-                ending = (cmd.time_left <= dt * 1.01) & (left <= 0)
+                d = rob.data
+                # 1. An order ends: measure it; the ones within reach wait to settle, the rest start afresh.
+                ending = (cmd.time_left <= dt * 1.01) & (phase == 0)
                 if bool(ending.any()):
                     ids = ending.nonzero().flatten()
                     hand = (cmd.aim_w() - cmd.reach_pos_w()).norm(dim=-1)
                     on = cmd.magnitude > 0
                     d_end = (hand * on).sum(-1) / on.sum(-1).clamp(min=1)
                     ends.extend(d_end[ids].tolist())
-                    near = ids[ex.reach()[ids] >= a.min_reach]
-                    ends_far += len(ids) - len(near)
-                    if len(near):
-                        g, h = ex.final_pose(y)
-                        goal_y[near], goal_z[near] = g[near], h[near]
-                        left[near] = a.period
-                        cmd.time_left[near] += a.period   # the same balls, one more period
-                        corrected += len(near)
-                fixing = left > 0
-                go = fixing & acts
-                # Acting it out: legs and waist step to the squat; everything else follows (target = where
-                # it is), pulled by the fingertip magnets; the harness holds the pelvis.
-                q = rob.data.joint_pos[:, term.joint_ids]
+                    near = ids[(ex.reach()[ids] >= a.min_reach) & acts[ids]]
+                    ends_far += int(((ex.reach()[ids] < a.min_reach)).sum())
+                    finish(ids[~torch.isin(ids, near)])
+                    phase[near], timer[near], still[near] = 1, 0.0, 0.0
+                    cmd.time_left[near] = 1e6                      # the same balls until it is corrected
+                    for e in near.tolist():
+                        held[e] = []
+                # 2. Settling: the policy goes on alone until the body is quiet; that is where it ended.
+                qv = d.joint_vel[:, term.joint_ids].abs().mean(-1)
+                pv = d.root_link_lin_vel_w[:, :2].norm(dim=-1)
+                quiet1 = (qv < a.quiet_rad) & (pv < 0.15)
+                s1 = phase == 1
+                still[s1] = torch.where(quiet1[s1], still[s1] + dt, torch.zeros_like(still[s1]))
+                go2 = s1 & ((still >= 0.3) | (timer >= a.max_settle))
+                if bool(go2.any()):
+                    g, h = ex.final_pose(y)
+                    goal_y[go2], goal_z[go2] = g[go2], h[go2]
+                    waits.extend(timer[go2].tolist())
+                    phase[go2], timer[go2], still[go2] = 2, 0.0, 0.0
+                    corrected += int(go2.sum())
+                # 3. Pulled: magnets on the fingertips and palms, legs to the squat, harness; until the tips are quiet.
+                s2 = phase == 2
+                q = d.joint_pos[:, term.joint_ids]
                 tgt = q.clone()
                 tgt[:, ex.stiff] = (q + (goal_y - q).clamp(-a.step_rad, a.step_rad))[:, ex.stiff]
-                exe = encode_home(tgt, term.mid, term.half_range)
-                raw_x = torch.where(go.unsqueeze(-1), exe, raw)
-                kk = go.float()
+                raw_x = torch.where(s2.unsqueeze(-1), encode_home(tgt, term.mid, term.half_range), raw)
+                kk = s2.float()
                 fm, ids_m = ex.magnets(kk * a.magnet)
                 rob.write_external_wrench_to_sim(fm, torch.zeros_like(fm), body_ids=ids_m)
                 f, tq = ex.harness(goal_z, a.reach, kk * a.harness)
                 rob.write_external_wrench_to_sim(f, tq, body_ids=[ex.pelvis])
-                if bool(go.any()):
-                    te = (rob.data.body_link_pos_w[:, ex.tips] - ex.ring_points().reshape(-1, 10, 3)).norm(dim=-1).mean(-1)
-                    tip_err.append(float(te[go & (left < 0.3)].mean()) if bool((go & (left < 0.3)).any()) else float("nan"))
-                upright = (quat_apply(rob.data.root_link_quat_w, zw)[:, 2] > 0.85) & (rob.data.root_link_pos_w[:, 2] > 0.3)
-                lag.append((obs["actor"].clone(), y, go.clone(), fixing.clone(), epoch.clone(), upright))
+                tv = d.body_link_lin_vel_w[:, ex.tips].norm(dim=-1).mean(-1)
+                still[s2] = torch.where(tv[s2] < 0.05, still[s2] + dt, torch.zeros_like(still[s2]))
+                upright = (quat_apply(d.root_link_quat_w, zw)[:, 2] > 0.85) & (d.root_link_pos_w[:, 2] > 0.3)
+                # Its own states (order, settling) and the pulled ones wait for the final posture as their label.
+                for e in (s1 | s2).nonzero().flatten().tolist():
+                    if bool(upright[e]):
+                        held[e].append((obs["actor"][e].clone(), y[e]))
+                # Outside corrections: its own targets (an anchor, weight --keep).
+                free = (phase == 0) & upright
+                if bool(free.any()):
+                    X.append(obs["actor"][free].clone()), Y.append(y[free]), W.append(torch.full((int(free.sum()),), a.keep))
+                rel = s2 & (((still >= 0.3) & (timer >= 0.6)) | (timer >= a.max_pull))
+                if bool(rel.any()):
+                    te = (d.body_link_pos_w[:, ex.tips] - ex.ring_points().reshape(-1, 10, 3)).norm(dim=-1).mean(-1)
+                    tip_err.extend(te[rel].tolist())
+                    pulls.extend(timer[rel].tolist())
+                    q_final = d.joint_pos[:, term.joint_ids]
+                    for e in rel.nonzero().flatten().tolist():
+                        for o, y0 in held.pop(e, []):
+                            lab = y0.clone()
+                            learn = ex.upper if a.learn == "arms" else slice(None)
+                            lab[learn] = q_final[e, learn]
+                            X.append(o.unsqueeze(0)), Y.append(lab.unsqueeze(0)), W.append(torch.ones(1))
+                    finish(rel.nonzero().flatten())
             obs, _, dones, extras = wrapped.step(raw_x)
             fell = dones.bool() & ~extras.get("time_outs", torch.zeros_like(dones)).bool()
-            falls_a += int((fell & go).sum())
-            falls_c += int((fell & fixing & ~acts).sum())
-            falls_o += int((fell & ~fixing).sum())
-            left = (left - dt).clamp(min=0.0)
-            left[dones.bool()] = 0.0
-            epoch += dones.long()
-            # The label of the step --look ago: what the pulled body did since (its joints now), or, outside
-            # corrections, the student's own targets (weight --keep, an anchor).
-            if len(lag) > a.look:
-                o, y0, go0, fix0, ep0, up0 = lag.popleft()
-                same = ep0 == epoch
-                q_now = rob.data.joint_pos[:, term.joint_ids]
-                lab = y0.clone()
-                learn = ex.upper if a.learn == "arms" else torch.arange(lab.shape[1])
-                lab[:, learn] = torch.where(go0.unsqueeze(-1), q_now[:, learn], y0[:, learn])
-                w = torch.where(go0, 1.0, torch.where(fix0, 0.0, a.keep)) * (same & up0).float()
-                X.append(o), Y.append(lab), W.append(w)
+            falls_a += int((fell & (phase > 0)).sum())
+            falls_o += int((fell & (phase == 0)).sum())
+            timer = timer + dt * (phase > 0).float()
+            for e in dones.nonzero().flatten().tolist():   # a fall or a reset: nothing it held teaches
+                held.pop(e, None)
+            phase[dones.bool()] = 0
         if not X:
             continue
         X, Y, W = torch.cat(X), torch.cat(Y), torch.cat(W)
@@ -370,9 +397,9 @@ def main() -> None:
             last = ends[-200:]
             mean_end = sum(last) / len(last) if last else float("nan")
             print(f"it {it} {100 * done:.0f} % loss {total:.5f}  hand-ball at order end {mean_end:.3f} m "
-                  f"({len(ends)} orders, {corrected} corrected, {ends_far} ended far)  falls: acting a correction {falls_a}, "
-                  f"labelled only {falls_c}, "
-                  f"tips to ring at the end of a pull {_nanmean(tip_err[-500:]):.3f} m, "
+                  f"({len(ends)} orders, {corrected} corrected, {ends_far} ended far)  falls: being corrected {falls_a}, "
+                  f"tips to ring at the end of a pull {_nanmean(tip_err[-500:]):.3f} m, settle {_nanmean(waits[-500:]):.1f} s, "
+                  f"pull {_nanmean(pulls[-500:]):.1f} s, "
                   f"own orders {falls_o}", flush=True)
             if not torch.isfinite(torch.tensor(total)):
                 raise SystemExit("diverged")
