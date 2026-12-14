@@ -9,18 +9,18 @@
  "order": 8,
  "question": "Can an expert tutor that corrects the END of each order (fingertip magnets on a ring round each ball, torso to the right height) teach a policy to place its hands, where reward alone and a constant pull did not?",
  "rules": [
-  "The policy plays each order to the end alone. Only then the expert corrects: one more 1.5 s with the same balls.",
+  "One order is one episode, from a fresh start. The policy plays it to the end alone and goes on alone until its body is quiet: that is where it ended.",
   "Balls from torso height up: 0.6 to 1.3 m.",
-  "The correction: fingertip magnets pull each fingertip to its place on a ring of the ball's radius round it (four fingers over, thumb under) and each palm just behind it; legs step to the squat of the height the balls ask, waist upright; a harness holds the pelvis. Physics moves the rest.",
-  "Half of the robots act it out; the student learns what their arms, wrists and fingers did (the joints 0.2 s later), never weights. Legs keep the student's own balance.",
-  "Outside corrections the student's own targets are labels too (weight 0.5): what it already does is not forgotten.",
+  "Then the correction, same balls: fingertip magnets pull each fingertip to its place on a ring of the ball's radius round it (four fingers over, thumb under) and each palm just behind it; legs step to the squat of the height the balls ask, waist upright; a harness holds the pelvis. Physics moves the rest, until the fingertips are quiet.",
+  "The label: that final posture of arms, wrists and fingers, for every state since the order ended (its own and the pulled ones). Legs keep the student's own balance.",
+  "Outside corrections the student's own targets are labels too (weight 1): what it already does is not forgotten.",
   "The exam runs with no tutor, no magnets and no harness, against the start policy."
  ],
- "status": "2026-12-14: end-of-order magnets tried in short runs: fingertips end ~6 cm from their ring, no falls; learning only arms and fingers keeps the walk.",
+ "status": "2026-12-14: magnets bring the fingertips to ~7 cm of their ring with few falls. But learning it (arms only, lr 1e-5) made the policy worse in short runs: hand at order end 0.55 -> 0.85 m, more falls (no-learning baseline 0.55 m). Not yet a method that teaches.",
  "runs": [],
  "created": "2026-12-14",
  "watch": {
-  "note": "Balls 0.6-1.3 m, orders of 8 s. At the end of each order: green ghost = where the expert takes the body, a 1 s pause, then the magnets pull the fingertips onto the ball for 1.5 s; then the next order.",
+  "note": "Balls 0.6-1.3 m, one order per episode from a fresh start. At its end, within reach: it settles alone; arrows to where the magnets take the fingertips (yellow) and the harness the pelvis (green), a 1 s pause; the pull until the fingertips are quiet; 1 s on the final posture; a fresh start.",
   "start": [
    {
     "method": "set_random_points",

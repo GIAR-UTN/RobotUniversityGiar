@@ -793,11 +793,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
             r["reached"] = t
             r["touched"] += 1
             r["times"] = (r["times"] + [round(t, 1)])[-50:]
-        tu = getattr(self, "_tutor", None)
-        if tu is not None and tu["left"] > 0:               # the expert is correcting this order's end
-            return
-        if t >= r["order_s"] and tu is not None and not r.get("tutored") and self._tutor_start():
-            r["tutored"] = True                             # its end is corrected first, then the next order
+        if self._tutor_tick(t, r["order_s"]):            # the tutor owns this order's end
             return
         if t >= r["order_s"]:                               # the transient is over: next order
             if r["reached"] is None:
@@ -906,12 +902,15 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
                                    "..", "RobotUniversityGiar-antagonist", "logs", "walk_point", "arm_table.pt")
 
     def set_tutor_view(self, on: bool, period_s: float = 1.5, hold_s: float = 1.0) -> None:
-        """The expert tutor of point_correct.py made visible, as it trains (José, 2026-12-14): the policy
-        plays each random-point order alone; at its end, if the balls are within reach, yellow arrows
-        show where the fingertip magnets will take each fingertip (a ring of the ball's radius) and a
-        green one where the harness takes the pelvis; the simulation holds hold_s so the eye can take it
-        in, then for period_s the magnets pull, the legs go to the squat the height asks and the harness
-        holds the pelvis; then the next order. Training does exactly this with no holds."""
+        """The expert tutor of point_correct.py on the live robot, exactly as it trains (José, 2026-12-14):
+        each random-point order is one episode, from a fresh start. The policy plays it alone; at its end,
+        if the balls are within reach, it goes on alone until the body is quiet (that is where it ended);
+        then yellow arrows show where the fingertip magnets take each fingertip (a ring of the ball's
+        radius) and a green one where the harness takes the pelvis, the view holds hold_s, and the magnets
+        pull (legs to the squat, harness on the pelvis) until the fingertips are quiet; it holds hold_s
+        again on that final posture, the one the student learns; then a fresh start and the next order.
+        Training does the same with no holds. period_s is kept for old callers (the pull now ends when
+        the fingertips are quiet)."""
         term = self._term()
         if not on:
             self._tutor = None
@@ -922,22 +921,66 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         from mjlab_tasks.antagonist.point_correct import ArmCorrector
         path = os.path.normpath(self.TUTOR_ARM_TABLE)
         ex = ArmCorrector(self.env, table_path=path if os.path.exists(path) else None)
-        self._tutor = {"ex": ex, "period": max(0.2, min(5.0, float(period_s))), "hold": max(0.0, min(5.0, float(hold_s))),
-                       "left": 0, "goal_y": None, "goal_z": None}
+        self._tutor = {"ex": ex, "hold": max(0.0, min(5.0, float(hold_s))), "phase": 0, "timer": 0.0, "still": 0.0,
+                       "goal_y": None, "goal_z": None}
 
-    def _tutor_start(self) -> bool:
-        """An order ended: start its correction if the balls are within reach (True), else let it go."""
+    TUTOR_QUIET_RAD, TUTOR_MAX_SETTLE, TUTOR_MAX_PULL = 0.4, 2.0, 3.0
+    """Same as point_correct.py's --quiet_rad, --max_settle, --max_pull."""
+
+    def _tutor_tick(self, t: float, order_s: float) -> bool:
+        """The order's end as training plays it. True while the tutor owns the order (no next point yet)."""
         tu = getattr(self, "_tutor", None)
-        if tu is None or float(tu["ex"].reach()[0]) < 0.3:
+        if tu is None:
             return False
         import time as _time
-        ex = tu["ex"]
-        g, h = ex.final_pose(ex.term.targets.clone())
-        tu.update(goal_y=g, goal_z=h, left=int(round(tu["period"] / self.env.step_dt)))
-        self._tutor_draw()
-        if tu["hold"] > 0:
-            _time.sleep(tu["hold"])
+        ex, dt = tu["ex"], self.env.step_dt
+        d, jid = ex.rob.data, ex.term.joint_ids
+        if tu["phase"] == 0:
+            if t < order_s:
+                return False
+            if float(ex.reach()[0]) < 0.3:              # ended far: a fresh start, as in training
+                self._tutor_restart()
+                return True
+            tu.update(phase=1, timer=0.0, still=0.0)
+        tu["timer"] += dt
+        if tu["phase"] == 1:                            # settling: the policy alone, until the body is quiet
+            quiet = float(d.joint_vel[0, jid].abs().mean()) < self.TUTOR_QUIET_RAD and float(d.root_link_lin_vel_w[0, :2].norm()) < 0.15
+            tu["still"] = tu["still"] + dt if quiet else 0.0
+            if tu["still"] >= 0.3 or tu["timer"] >= self.TUTOR_MAX_SETTLE:
+                g, h = ex.final_pose(ex.term.targets.clone())
+                tu.update(phase=2, timer=0.0, still=0.0, goal_y=g, goal_z=h)
+                self._tutor_draw()
+                if tu["hold"] > 0:
+                    _time.sleep(tu["hold"])
+            return True
+        if tu["phase"] == 2:                            # pulled: until the fingertips are quiet
+            tv = float(d.body_link_lin_vel_w[0, ex.tips].norm(dim=-1).mean())
+            tu["still"] = tu["still"] + dt if tv < 0.05 else 0.0
+            if (tu["still"] >= 0.3 and tu["timer"] >= 0.6) or tu["timer"] >= self.TUTOR_MAX_PULL:
+                self._term().arrows = []
+                if tu["hold"] > 0:
+                    _time.sleep(tu["hold"])             # the final posture: what the student learns
+                self._tutor_restart()
+            return True
         return True
+
+    def _tutor_restart(self) -> None:
+        """End of the episode: no forces, a fresh start, the next order."""
+        tu = self._tutor
+        ex = tu["ex"]
+        n = self.num_envs
+        z = torch.zeros(n, 12, 3, device=self.env.device)
+        ex.rob.write_external_wrench_to_sim(z, z, body_ids=torch.cat([ex.tips, torch.as_tensor(ex.palms, device=z.device)]))
+        z1 = torch.zeros(n, 1, 3, device=self.env.device)
+        ex.rob.write_external_wrench_to_sim(z1, z1, body_ids=[ex.pelvis])
+        tu.update(phase=0, timer=0.0, still=0.0)
+        self._term().arrows = []
+        r = self._random
+        if r is not None and r["reached"] is None:
+            r["missed"] += 1
+        self.reset()
+        if self._random is not None:
+            self._next_random_point()
 
     def _tutor_draw(self) -> None:
         tu, term = self._tutor, self._term()
@@ -952,7 +995,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         term.arrows = arrows
 
     def _tutor_action(self, action: torch.Tensor) -> torch.Tensor:
-        """During a correction: legs step to the squat, the rest follows; magnets and harness pull."""
+        """While pulled: legs step to the squat, the rest follows; magnets and harness pull."""
         tu = self._tutor
         ex = tu["ex"]
         from mjlab_tasks.antagonist.antagonist_action import encode_home
@@ -963,14 +1006,9 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         k = torch.ones(self.num_envs, device=q.device)
         fm, ids = ex.magnets(k)
         f, tq = ex.harness(tu["goal_z"], 0.35, k)
-        tu["left"] -= 1
-        if tu["left"] <= 0:
-            fm, f, tq = torch.zeros_like(fm), torch.zeros_like(f), torch.zeros_like(tq)
-            self._term().arrows = []
-        else:
-            self._tutor_draw()
         ex.rob.write_external_wrench_to_sim(fm, torch.zeros_like(fm), body_ids=ids)
         ex.rob.write_external_wrench_to_sim(f, tq, body_ids=[ex.pelvis])
+        self._tutor_draw()
         return encode_home(tgt, term_a.mid, term_a.half_range)
 
     def _live_order(self):
@@ -985,7 +1023,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         correcting an order's end (set_tutor_view). The viewer loop steps the env itself, so the driver
         calls this on what it returns; send_action (headless) calls it too."""
         tu = getattr(self, "_tutor", None)
-        if tu is not None and tu["left"] > 0 and action is not None:
+        if tu is not None and tu["phase"] == 2 and action is not None:
             return self._tutor_action(action)
         return action
 
