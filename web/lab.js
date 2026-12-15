@@ -29,7 +29,7 @@
     result: null, resultMeta: null, byModules: false, hiddenTerms: new Set(['__none__']), termColors: {},
     rowScale: {}, check: null, experiment: null, topK: 40, anim: null, netDirty: true, lastNetKey: '',
     netEdges: [], strip: null, drag: null, perf: {}, def: null,
-    trainings: null, trId: null, trPinned: false, runs: null, order: 'native', orderUser: false,
+    trainings: null, trId: null, pupH: 300, focus: null, runs: null, order: 'body', orderUser: false,
     actOrder: {}, selJoint: null, jointState: null, rewardTerms: null,
   };
   window.__lab = L; // for debugging from the console: __lab.perf, __lab.frames
@@ -69,7 +69,7 @@
   // half the screen with two tabs. Operation = the controls (#panel). Training = this lab. The
   // Training tab always shows the policy that is driving; picking another one switches to it, and
   // every chart keeps its place so the two can be compared.
-  const LS_TAB = 'giar.side.tab.v1', LS_SPLIT = 'giar.side.width.v1', LS_TREE = 'giar.lab.tree.v1';
+  const LS_TAB = 'giar.side.tab.v1', LS_SPLIT = 'giar.side.width.v1', LS_TREE = 'giar.lab.tree.v1', LS_TRAINING = 'giar.lab.training.v1', LS_PUPPET = 'giar.lab.puppet.v1';
   const mainEl = document.querySelector('main');
   const panelEl = document.getElementById('panel');
   const split = document.getElementById('side-split');
@@ -161,7 +161,6 @@
     note('');
     renderTrain();
     L.weights = null; L.actOrder = {}; L.netDirty = true;
-    if (!L.trPinned) selectTrainingForStage((st.policy_stage || {})[name]);
     loadInfo();
     loadTraining();
     loadRewardTerms();
@@ -171,7 +170,10 @@
   // The page's first state (app.js sayHello): fill the Training combo from it.
   window.labHello = (h) => loadExperiments(h.experiments);
   // A new server process (relaunch): frame numbers restart, the policy may differ.
-  window.labReset = () => { L.since = 0; L.frames = []; L.name = null; L.sceneKey = null; if (L.open) syncActive(true); };
+  window.labReset = () => {
+    L.epoch = (L.epoch || 0) + 1; L.polling = false; // an answer the old process never sent must not block the polling
+    L.since = 0; L.frames = []; L.name = null; L.sceneKey = null; L.families = null; L.famKey = null; L.netEdges = []; L.cursorT = null;
+    if (L.open) syncActive(true); };
 
   // The scene playing is the server's (status.scene): the combo shows it and WATCH reads it, so a
   // reload or a second page sees the same thing.
@@ -181,8 +183,10 @@
     const key = sc ? `${sc.id}|${sc.started}` : '';
     if (key === L.sceneKey) return;
     L.sceneKey = key;
-    if (sc && L.trainings && sc.id !== L.trId && L.trainings.some((t) => t.id === sc.id)) {
-      L.trId = sc.id; L.trPinned = true; renderTraining();
+    // Somebody else (another page, the MCP) started a scene: show it. Never right after a choice
+    // made here: the status is a moment behind and would undo it.
+    if (sc && L.trainings && sc.id !== L.trId && performance.now() - (L.trChosenAt || -1e9) > 4000 && L.trainings.some((t) => t.id === sc.id)) {
+      L.trId = sc.id; renderTraining();
     } else renderWatch();
   }
 
@@ -236,7 +240,9 @@
   function poll() {
     if (!L.open || L.polling) return;
     L.polling = true;
+    const epoch = L.epoch;
     call('lab_poll', { since: L.since }).then((r) => {
+      if (epoch !== L.epoch) return;
       L.polling = false;
       L.dt = r.dt || L.dt;
       L.check = r.check;
@@ -260,12 +266,13 @@
       if (r.joint && L.selJoint != null) { L.jointState = r.joint; drawJointCan(); }
       updateRewardValues();
       if (performance.now() - (L.lastStrip || 0) > 200) { L.lastStrip = performance.now(); drawStrip(); }
-    }).catch(() => { L.polling = false; });
+    }).catch(() => { if (epoch === L.epoch) L.polling = false; });
   }
 
   function updateCheck() {
     const dd = document.getElementById('lab-check');
     if (!dd || !L.check) return;
+    if (L.info && !L.info.available) { dd.textContent = ''; return; }
     const e = L.check.max_abs_err;
     if (e == null) { dd.textContent = 'waiting for the policy to drive'; return; }
     const ok = e < 1e-3;
@@ -634,6 +641,16 @@
 
   // The output layer keeps its own order: with two muscles per joint the pair (agonist,
   // antagonist) sits side by side there, which is what the joint picker relies on.
+  // In the live network, "by the body" also orders the output (Puppet): see netOrder.
+  const byBody = () => L.order === 'body' && !!puppet();
+  function puppet() {
+    if (L.pupInfo !== L.info) { L.pupInfo = L.info; L.pup = L.info && L.info.available ? Puppet.build(L.info) : null; sizeNet(); }
+    return L.pup;
+  }
+  function netOrder(li, n) {
+    if (!byBody()) return layerOrder(li, n);
+    return li === 0 ? L.pup.inOrder : li === L.info.sizes.length - 1 ? L.pup.outOrder : null;
+  }
   function layerOrder(li, n) {
     if (!L.info || li === L.info.sizes.length - 1) return null;
     if (L.order === 'modules' && L.resultOk && L.result.layers[li] && L.result.layers[li].order.length === n) return L.result.layers[li].order;
@@ -856,21 +873,40 @@
     return edges;
   }
 
+  // The canvas: the puppet (its height is the reader's, by the grip), the wiring, the network.
+  const NET_H = 600, PUP_MIN = 70, PUP_MAX = 620;
+  const puppetOn = () => byBody() && L.pupH >= PUP_MIN;
+  function sizeNet() {
+    const cv = root.querySelector('#lab-net-canvas'), grip = root.querySelector('#lab-pup-grip');
+    const on = L.order === 'body' && L.pup && L.pupH >= PUP_MIN;
+    cv.style.height = `${NET_H + (on ? L.pupH + Puppet.room(L.pup).bus : 0)}px`;
+    grip.hidden = !(L.order === 'body' && L.pup);
+    grip.style.top = `${on ? L.pupH : 0}px`;
+    grip.textContent = on ? '· · · drag: size of the puppet · · ·' : '▾ show the puppet';
+    L.netDirty = true;
+  }
   function netLayout(cv) {
     const sizes = L.info.sizes;
     const w = cv.clientWidth, h = cv.clientHeight;
-    const top = 30, bot = h - 16;
+    const pup = puppetOn() ? L.pup : null, rm = pup ? Puppet.room(pup) : null;
+    const top = 30 + (pup ? L.pupH + rm.bus : 0), bot = h - 16;
     const m = Math.min(170, Math.max(90, w * 0.16)); // room for the layer names
-    const colX = sizes.map((_, i) => m + i * ((w - 2 * m) / Math.max(1, sizes.length - 1)));
+    const ml = rm ? rm.left + 7 : m, mr = rm ? rm.right + 7 : m;
+    const colX = sizes.map((_, i) => ml + i * ((w - ml - mr) / Math.max(1, sizes.length - 1)));
+    const gkey = `${w}|${h}|${L.pupH}`;
+    if (pup && (L.pupLayKey !== gkey || L.pupLayOf !== pup)) {
+      L.pupLayKey = gkey; L.pupLayOf = pup;
+      L.pupLay = Puppet.layout(pup, { w, h: L.pupH, xIn: colX[0] - 8, xOut: colX[colX.length - 1] + 8, top, bot });
+    }
     const inv = sizes.map((n, li) => {
-      const order = layerOrder(li, n);
+      const order = netOrder(li, n);
       if (!order) return null;
       const r = new Int32Array(n);
       order.forEach((j, k) => { r[j] = k; });
       return r;
     });
     const pos = (li, j) => top + ((inv[li] ? inv[li][j] : j) + 0.5) / sizes[li] * (bot - top);
-    return { w, h, top, bot, colX, pos };
+    return { w, h, top, bot, colX, pos, pup: pup ? L.pupLay : null };
   }
 
   // The network is drawn in two layers: a static picture (neurons, message lines, names)
@@ -878,12 +914,22 @@
   // animated every frame.
   function drawNet(now) {
     const cv = root.querySelector('#lab-net-canvas');
-    if (!cv || !L.info || !L.info.available) return;
+    if (!cv || !L.info) return;
+    if (!L.info.available) { // e.g. an ONNX-only policy: say so instead of leaving the last network drawn
+      puppet();
+      const { ctx, w } = chartGeom(cv);
+      ctx.clearRect(0, 0, w, cv.clientHeight);
+      ctx.fillStyle = css('--muted'); ctx.font = '13px -apple-system, sans-serif';
+      ctx.fillText(`No neurons to show: ${L.info.reason || 'no readable layers'}`, 20, 40);
+      L.lastNetKey = '';
+      return;
+    }
     if (!cv.clientWidth || !cv.clientHeight) return;
     const g = chartGeom(cv);
     const { ctx, w, h } = g;
+    puppet();
     const f = netInstant();
-    const key = `${f ? f.k : 'none'}|${L.order}|${L.selJoint}|${L.topK}|${w}x${h}|${!!L.weights}`;
+    const key = `${f ? f.k : 'none'}|${L.order}|${L.selJoint}|${L.topK}|${L.focus}|${L.pupH}|${w}x${h}|${!!L.weights}`;
     if (L.netDirty || key !== L.lastNetKey || !L.netStatic) {
       if (f) L.netEdges = computeEdges(f);
       L.netStatic = renderNetStatic(cv, f);
@@ -901,7 +947,25 @@
       ctx.fillStyle = e.v >= 0 ? '#ffb17a' : '#9be7ff';
       ctx.beginPath(); ctx.arc(x1 + (x2 - x1) * ph, y1 + (y2 - y1) * ph, 1.4 + 1.8 * e.rel, 0, 2 * Math.PI); ctx.fill();
     }
+    if (lay.pup && f) Puppet.pulses(ctx, lay.pup, L.pupVals || {}, focusId(), now);
   }
+
+  // How much each part of the body is saying (0..1 of its range lately) and being told (-1..1:
+  // with two muscles per joint, agonist minus antagonist).
+  function puppetValues(f) {
+    const out = {};
+    if (!f || !L.pup) return out;
+    const last = L.info.sizes.length - 1, x = act(f, 0), y = act(f, last), rs = L.rowScale[0];
+    const ys = Math.max(1e-6, L[`scale${last}`] || f.L[last].s || 1);
+    for (const e of L.pup.list) {
+      let a = 0;
+      for (const t of e.terms) { const r0 = t.rows[t.rows.length - 1]; a = Math.max(a, Math.abs(x[r0]) / ((rs && rs[r0]) || 1)); }
+      const o = e.outs.length === 2 ? y[e.outs[0]] - y[e.outs[1]] : e.outs.length ? y[e.outs[0]] : null;
+      out[e.id] = { in: Math.min(1, a), out: o == null ? null : Math.max(-1, Math.min(1, o / ys)) };
+    }
+    return out;
+  }
+  const focusId = () => L.focus || (L.selJoint != null && L.pup && (L.pup.list.find((e) => e.joint === L.selJoint) || {}).id) || null;
 
   function renderNetStatic(cv, f) {
     const dpr = window.devicePixelRatio || 1;
@@ -912,10 +976,14 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const lay = L.netLay = netLayout(cv);
     const sizes = L.info.sizes;
+    if (lay.pup) {
+      L.pupVals = puppetValues(f);
+      Puppet.draw(ctx, lay.pup, L.pupVals, focusId(), { bg: css('--bg'), body: css('--bg-raised'), ink: css('--ink'), muted: css('--muted') });
+    }
     ctx.font = '600 12px -apple-system, sans-serif';
     ctx.fillStyle = css('--ink');
     ctx.textAlign = 'center';
-    sizes.forEach((n, li) => ctx.fillText(`${layerName(li, sizes.length)} · ${n}`, lay.colX[li], 16));
+    sizes.forEach((n, li) => ctx.fillText(`${layerName(li, sizes.length)} · ${n}`, lay.colX[li], lay.top - 12));
     ctx.textAlign = 'start';
     for (const e of L.netEdges) {
       const x1 = lay.colX[e.l] + 7, y1 = lay.pos(e.l, e.i), x2 = lay.colX[e.l + 1] - 7, y2 = lay.pos(e.l + 1, e.j);
@@ -926,7 +994,7 @@
     if (!f) {
       ctx.fillStyle = css('--muted');
       ctx.font = '12px -apple-system, sans-serif';
-      ctx.fillText('waiting for activations… (the lab records while this page is open)', 20, h / 2);
+      ctx.fillText('waiting for activations… (the lab records while this page is open)', lay.colX[0] + 20, (lay.top + lay.bot) / 2);
       return off;
     }
     sizes.forEach((n, li) => {
@@ -944,7 +1012,7 @@
       ctx.strokeRect(lay.colX[li] - 7.5, lay.top - 0.5, 15, lay.bot - lay.top + 1);
       if (layerOrder(li, n) && byModules()) drawModuleBand(ctx, li, n, lay.colX[li] + 10, lay.top, lay.bot);
     });
-    if (L.selJoint != null) {
+    if (L.selJoint != null && !lay.pup) {
       // the picked joint: its output neuron(s) ringed, its name beside the output column
       const last = sizes.length - 1, n = sizes[last];
       const js = L.info.antagonist ? [2 * L.selJoint, 2 * L.selJoint + 1] : [L.selJoint];
@@ -958,7 +1026,7 @@
       if (L.info.antagonist) { ctx.font = '10px -apple-system, sans-serif'; ctx.fillText('agonist ▲ · antagonist ▼', lay.colX[last] + 14, (y0 + y1) / 2 + 17); }
       ctx.lineWidth = 1;
     }
-    if (L.info.arch && L.info.arch.inputs && !layerOrder(0, sizes[0])) {
+    if (L.info.arch && L.info.arch.inputs && !netOrder(0, sizes[0])) {
       ctx.font = '10px -apple-system, sans-serif';
       ctx.fillStyle = css('--muted');
       ctx.textAlign = 'right';
@@ -987,11 +1055,21 @@
       const r = cv.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
       const lay = netLayout(cv);
+      const e0 = lay.pup && Puppet.hit(lay.pup, x, y);
+      if (L.focus !== (e0 ? e0.id : null)) { L.focus = e0 ? e0.id : null; L.netDirty = true; }
+      cv.style.cursor = e0 && e0.joint != null ? 'pointer' : 'default';
+      if (e0) {
+        tip.textContent = entityText(e0);
+        tip.hidden = false;
+        tip.style.left = `${Math.max(0, Math.min(x + 14, r.width - tip.offsetWidth - 4))}px`;
+        tip.style.top = `${y + 14}px`;
+        return;
+      }
       const li = lay.colX.findIndex((cx) => Math.abs(cx - x) < 12);
       if (li < 0 || y < lay.top || y > lay.bot) { tip.hidden = true; return; }
       const n = L.info.sizes[li];
       const rr = Math.min(n - 1, Math.max(0, Math.floor((y - lay.top) / (lay.bot - lay.top) * n)));
-      const order = layerOrder(li, n);
+      const order = netOrder(li, n);
       const j = order ? order[rr] : rr;
       const f = netInstant();
       const a = f ? act(f, li)[j] : null;
@@ -1008,7 +1086,19 @@
       tip.style.left = `${Math.min(x + 14, r.width - 260)}px`;
       tip.style.top = `${y + 10}px`;
     });
-    cv.addEventListener('mouseleave', () => { tip.hidden = true; });
+    cv.addEventListener('mouseleave', () => { tip.hidden = true; if (L.focus) { L.focus = null; L.netDirty = true; } });
+  }
+  // A part of the body in words: what it senses now and what it is ordered.
+  function entityText(e) {
+    const f = netInstant(), side = /^(left|right)_/.exec(e.part), lines = [`${side && !e.label.startsWith(side[1]) ? `${side[1]} ` : ''}${e.label} · ${e.rows.length} input neurons${e.outs.length ? `, ${e.outs.length} output` : ''}`];
+    if (!f) return lines[0];
+    const x = act(f, 0), y = act(f, L.info.sizes.length - 1), by = {};
+    for (const t of e.terms) (by[t.name] = by[t.name] || []).push(x[t.rows[t.rows.length - 1]].toFixed(2));
+    for (const k in by) lines.push(`${k.replace(/_/g, ' ')}: ${by[k].join(', ')}${/actions/.test(k) ? ' (what it was ordered before)' : ''}`);
+    if (e.outs.length === 2) lines.push(`order now: agonist ${y[e.outs[0]].toFixed(2)}, antagonist ${y[e.outs[1]].toFixed(2)}`);
+    else if (e.outs.length) lines.push(`order now: ${e.outs.map((j) => y[j].toFixed(2)).join(', ')}`);
+    if (e.joint != null) lines.push('Click: keep it lit');
+    return lines.join('\n');
   }
 
   // A click on an output neuron picks its joint; with two muscles per joint both neurons of
@@ -1020,14 +1110,30 @@
       const r = cv.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
       const lay = netLayout(cv);
+      const e0 = lay.pup && Puppet.hit(lay.pup, x, y);
+      if (e0) { if (e0.joint != null) selectJoint(e0.joint === L.selJoint ? null : e0.joint); return; }
       const last = L.info.sizes.length - 1;
       if (Math.abs(lay.colX[last] - x) > 14 || y < lay.top || y > lay.bot) return;
       const n = L.info.sizes[last];
-      const j = Math.min(n - 1, Math.max(0, Math.floor((y - lay.top) / (lay.bot - lay.top) * n)));
+      const rr = Math.min(n - 1, Math.max(0, Math.floor((y - lay.top) / (lay.bot - lay.top) * n)));
+      const order = netOrder(last, n), j = order ? order[rr] : rr;
       const joint = L.info.antagonist ? Math.floor(j / 2) : j;
       selectJoint(joint === L.selJoint ? null : joint);
     });
-    cv.style.cursor = 'pointer';
+  }
+  function bindPuppetGrip() {
+    const grip = root.querySelector('#lab-pup-grip'), saved = parseFloat(lsGet(LS_PUPPET));
+    if (isFinite(saved)) L.pupH = saved;
+    const set = (h) => { L.pupH = h < PUP_MIN ? 0 : Math.min(PUP_MAX, Math.round(h)); lsSet(LS_PUPPET, L.pupH); sizeNet(); };
+    let from = null;
+    grip.addEventListener('pointerdown', (e) => { grip.setPointerCapture(e.pointerId); from = { y: e.clientY, h: L.pupH, moved: false }; e.preventDefault(); });
+    grip.addEventListener('pointermove', (e) => { if (from && Math.abs(e.clientY - from.y) > 3) { from.moved = true; set(from.h + e.clientY - from.y); } });
+    grip.addEventListener('pointerup', () => { if (from && !from.moved && L.pupH < PUP_MIN) set(300); from = null; });
+    grip.addEventListener('dblclick', () => set(L.pupH < PUP_MIN ? 300 : 0));
+    grip.addEventListener('keydown', (e) => {
+      const d = { ArrowUp: -20, ArrowDown: 20 }[e.key];
+      if (d) { e.preventDefault(); e.stopPropagation(); set(L.pupH < PUP_MIN && d > 0 ? PUP_MIN : L.pupH + d); }
+    });
   }
 
   // ---------- 4. the experiment: a fixed protocol, shown, run as a whole ----------
@@ -1103,6 +1209,9 @@
   function pick(name) {
     const st = curStatus();
     note('');
+    if (st && shownTask() !== ownTask() && (L.shownTree || []).some((n) => n.name === name)) {
+      note(`${Lineage.title(name)} belongs to ${familyName(shownTask())}: put that family on the robot first`); return;
+    }
     if (st && !(st.policies || []).includes(name)) { note(`${name} is not loaded in this server yet`); return; }
     call('request_switch', { name }).catch((e) => note(`select: ${e.message}`));
   }
@@ -1112,13 +1221,14 @@
     const t = curTraining(), b = root.querySelector('#lab-train'), st = curStatus() || {};
     const can = !!(t && t.kind === 'training' && t.train);
     const on = can && !!((L.trainSt || {})[t.id] || {}).running;
-    const other = !on && runsNow(st)[0];
+    const other = !on && runsNow(st)[0], alien = can && t.family !== st.current_task;
     const name = Lineage.title(st.active);
     b.hidden = !can;
-    b.disabled = !!other;
+    b.disabled = !!other || alien;
     b.classList.toggle('on', on);
     b.textContent = on ? '■ STOP TRAINING' : '⚙ TRAIN';
     b.title = !can ? '' : on ? 'Stop this training: what it learned so far stays in its live cuts'
+      : alien ? `This training is for ${familyName(t.family)}; the robot runs ${familyName(st.current_task)}`
       : other ? `One training at a time: ${other.name} is running` : `Train ${name} in the background: ${t.train.note || ''}`;
     const w = root.querySelector('#lab-act-watch');
     w.innerHTML = '';
@@ -1126,7 +1236,8 @@
     root.querySelector('#lab-act-train').hidden = !can;
     const each = root.querySelector('#lab-act-each');
     each.innerHTML = '';
-    if (can) each.append(el('b', null, on ? '' : `${name} → a new policy, its child. `), document.createTextNode(t.train.each || t.train.note || ''));
+    if (alien) each.append(el('b', null, `Only for ${familyName(t.family)} networks. `), document.createTextNode(`The robot runs ${familyName(st.current_task)}: put ${familyName(t.family)} on it first (under the selected policy).`));
+    else if (can) each.append(el('b', null, on ? '' : `${name} → a new policy, its child. `), document.createTextNode(t.train.each || t.train.note || ''));
     const dur = root.querySelector('#lab-act-dur');
     dur.hidden = !(can && t.train.duration);
     dur.textContent = can && t.train.duration ? `⏱ ${t.train.duration}` : '';
@@ -1195,9 +1306,18 @@
   }
 
   // ---------- the selected policy: its name, its facts, its place in the family tree ----------
+  // One tree per family: the networks of a family share sensors and outputs, so any training of
+  // the family applies to any of them. The tree shown is the chapter's family, or the one picked.
+  const ownTask = () => (curStatus() || {}).current_task || null;
+  const shownTask = () => L.treeTask || ((curTraining() || {}).kind === 'training' && curTraining().family) || ownTask();
+  const familyName = (t) => (t || '').replace(/^Rugiar-/, '').replace(/^G1Edu-/, '');
   function loadLineage() {
-    call('policy_lineage').then((nodes) => {
-      L.tree = nodes;
+    const own = ownTask(), shown = shownTask();
+    if (!own) return;
+    Promise.all([call('policy_lineage'), shown === own ? null : call('policy_lineage', { task: shown }),
+      L.families ? null : call('list_families').then((f) => { L.families = f; }).catch(() => {})]).then(([mine, other]) => {
+      L.tree = mine;
+      if (shown === shownTask()) L.shownTree = other || mine;
       const st = curStatus();
       if (!st) return;
       renderBrain(st, true);
@@ -1205,8 +1325,42 @@
       watchNewestCut(false);
     }).catch((e) => { root.querySelector('#lab-tree').textContent = `family tree not loaded: ${e.message}`; });
   }
+  function renderFamilies() {
+    const box = root.querySelector('#lab-families'), own = ownTask(), shown = shownTask();
+    const per = { ...((L.families || {}).policies_per_task || {}) };
+    const key = `${own}|${shown}|${Object.keys(per).length}`;
+    if (key === L.famKey) return;
+    L.famKey = key;
+    box.innerHTML = '';
+    const names = Object.keys(per).filter((t) => per[t].length || t === own).sort((a, b) => (b === own) - (a === own) || per[b].length - per[a].length);
+    box.appendChild(el('span', 'lab-muted', 'Family'));
+    for (const t of names) {
+      const b = el('button', `lab-fam${t === shown ? ' on' : ''}`, familyName(t));
+      b.type = 'button';
+      b.title = `${t}${t === own ? ' · the robot runs this family' : ''}`;
+      b.setAttribute('aria-pressed', String(t === shown));
+      if (t === own) b.appendChild(el('span', 'lab-fam-live', ' ● on the robot'));
+      b.onclick = () => { L.treeTask = t; L.shownTree = null; renderBrain(curStatus(), true); loadLineage(); };
+      box.appendChild(b);
+    }
+    if (shown !== own) {
+      const b = el('button', 'lab-btn', `Put ${familyName(shown)} on the robot`);
+      b.type = 'button';
+      b.title = 'Another family is another robot setup (sensors and outputs): the simulation starts again with it';
+      b.onclick = () => {
+        stopAll();
+        call('switch_family', { task: shown }).then(() => {
+          // the trainings on top are now that family's, when it has any
+          const t = (L.trainings || []).filter((x) => x.kind === 'training' && x.family === shown).sort((x, y) => (x.order || 99) - (y.order || 99))[0];
+          if (t) { L.trId = t.id; L.trChosenAt = performance.now(); lsSet(LS_TRAINING, t.id); renderTraining(); }
+          note(`Starting the robot with ${familyName(shown)}…`);
+        }).catch((e) => note(`family: ${e.message}`));
+      };
+      box.append(b, el('span', 'lab-muted', `its networks are not compatible with ${familyName(own)}: no shared training, no mixing`));
+    }
+  }
   function treeCourses() {
-    return (L.trainings || []).filter((t) => t.kind === 'training' && t.family === (curStatus() || {}).current_task)
+    return (L.trainings || []).filter((t) => t.kind === 'training' && t.family === shownTask())
       .sort((a, b) => (a.order || 99) - (b.order || 99))
       .reduce((out, t) => { // chapters that share a stage are one course: the first one names it
         const stages = (t.stages || []).filter((s) => !out.some((c) => c.stages.includes(s)));
@@ -1215,9 +1369,11 @@
       }, []);
   }
   function renderBrain(st, force) {
-    const key = `${st.active}|${L.treeFolded}|${JSON.stringify(L.tree || []).length}|${(L.trainings || []).length}|${L.trId}`;
+    renderFamilies();
+    const key = `${st.active}|${L.treeFolded}|${shownTask()}|${(L.trainings || []).length}|${L.trId}`;
     if (key === L.brainKey && !force) return;
-    const sameTree = key === L.brainKey && L.treeText === JSON.stringify(L.tree);
+    const shownTree = L.shownTree || [], treeText = JSON.stringify(shownTree);
+    const sameTree = key === L.brainKey && L.treeText === treeText;
     L.brainKey = key;
     const tree = L.tree || [], n = Lineage.nodeOf(tree, st.active);
     const cutNow = n && (n.cuts || []).find((c) => c.name === st.active);
@@ -1237,8 +1393,6 @@
     b.title = tier === 'published' ? 'In the repository: click to take it back to local work'
       : 'Local work: click to publish it to the repository (staged in git, committed with the next commit)';
     b.onclick = () => call('publish_policy', { name: st.active, on: tier !== 'published' }).then(loadLineage).catch((e) => note(`publish: ${e.message}`));
-    const t = curTraining(), task = runningTask();
-    if (t && t.kind === 'training' && task && t.family !== task) note(`This training belongs to ${t.family}; the robot runs ${task} (switch family in Operation).`);
     const cuts = root.querySelector('#lab-cuts');
     cuts.innerHTML = '';
     if (n && (n.cuts || []).length) {
@@ -1254,13 +1408,14 @@
         cuts.appendChild(x);
       }
     }
-    if (!tree.length || sameTree) return;
-    L.treeText = JSON.stringify(L.tree);
+    if (sameTree) return;
+    L.treeText = treeText;
+    if (!shownTree.length) { root.querySelector('#lab-tree').textContent = 'Loading the family tree…'; return; }
     const fold = root.querySelector('#lab-tree-fold');
     fold.textContent = L.treeFolded ? '▸ Family tree' : '▾ Family tree';
     fold.setAttribute('aria-expanded', String(!L.treeFolded));
     fold.title = L.treeFolded ? 'Open the whole family tree' : 'Fold: only the branch of the selected policy';
-    Lineage[L.treeFolded ? 'drawBranch' : 'drawTree'](root.querySelector('#lab-tree'), tree, { courses: treeCourses(), active: st.active, onPick: pick });
+    Lineage[L.treeFolded ? 'drawBranch' : 'drawTree'](root.querySelector('#lab-tree'), shownTree, { courses: treeCourses(), active: st.active, onPick: pick });
   }
 
   function startExperiment() {
@@ -1457,7 +1612,9 @@
       if (!L.runs.length) rs.appendChild(el('option', null, 'no run yet'));
       const st = curStatus();
       const sc = curScene();
-      if (sc && L.trainings.some((t) => t.id === sc.id)) { L.trId = sc.id; L.trPinned = true; }
+      if (sc && L.trainings.some((t) => t.id === sc.id)) { L.trId = sc.id; }
+      const saved = lsGet(LS_TRAINING);
+      if (!L.trId && L.trainings.some((t) => t.id === saved)) L.trId = saved;
       if (!L.trId && st) selectTrainingForStage((st.policy_stage || {})[st.active]);
       if (!L.trId && L.trainings.length) L.trId = L.trainings[0].id;
       renderTraining();
@@ -1599,7 +1756,7 @@
     if (byUser) L.orderUser = true;
     root.querySelector('#lab-order').value = mode;
     if (mode === 'activity') computeActivityOrder();
-    L.netDirty = true;
+    sizeNet();
     drawStrip();
   }
 
@@ -1701,8 +1858,7 @@
       ? `${same ? 'recorded on this policy' : `recorded on ${meta.policy}: same network shape, but its own weights -- the modules are only exact for that policy`}`
       : `recorded on ${meta.policy}: its network does not match this one`;
     root.querySelector('#lab-net-note').textContent = ok ? `modules from ${meta.id} / run ${meta.run_id} (${meta.policy})` : '';
-    if (ok && !L.orderUser && same) setOrder('modules');
-    else if (!ok && L.order === 'modules') setOrder('native');
+    if (!ok && L.order === 'modules') setOrder('body');
     if (!quiet || !root.querySelector('#lab-exp-result').childElementCount) renderResult();
     L.netDirty = true;
     drawStrip();
@@ -1806,14 +1962,17 @@
   }
 
   // ---------- wiring ----------
-  tabs.forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  const stopAll = () => call('stop_scene').catch(() => {});
+  tabs.forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.tab !== 'train' && L.open) stopAll(); // leaving the trainings: their scene does not follow
+    showTab(b.dataset.tab);
+  }));
   root.querySelector('#lab-toggle-info').onclick = () => setInfo(!infoShown());
   document.getElementById('policy-info-close')?.addEventListener('click', () => setTimeout(syncInfoBtn, 0));
   root.querySelector('#lab-training').onchange = (e) => {
-    L.trId = e.target.value; L.trPinned = true;
-    // The screen shows the training picked: another training's scene stops (robot back to idle).
-    const sc = curScene();
-    if (sc && sc.id !== L.trId) call('stop_scene').catch(() => {});
+    L.trId = e.target.value; L.trChosenAt = performance.now(); L.treeTask = null;
+    lsSet(LS_TRAINING, L.trId);
+    stopAll(); // whatever was playing (a scene, the tutor) stops: the robot goes back to idle
     renderTraining();
   };
   root.querySelector('#lab-explain').onclick = () => {
@@ -1873,6 +2032,7 @@
   window.addEventListener('resize', () => { if (L.open) { placeGrips(); drawStrip(); drawSchedule(); L.netDirty = true; } });
   bindNetHover();
   bindNetClick();
+  bindPuppetGrip();
   {
     const w = lsGet(LS_SPLIT);
     if (w) document.body.style.setProperty('--side-w', `${w}%`);

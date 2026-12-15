@@ -1221,7 +1221,8 @@ class ControlService:
         return self.scene_status()
 
     def stop_scene(self) -> dict:
-        """Back to idle: the scene's watch.stop steps, or the investigation stopped."""
+        """Back to idle, whatever was playing: the scene's watch.stop steps, or the investigation
+        stopped; and the random points and the tutor off, also when no scene had started them."""
         sc = self.scene_status()
         self._scene = None
         if sc is not None:
@@ -1233,6 +1234,8 @@ class ControlService:
                 except ValueError:
                     steps = []
                 self._run_scene_steps(steps)
+        if hasattr(self.adapter, "set_random_points"):
+            self.adapter.set_random_points(False)
         return {"ok": True, "scene": None}
 
     # ---- a training's background run (TRAIN) and the policy catalogue (local / published) ----
@@ -1269,10 +1272,12 @@ class ControlService:
             stages = self._experiment(experiment_id).get("stages") or None
         return policy_catalog.table(task=self.task_name, stages=stages)
 
-    def policy_lineage(self) -> list:
-        """The family tree of this task's policies (policy_lineage.py): parents, merges, lessons."""
+    def policy_lineage(self, task: Optional[str] = None) -> list:
+        """The tree of one family's policies, this session's without ``task`` (policy_lineage.py):
+        parents, merges, lessons. One tree per family: policies of a family share sensors and
+        outputs, so they can be trained alike and mixed; between families they cannot."""
         from legged_gym.control import policy_lineage
-        return policy_lineage.lineage(task=self.task_name)
+        return policy_lineage.lineage(task=task or self.task_name)
 
     def publish_policy(self, name: str, on: bool = True) -> dict:
         """Publish a policy to the repository (manifest + git index) or take it back to local."""

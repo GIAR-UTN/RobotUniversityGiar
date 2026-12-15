@@ -697,6 +697,8 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         hands got within RANDOM_TOUCH_M of theirs by then, missed if not. Off = the points
         are taken away."""
         if not on:
+            if getattr(self, "_tutor", None) is not None:
+                self.set_tutor_view(False)  # the tutor corrects these orders: without them it ends too
             if self._random is not None:
                 self._random = None
                 self._put_hand_point("both")
@@ -922,6 +924,11 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         the fingertips are quiet)."""
         term = self._term()
         if not on:
+            tu = getattr(self, "_tutor", None)
+            if tu is not None:
+                self._tutor_release()      # stopped while pulling: the magnets and the harness let go
+                if tu["phase"] != 0:       # and the robot stands up again, not left in the pulled posture
+                    self.reset()
             self._tutor = None
             term.ghosts, term.arrows = [], []
             return
@@ -984,15 +991,19 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
             return True
         return True
 
-    def _tutor_restart(self) -> None:
-        """End of the episode: no forces, a fresh start, the next order."""
-        tu = self._tutor
-        ex = tu["ex"]
+    def _tutor_release(self) -> None:
+        """No more forces on the robot: fingertip magnets, palms and harness to zero."""
+        ex = self._tutor["ex"]
         n = self.num_envs
         z = torch.zeros(n, 12, 3, device=self.env.device)
         ex.rob.write_external_wrench_to_sim(z, z, body_ids=torch.cat([ex.tips, torch.as_tensor(ex.palms, device=z.device)]))
         z1 = torch.zeros(n, 1, 3, device=self.env.device)
         ex.rob.write_external_wrench_to_sim(z1, z1, body_ids=[ex.pelvis])
+
+    def _tutor_restart(self) -> None:
+        """End of the episode: no forces, a fresh start, the next order."""
+        tu = self._tutor
+        self._tutor_release()
         tu.update(phase=0, timer=0.0, still=0.0)
         self._term().arrows = []
         r = self._random

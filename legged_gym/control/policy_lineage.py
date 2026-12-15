@@ -121,6 +121,9 @@ def lineage(task: Optional[str] = None) -> list:
         nd = nodes[todo.pop()]
         for p in nd["parents"]:
             p["name"] = alias.get(p["name"], p["name"])
+            plain = re.sub(r"\s*\(.*\)$", "", p["name"])   # "v7 (expanded with ...)" is v7
+            if plain in nodes or plain in rows:
+                p["name"] = plain
             if p["name"] in nodes:
                 continue
             rec, r = (recorded.get("networks") or {}).get(p["name"]), rows.get(p["name"])

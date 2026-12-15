@@ -23,7 +23,7 @@ window.Lineage = (() => {
 
   // "g1edu_antagonist_point_volume_v8" -> "point_volume v8"
   function title(name) {
-    return (name || '').replace(/^g1edu_antagonist_/, '').replace(/_(v\d+)$/, ' $1');
+    return (name || '').replace(/^g1edu_(antagonist_)?/, '').replace(/_(v\d+(?:_\d+)?)$/, (m, v) => ` ${v.replace('_', '.')}`);
   }
   // Under a dot there is room for a few letters: the row already says the course.
   function tag(nd) {
@@ -31,7 +31,7 @@ window.Lineage = (() => {
     const tut = /_tutor(\d+)$/.exec(nd.name);
     if (tut || /^tutor/.test(s)) return 'tutor';
     if (nd.kind === 'origin') return s.replace(/^g1edu_/, '').split('_')[0].slice(0, 6);
-    const v = / (v\d+)$/.exec(s);
+    const v = / (v[\d.]+)$/.exec(s);
     if (v) return v[1];
     if (nd.kind === 'run') return s.split('_')[0].slice(0, 6);
     if (nd.kind === 'external' && /^kaggle/.test(s)) return 'kaggle';
@@ -121,7 +121,7 @@ window.Lineage = (() => {
     const keep = box.querySelector('.lin-scroll');
     const left = keep ? keep.scrollLeft : null, was = box.dataset.sel;
     box.innerHTML = '';
-    const lay = layout(nodes, opts.courses), sel = nodeOf(nodes, opts.active), path = ancestors(lay.byName, sel);
+    const lay = layout(nodes, opts.courses), sel = nodeOf(nodes, opts.active), path = sel ? ancestors(lay.byName, sel) : new Set(nodes.map((n) => n.name)); // none selected here: all lit
     const W = lay.cols * COL + 2 * PAD, top = lay.bus ? 22 : 0, H = lay.lanes * ROW + top + 8;
     const X = (n) => PAD + lay.at[n.name].x * COL, Y = (n) => top + lay.at[n.name].lane * ROW + 16;
     const legend = div('lin-courses', null, box), scroll = div('lin-scroll', null, box);
@@ -159,7 +159,7 @@ window.Lineage = (() => {
         g.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opts.onPick(target(n)); } };
       }
     }
-    div('lin-key', '● trained   ◆ mix of two   ■ copied from a teacher   ○ no policy came out of it   ·   bright line: where the selected one comes from', box);
+    div('lin-key', `● trained   ◆ mix of two   ■ copied from a teacher   ○ no policy came out of it${sel ? '   ·   bright line: where the selected one comes from' : ''}`, box);
     box.dataset.sel = sel ? sel.name : '';
     // A redraw keeps the place; a new selection comes into view.
     scroll.scrollLeft = left != null && was === box.dataset.sel ? left : (sel ? X(sel) - scroll.clientWidth * 0.7 : W);

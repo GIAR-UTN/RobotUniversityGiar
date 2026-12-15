@@ -93,3 +93,9 @@ def test_a_scene_may_only_set_stimuli(svc):
     with pytest.raises(ValueError):
         svc.start_scene("nope")
     assert svc.scene_status() is None
+
+
+def test_stop_leaves_the_robot_idle_whoever_started_it(svc):
+    svc.adapter.set_random_points(True)  # by hand, no scene
+    svc.stop_scene()
+    assert svc.adapter.random is None
