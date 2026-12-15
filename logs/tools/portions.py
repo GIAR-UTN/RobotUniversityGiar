@@ -111,6 +111,8 @@ if a.top_first is not None:
 for top in [t for t in a.tops if a.top_first is None or t >= a.top_first]:
     for attempt in (1, 2):
         seed += 1
+        while os.path.exists(f"{OUT}/{a.prefix}_{int(round(top * 100))}cm_s{seed}.log"):
+            seed += 1  # an earlier launch's run: its log, cuts and place in the family tree stay its own
         run = f"{a.prefix}_{int(round(top * 100))}cm_s{seed}"
         start = f"{base}/train_checkpoint.pt"
         train_from, warmup = start, "60"
