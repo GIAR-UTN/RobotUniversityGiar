@@ -232,6 +232,9 @@
   // ---------- polling ----------
   function poll() {
     if (!L.open || L.polling) return;
+    const stopped = !!(curStatus() || {}).paused;
+    if (stopped && L.wasStopped) { syncActive(false); return; } // a stopped robot sends nothing new
+    L.wasStopped = stopped;
     L.polling = true;
     const epoch = L.epoch;
     call('lab_poll', { since: L.since }).then((r) => {
@@ -1024,7 +1027,7 @@
   function animate(now) {
     if (!L.open) { L.anim = null; return; }
     const t0perf = performance.now();
-    try { drawNet(now); } catch (e) { if (!L.netErr) { L.netErr = true; console.warn('lab network draw:', e); } }
+    if (!(curStatus() || {}).paused || L.netDirty) try { drawNet(now); } catch (e) { if (!L.netErr) { L.netErr = true; console.warn('lab network draw:', e); } }
     L.perf.net = performance.now() - t0perf;
     L.anim = requestAnimationFrame(animate);
   }
@@ -1225,14 +1228,18 @@
       if (!e.running || runs.some((r) => r.pid === e.pid)) continue;
       const t = (L.trainings || []).find((x) => x.id === id);
       const m = /--minutes (\d+)/.exec((e.argv || []).join(' '));
-      runs.push({ name: t ? t.title : id, base: e.base, min: m ? +m[1] : null, elapsed: Date.now() / 1000 - e.started });
+      runs.push({ id, name: t ? t.title : id, base: e.base, min: m ? +m[1] : null, elapsed: Date.now() / 1000 - e.started });
     }
     return runs;
   }
   const mins = (s) => (s < 90 ? `${Math.max(0, Math.round(s))} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
   function renderRunNow(st) {
     const box = root.querySelector('#lab-run-now'), runs = runsNow(st), r = runs[0];
-    const see = root.querySelector('#lab-run-see');
+    const see = root.querySelector('#lab-run-see'), halt = root.querySelector('#lab-run-stop');
+    // Stopped from here whatever lesson is on screen.
+    const mine = r && (r.id || (Object.entries(L.trainSt || {}).find(([, e]) => e.running && e.pid === r.pid) || [])[0]);
+    halt.hidden = !mine;
+    halt.onclick = mine ? () => { halt.disabled = true; call('stop_experiment_training', { experiment_id: mine }).then(() => { pollTrain(); setTimeout(pollTrain, 1500); }).catch((e) => note(`STOP: ${e.message}`)).finally(() => { halt.disabled = false; }); } : null;
     box.classList.toggle('on', !!r);
     let title = 'Nothing is training', detail = '', frac = 0;
     if (r) {

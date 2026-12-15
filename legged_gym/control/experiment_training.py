@@ -33,6 +33,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -71,6 +72,7 @@ def _alive(pid: Optional[int]) -> bool:
 
 
 EXPERIMENTS_DIR = REPO / "experiments"
+KILL_AFTER_S = 5.0
 
 
 def experiment(experiment_id: str) -> dict:
@@ -181,13 +183,25 @@ def start(experiment_id: str, spec: dict, python: Optional[str] = None, base: Op
 
 
 def stop(experiment_id: str) -> dict:
-    """Stop the experiment's training: its whole process group (the ladder and its runs)."""
+    """Stop the experiment's training: its whole process group (the ladder and its runs), by force
+    if anything in it is still alive some seconds later."""
     cur = status(experiment_id)
     if cur.get("running"):
         try:
-            os.killpg(os.getpgid(int(cur["pid"])), signal.SIGTERM)
+            group = os.getpgid(int(cur["pid"]))
+            os.killpg(group, signal.SIGTERM)
         except OSError:
-            pass
+            return {"ok": True, "was_running": True}
+
+        def finish() -> None:
+            _alive(cur["pid"])  # reap it
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except OSError:
+                pass  # all gone
+        timer = threading.Timer(KILL_AFTER_S, finish)
+        timer.daemon = True
+        timer.start()
     return {"ok": True, "was_running": bool(cur.get("running"))}
 
 

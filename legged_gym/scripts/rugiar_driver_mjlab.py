@@ -68,6 +68,7 @@ os.environ.setdefault("SIMULATOR", "mjlab")
 import argparse  # noqa: E402
 import json  # noqa: E402
 import subprocess  # noqa: E402
+import time  # noqa: E402
 from typing import Optional  # noqa: E402
 
 import torch  # noqa: E402
@@ -610,6 +611,7 @@ def main():
                              policy_loader=_load_policy_for_refresh, task_name=cli.task,
                              motion_file=cli.motion_file)
     service.env_stage = env_stage
+    service.paused = os.environ.pop("RUGIAR_STOPPED", "") == "1"  # relaunched while stopped: stay stopped
 
     control_server = None
     if cli.control_port is not None:
@@ -703,6 +705,24 @@ def main():
 
     viewer = None
 
+    def hold_while_stopped() -> None:
+        """STOP (service.pause()): nothing is simulated, drawn or inferred. The viewer's loop waits
+        right here, the robot frozen as it was, only listening to commands; PLAY goes on from the
+        same instant. Returning a zero action instead would keep the physics running, at full cost
+        and with the robot moving. Family/stage/motion changes still go through."""
+        published = 0.0
+        while service.paused:
+            if service.family_switch_requested is not None or service.stage_switch_requested is not None \
+                    or service.motion_switch_requested is not None:
+                os.environ["RUGIAR_STOPPED"] = "1"
+                return
+            if time.monotonic() - published >= 0.5:
+                drain_finished_training(training, supervisor, _load_trained_policy)
+                control_server.publish_status(service.status())
+                published = time.monotonic()
+            time.sleep(0.05)
+            control_server.drain_commands()
+
     def control_tick(obs) -> torch.Tensor:
         """The viewer's policy callback — this IS our per-tick control loop
         (see this module's docstring). Runs on the viewer's main loop
@@ -710,6 +730,7 @@ def main():
         on the sim thread, per legged_gym/control/ARCHITECTURE.md."""
         if control_server is not None:
             control_server.drain_commands()
+            hold_while_stopped()
 
         if service.restart_requested:
             service.restart_requested = False

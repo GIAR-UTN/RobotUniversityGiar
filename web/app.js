@@ -1050,6 +1050,12 @@ function applyStatus(status) {
   }
 
   $('#btn-pause').firstChild.textContent = status.paused ? 'Resume ' : 'Pause ';
+  const power = $('#robot-power');
+  power.disabled = false;
+  power.classList.toggle('stopped', !!status.paused);
+  power.textContent = status.paused ? '▶ PLAY ROBOT' : '■ STOP ROBOT';
+  power.title = status.paused ? 'The robot is frozen and nothing is computed. Go on from here.'
+    : 'Freeze the robot: no simulation, no network, almost no computer use. A training goes on (it has its own STOP).';
 
   const restartAvailable = status.capabilities?.restart !== false;
   const restartBtn = $('#btn-restart');
@@ -2191,6 +2197,7 @@ document.querySelectorAll('#tabs button[data-drawer]').forEach((btn) => {
 
 // ---- controls panel buttons ----
 
+$('#robot-power').addEventListener('click', () => send(latestStatus?.paused ? 'resume' : 'pause'));
 $('#btn-pause').addEventListener('click', () => {
   send(latestStatus?.paused ? 'resume' : 'pause');
 });

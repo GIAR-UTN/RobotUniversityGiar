@@ -36,6 +36,14 @@ they come back.
 5. Every panel folds to its title line with the button at its top right, here and in Operation
    (`web/fold.js`, remembered per panel in the browser). A new panel gets it by having its title
    first; do not write another fold button.
+6. Three different stops, each where it belongs:
+   - **STOP ROBOT / PLAY ROBOT**, beside the tabs, always visible: freezes the robot and the whole
+     loop (`service.pause()`, `hold_while_stopped` in `rugiar_driver_mjlab.py`): no physics, no
+     network, about 2 % of a core instead of 160 %. PLAY goes on from the same instant. The server
+     keeps its memory and keeps answering. WATCH and Restart wake it.
+   - **STOP TRAINING**, in the run banner (and in its lesson): ends the training and everything it
+     launched, whatever lesson is on screen. It does not touch the robot.
+   - **STOP** in WATCH: ends the scene only; the robot stays standing, simulated.
 
 ## Adding a training
 

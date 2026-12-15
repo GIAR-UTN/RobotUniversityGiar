@@ -495,6 +495,10 @@
   #side{flex:0 0 var(--side-w, 50%); min-width:360px; max-width:80vw; display:flex; flex-direction:column; min-height:0; border-left:1px solid var(--line); background:var(--bg-raised);}
   #side-tabs{display:flex; flex:none; border-bottom:1px solid var(--line);}
   #side-tabs button{flex:1; padding:.55rem; background:none; border:0; border-bottom:3px solid transparent; color:var(--muted); font:600 .92rem/1.2 inherit; cursor:pointer;}
+  #side-tabs .robot-power{flex:none; min-width:10.5rem; margin:.3rem .5rem; padding:.35rem .8rem; border:2px solid #ff5a5a; border-radius:8px; color:#ff5a5a; font-weight:800; letter-spacing:.03em;}
+  #side-tabs .robot-power:hover:not(:disabled){background:#ff5a5a; color:#0b1116;}
+  #side-tabs .robot-power.stopped{border-color:#3fb950; background:#3fb950; color:#0b1116;}
+  #side-tabs .robot-power:disabled{opacity:.4; cursor:default;}
   #side-tabs button.on{color:var(--ink); border-bottom-color:var(--accent2);}
   #side #panel{width:auto; min-width:0; flex:1 1 auto; border-left:0;}
   #side #panel[hidden]{display:none;}
@@ -512,6 +516,7 @@
   .lab-ellipsis{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;}
   .lab-run-now{display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:.2rem .7rem; padding:.55rem .8rem; margin-bottom:.7rem; border:1px solid var(--line); border-radius:10px; background:var(--bg-raised);}
   .lab-run-dot{width:12px; height:12px; border-radius:50%; border:2px solid var(--muted);}
+  .lab-run-stop{border-color:#ff5a5a; color:#ff5a5a; font-weight:700;}
   .lab-run-now.on{border-color:#d29922; background:rgba(210,153,34,.12);}
   .lab-run-now.on .lab-run-dot{border-color:#d29922; background:#d29922; animation:lab-beat 1.4s ease-in-out infinite;}
   .lab-run-now.on #lab-run-title{font-size:1.1rem;}
@@ -1338,6 +1343,7 @@
     <div id="side-tabs" role="tablist">
       <button type="button" role="tab" data-tab="op" class="on">Operation</button>
       <button type="button" role="tab" data-tab="train">Training</button>
+      <button type="button" id="robot-power" class="robot-power" disabled>■ STOP ROBOT</button>
     </div>
   <div id="panel" tabindex="0">
     <div id="status-block" data-foldable>
@@ -1903,7 +1909,8 @@
   <div id="lab-run-now" class="lab-run-now" role="status">
     <span class="lab-run-dot"></span>
     <div class="lab-run-text"><b id="lab-run-title">—</b> <span id="lab-run-detail" class="lab-muted"></span></div>
-    <button type="button" id="lab-run-see" class="lab-btn" hidden>See it</button>
+    <span><button type="button" id="lab-run-see" class="lab-btn" hidden>See it</button>
+      <button type="button" id="lab-run-stop" class="lab-btn lab-run-stop" hidden>■ STOP TRAINING</button></span>
     <div class="lab-run-bar"><div id="lab-run-fill"></div></div>
   </div>
 

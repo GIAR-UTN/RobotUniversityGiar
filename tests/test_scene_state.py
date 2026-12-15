@@ -99,3 +99,9 @@ def test_stop_leaves_the_robot_idle_whoever_started_it(svc):
     svc.adapter.set_random_points(True)  # by hand, no scene
     svc.stop_scene()
     assert svc.adapter.random is None
+
+
+def test_watch_plays_on_a_stopped_robot(svc):
+    svc.paused = True
+    svc.start_scene("point-volume")
+    assert svc.paused is False

@@ -756,6 +756,7 @@ class ControlService:
         PolicySupervisor.request_switch) — see __init__'s note on why the
         actual reset happens in the sim loop, not here."""
         self.restart_requested = True
+        self.paused = False  # a restart is asked for to see it
 
     def start_run(self, scenario: str, team_id: Optional[str] = None,
                    code_fingerprint: Optional[str] = None) -> dict:
@@ -1252,6 +1253,7 @@ class ControlService:
         investigation's protocol. Whatever played before is stopped first."""
         exp = self._experiment(experiment_id)
         self.stop_scene()
+        self.resume()  # WATCH on a stopped robot plays
         if exp.get("kind") == "investigation":
             self.lab.start_experiment(experiment_id=experiment_id)
         else:

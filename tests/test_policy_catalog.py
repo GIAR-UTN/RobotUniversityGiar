@@ -119,3 +119,25 @@ def test_every_training_declares_what_the_tab_needs():
         exp = et.experiment(cid)
         assert title and exp.get("family") and exp.get("stages") is not None, cid
         assert exp.get("question") or (et.EXPERIMENTS_DIR / cid / "card.html").is_file(), cid
+
+
+def test_stop_ends_a_training_that_ignores_the_first_signal(tmp_path, monkeypatch):
+    import os, sys, time
+    monkeypatch.setattr(et, "STATE_FILE", tmp_path / "s.json")
+    monkeypatch.setattr(et, "REPO", tmp_path)
+    monkeypatch.setattr(et, "KILL_AFTER_S", 0.3)
+    (tmp_path / "t.py").write_text("import signal,subprocess,sys,time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                                   "c=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'])\n"
+                                   "open('child','w').write(str(c.pid))\ntime.sleep(60)\n")
+    e = et.start("x", {"argv": ["python", "t.py"], "log": "l.log"}, python=sys.executable)
+    for _ in range(50):
+        if (tmp_path / "child").exists() and (tmp_path / "child").read_text():
+            break
+        time.sleep(0.1)
+    child = int((tmp_path / "child").read_text())
+    et.stop("x")
+    time.sleep(1.0)
+    assert not et.status("x")["running"]
+    with pytest.raises(OSError):
+        os.kill(child, 0)
+    assert e["pid"]
