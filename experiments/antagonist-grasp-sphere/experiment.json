@@ -53,7 +53,7 @@
    "python",
    "logs/tools/portions.py",
    "--base",
-   "policies/g1edu_antagonist_point_volume_v6",
+   "{base}",
    "--tops",
    "1.0",
    "--z_min",
@@ -72,8 +72,8 @@
    "--noise_std 0.2"
   ],
   "log": "logs/point_volume/grasp.log",
-  "note": "From point_volume_v6, spheres 0.05-1.0 m, noise >= 0.2, lr 5e-5, no anchor, 300 it; exam then install if better.",
-  "each": "A ladder from point_volume_v6: one 300-iteration run, its exam, and a second seed if the first did not beat v6. Installed as the next point_volume_vN only if it wins.",
+  "note": "Spheres 0.05-1.0 m, noise >= 0.2, lr 5e-5, no anchor, 300 it; exam, then installed if better.",
+  "each": "One 300-iteration run, its exam, and a second seed if the first did not win. It becomes the next point_volume_vN only if it beats the policy it started from; if not, it stays in the tree as an open circle.",
   "duration": "45-90 min (1 or 2 runs of 300 iterations + exams)"
  }
 }

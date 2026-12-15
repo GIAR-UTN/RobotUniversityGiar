@@ -509,11 +509,50 @@
   .lab-field{font-weight:600; font-size:.9rem; display:flex; align-items:center; gap:.4rem;}
   .lab-top select{background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:.25rem .4rem; font:inherit; font-size:.88rem; min-width:0;}
   #lab-training{max-width:28rem;}
-  #lab-policy{flex:0 1 22rem;}
   .lab-ellipsis{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;}
-  .lab-live-runs{height:1.7rem; overflow:hidden; white-space:nowrap; font-size:.8rem; display:flex; gap:.4rem; align-items:center;}
-  .lab-run-chip{border:1px solid var(--line); border-radius:12px; padding:.05rem .5rem; cursor:pointer; background:var(--bg); color:var(--ink); font-size:.78rem;}
-  .lab-run-chip.on{border-color:var(--accent2); color:var(--accent2);}
+  .lab-run-now{display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:.2rem .7rem; padding:.55rem .8rem; margin-bottom:.7rem; border:1px solid var(--line); border-radius:10px; background:var(--bg-raised);}
+  .lab-run-dot{width:12px; height:12px; border-radius:50%; border:2px solid var(--muted);}
+  .lab-run-now.on{border-color:#d29922; background:rgba(210,153,34,.12);}
+  .lab-run-now.on .lab-run-dot{border-color:#d29922; background:#d29922; animation:lab-beat 1.4s ease-in-out infinite;}
+  .lab-run-now.on #lab-run-title{font-size:1.1rem;}
+  .lab-run-text{min-width:0; min-height:1.5rem;}
+  .lab-run-bar{grid-column:1 / -1; height:5px; border-radius:3px; background:var(--line); overflow:hidden; visibility:hidden;}
+  .lab-run-now.on .lab-run-bar{visibility:visible;}
+  #lab-run-fill{height:100%; width:0; background:#d29922;}
+  @keyframes lab-beat{50%{opacity:.35;}}
+  .lab-brain-head{display:flex; gap:1rem; align-items:flex-start; justify-content:space-between; margin-bottom:.5rem;}
+  .lab-brain-id{min-width:0;}
+  .lab-brain-id h2{margin:.05rem 0 .15rem; font-size:1.9rem; line-height:1.15; overflow-wrap:anywhere;}
+  .lab-brain-facts{font-size:.9rem; min-height:1.3rem; font-variant-numeric:tabular-nums;}
+  .lab-brain-btns{display:flex; flex-wrap:wrap; gap:.4rem; justify-content:flex-end; align-items:center;}
+  .lab-cuts{min-height:1.7rem; margin-top:.3rem; font-size:.82rem;}
+  .lin-courses{display:flex; flex-wrap:wrap; gap:.2rem .9rem; margin-bottom:.3rem;}
+  .lin-course{font:inherit; font-size:.8rem; border:0; background:none; color:var(--ink); padding:.1rem 0; cursor:pointer;}
+  .lin-course::before{content:''; display:inline-block; width:.65rem; height:.65rem; border-radius:50%; background:var(--c); margin-right:.35rem;}
+  .lin-course:hover{text-decoration:underline;}
+  .lin-scroll{overflow-x:auto; border:1px solid var(--line); border-radius:8px; background:var(--bg); padding:.3rem 0;}
+  .lin-scroll svg{display:block;}
+  .lin-edge{fill:none; stroke-width:1.6; opacity:.35;}
+  .lin-edge.on{stroke-width:3; opacity:1;}
+  .lin-edge.on.second{stroke-width:2;}
+  .lin-edge.run{stroke-dasharray:3 3;}
+  .lin-node{opacity:.55;}
+  .lin-node.on{opacity:1;}
+  .lin-node.can{cursor:pointer; outline:none;}
+  .lin-node.can:hover, .lin-node.can:focus-visible{opacity:1;}
+  .lin-node.can:hover .lin-tag, .lin-node.can:focus-visible .lin-tag{font-weight:700; fill:var(--ink);}
+  .lin-tag{font-size:9.5px; text-anchor:middle; fill:var(--muted);}
+  .lin-node.on .lin-tag{fill:var(--ink);}
+  .lin-sel{fill:none; stroke:var(--ink); stroke-width:2;}
+  .lin-live{fill:none; stroke:#d29922; stroke-width:2; animation:lab-beat 1.4s ease-in-out infinite;}
+  .lin-key{font-size:.76rem; color:var(--muted); margin-top:.3rem; white-space:pre-wrap;}
+  .lin-branch{display:flex; flex-wrap:wrap; align-items:center; gap:.3rem;}
+  .lin-more{color:var(--muted); font-size:.8rem;}
+  .lin-chip{font:inherit; font-size:.8rem; border:1px solid var(--line); border-radius:999px; padding:.1rem .6rem; background:var(--bg); color:var(--ink); cursor:pointer;}
+  .lin-chip.on{border-color:var(--ink); font-weight:700;}
+  .lin-chip.live{border-color:#d29922;}
+  .lin-chip:disabled{color:var(--muted); cursor:default;}
+  @media (prefers-reduced-motion: reduce){.lab-run-dot, .lin-live{animation:none !important;}}
   .lab-summary{font-size:.82rem; height:1.3rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
   #lab-active-note{height:1.2rem; font-size:.8rem;}
   .lab-pop{position:absolute; left:0; right:0; top:2.4rem; z-index:20; max-height:72vh; overflow:auto; background:var(--bg-raised); border:1px solid var(--accent2); border-radius:10px; padding:.8rem 1rem; box-shadow:0 12px 30px rgba(0,0,0,.45); font-size:.86rem;}
@@ -526,17 +565,8 @@
   .lab-act-line{color:var(--muted, #8b949e);}
   .lab-act-k{font-weight:700; color:var(--ink); text-transform:uppercase; font-size:.72rem; letter-spacing:.06em; margin-right:.3rem;}
   .lab-act-dur{font-size:1.15rem; font-weight:800; color:#d29922; font-variant-numeric:tabular-nums;}
-  .lab-act-state{font-size:.82rem; color:var(--accent2);}
   .lab-train{border-color:#d29922; background:transparent; color:#d29922;}
   .lab-train.on{background:#d29922; color:#0b1116;}
-  .lab-ptable-box{margin:.3rem 0 .4rem; font-size:.82rem;}
-  .lab-ptable-box > summary{cursor:pointer; padding:.15rem 0;}
-  .lab-ptable{max-height:9.5rem; overflow:auto; border:1px solid var(--line, #30363d); border-radius:6px;}
-  .lab-prow{display:grid; grid-template-columns:1fr 4.2rem 4.4rem 3.6rem 6.2rem; gap:.4rem; align-items:center; padding:.12rem .5rem; border-bottom:1px solid var(--line, #30363d);}
-  .lab-prow:last-child{border-bottom:0;}
-  .lab-prow.active{background:rgba(88,166,255,.12);}
-  .lab-prow .pn{cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
-  .lab-prow .num{text-align:right; font-variant-numeric:tabular-nums;}
   .lab-tier{font:inherit; font-size:.75rem; border-radius:999px; padding:.05rem .5rem; cursor:pointer; border:1px solid #8b949e; background:transparent; color:inherit;}
   .lab-tier.published{border-color:#3fb950; background:#3fb950; color:#0b1116; font-weight:700;}
   .lab-tr-card{margin-bottom:.6rem;}
@@ -1844,41 +1874,82 @@
      and every chart below keeps its place and height when the policy changes, so two policies
      can be compared. Order: real time (strip, network), then modules, then training, then rewards. -->
 <section id="lab" hidden>
+  <!-- 1. Is something training right now? Always the first line of the tab. -->
+  <div id="lab-run-now" class="lab-run-now" role="status">
+    <span class="lab-run-dot"></span>
+    <div class="lab-run-text"><b id="lab-run-title">—</b> <span id="lab-run-detail" class="lab-muted"></span></div>
+    <button type="button" id="lab-run-see" class="lab-btn" hidden>See it</button>
+    <div class="lab-run-bar"><div id="lab-run-fill"></div></div>
+  </div>
+
+  <!-- 2. The training: what will be done to a policy. -->
   <div class="lab-top">
     <div class="lab-row">
       <label class="lab-field">Training <select id="lab-training"></select></label>
       <button type="button" id="lab-explain" class="lab-btn" title="What this training is, its rules and its reward terms">ⓘ Explanation</button>
-      <span class="lab-grow"></span>
-      <button type="button" id="lab-toggle-info" class="lab-btn" title="Show or hide the policy info: config, rename, curves">ℹ Policy info</button>
     </div>
     <div id="lab-explain-pop" class="lab-pop" hidden></div>
     <div class="lab-actbox">
       <div class="lab-act-btns">
         <button type="button" id="lab-watch" class="lab-watch" title="Play this training's scene or this experiment's protocol on the robot">▶ WATCH</button>
-        <button type="button" id="lab-validate" class="lab-watch" title="The active policy alone on this chapter's points: did it learn?" hidden>✓ VALIDATE</button>
-        <button type="button" id="lab-train" class="lab-watch lab-train" title="Train this chapter in the background with its own recipe (experiment.json train)" hidden>⚙ TRAIN</button>
+        <button type="button" id="lab-train" class="lab-watch lab-train" hidden>⚙ TRAIN</button>
       </div>
       <div class="lab-act-spec">
         <div id="lab-act-watch" class="lab-act-line"></div>
-        <div id="lab-act-train" class="lab-act-line" hidden><span class="lab-act-k">Each TRAIN</span> <span id="lab-act-each"></span></div>
+        <div id="lab-act-train" class="lab-act-line" hidden><span class="lab-act-k">Train</span> <span id="lab-act-each"></span></div>
         <div id="lab-act-dur" class="lab-act-dur" hidden></div>
-        <div id="lab-train-state" class="lab-act-state lab-ellipsis" hidden></div>
       </div>
     </div>
-    <div class="lab-row">
-      <button type="button" id="lab-prev" class="lab-btn" title="Previous policy of this training (older)">◀</button>
-      <select id="lab-policy" title="The policy driving the robot: pick one to switch to it"></select>
-      <button type="button" id="lab-next" class="lab-btn" title="Next policy of this training (newer)">▶</button>
-      <span id="lab-policy-meta" class="lab-muted lab-ellipsis"></span>
-    </div>
-    <details id="lab-ptable-box" class="lab-ptable-box" open>
-      <summary>Policies of this training <span class="lab-muted">· score (lower is better) · hand to target · falls · local / published</span></summary>
-      <div id="lab-ptable" class="lab-ptable"></div>
-    </details>
-    <div id="lab-live-runs" class="lab-live-runs"></div>
-    <div id="lab-summary" class="lab-summary"><span id="lab-net-sum"></span> · <span id="lab-check">—</span></div>
     <div id="lab-active-note" class="lab-warn lab-ellipsis"></div>
   </div>
+
+  <!-- 3. The policy it is done to: one neural network, its place in the family tree, its brain. -->
+  <section class="lab-sec" id="lab-sec-brain">
+    <div class="lab-brain-head">
+      <div class="lab-brain-id">
+        <div class="lab-kicker">Selected policy</div>
+        <h2 id="lab-brain-name">—</h2>
+        <div id="lab-brain-facts" class="lab-brain-facts"></div>
+      </div>
+      <div class="lab-brain-btns">
+        <button type="button" id="lab-tier" class="lab-tier" hidden></button>
+        <button type="button" id="lab-toggle-info" class="lab-btn" title="Show or hide the policy info: config, rename, curves">ℹ Policy info</button>
+        <button type="button" id="lab-tree-fold" class="lab-btn" aria-expanded="true" aria-controls="lab-tree">▾ Family tree</button>
+      </div>
+    </div>
+    <div id="lab-tree" class="lab-tree"></div>
+    <div id="lab-cuts" class="lab-cuts"></div>
+  </section>
+
+  <section class="lab-sec" id="lab-sec-net">
+    <h3>Its brain, live <span class="lab-muted">— click an output neuron: its joint, both muscles, and a can on the robot</span></h3>
+    <div id="lab-summary" class="lab-summary"><span id="lab-net-sum"></span> · <span id="lab-check">—</span></div>
+    <div class="lab-toolbar">
+      <label class="lab-chip">order
+        <select id="lab-order">
+          <option value="native">as in the checkpoint</option>
+          <option value="activity">by activity (last window)</option>
+          <option value="modules">by modules (limb shaking)</option>
+        </select></label>
+      <button type="button" id="lab-resort" class="lab-btn-small" title="Sort again by the activity of the current window">re-sort</button>
+      <label class="lab-chip">messages per layer <input type="range" id="lab-topk" min="5" max="200" value="40"> <span id="lab-topk-v">40</span></label>
+      <span id="lab-net-instant" class="lab-muted"></span>
+    </div>
+    <div class="lab-net-wrap">
+      <canvas id="lab-net-canvas"></canvas>
+      <div id="lab-net-tip" class="lab-tip" hidden></div>
+    </div>
+    <div class="lab-joint">
+      <canvas id="lab-joint-can" width="90" height="120"></canvas>
+      <div>
+        <div id="lab-joint-name" class="lab-exp-big">No joint selected</div>
+        <div id="lab-joint-vals" class="lab-muted">Click an output neuron in the network. With two muscles per joint (antagonist family) both neurons of the pair light up: green is the agonist's share (pulls toward the upper limit), red the antagonist's (toward the lower). The same can is drawn on the robot.</div>
+        <button type="button" id="lab-joint-clear" class="lab-btn-small">Clear joint</button>
+      </div>
+    </div>
+    <div id="lab-net-note" class="lab-muted lab-caption"></div>
+    <div class="lab-muted lab-caption">Colour: teal negative · black zero · orange positive. Lines: orange excites, teal inhibits; thickness = |weight × activation| relative to the strongest of that layer pair. Hover a neuron for its name.</div>
+  </section>
 
   <section class="lab-sec lab-fixed" id="lab-sec-exp">
     <div id="lab-exp-training">
@@ -2040,35 +2111,6 @@
     <div id="lab-rew-legend" class="lab-legend"></div>
   </section>
 
-  <section class="lab-sec" id="lab-sec-net">
-    <h3>Neural network, real time <span class="lab-muted">— click an output neuron: its joint, both muscles, and a can on the robot</span></h3>
-    <div class="lab-toolbar">
-      <label class="lab-chip">order
-        <select id="lab-order">
-          <option value="native">as in the checkpoint</option>
-          <option value="activity">by activity (last window)</option>
-          <option value="modules">by modules (limb shaking)</option>
-        </select></label>
-      <button type="button" id="lab-resort" class="lab-btn-small" title="Sort again by the activity of the current window">re-sort</button>
-      <label class="lab-chip">messages per layer <input type="range" id="lab-topk" min="5" max="200" value="40"> <span id="lab-topk-v">40</span></label>
-      <span id="lab-net-instant" class="lab-muted"></span>
-    </div>
-    <div class="lab-net-wrap">
-      <canvas id="lab-net-canvas"></canvas>
-      <div id="lab-net-tip" class="lab-tip" hidden></div>
-    </div>
-    <div class="lab-joint">
-      <canvas id="lab-joint-can" width="90" height="120"></canvas>
-      <div>
-        <div id="lab-joint-name" class="lab-exp-big">No joint selected</div>
-        <div id="lab-joint-vals" class="lab-muted">Click an output neuron in the network. With two muscles per joint (antagonist family) both neurons of the pair light up: green is the agonist's share (pulls toward the upper limit), red the antagonist's (toward the lower). The same can is drawn on the robot.</div>
-        <button type="button" id="lab-joint-clear" class="lab-btn-small">Clear joint</button>
-      </div>
-    </div>
-    <div id="lab-net-note" class="lab-muted lab-caption"></div>
-    <div class="lab-muted lab-caption">Colour: teal negative · black zero · orange positive. Lines: orange excites, teal inhibits; thickness = |weight × activation| relative to the strongest of that layer pair. Hover a neuron for its name.</div>
-  </section>
-
   <section class="lab-sec lab-fixed-modules" id="lab-sec-mod">
     <h3>Modules <span class="lab-muted">— limb shaking: which neurons answer to which body part, ordered and clustered by activity in time</span></h3>
     <div class="lab-toolbar"><label class="lab-chip">run <select id="lab-run"></select></label><span id="lab-mod-note" class="lab-muted"></span></div>
@@ -2094,6 +2136,7 @@
 <footer id="footer">connecting&hellip;</footer>
 
 <script src="/app.js"></script>
+<script src="/lineage.js"></script>
 <script src="/lab.js"></script>
 </body>
 </html>

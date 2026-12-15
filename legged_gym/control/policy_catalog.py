@@ -63,9 +63,17 @@ def _write(names: Iterable[str]) -> None:
     _manifest_path().write_text(json.dumps(doc, indent=1) + "\n")
 
 
+_META_CACHE: dict = {}  # path -> (mtime, meta): the web asks every few seconds, metas carry whole curves
+
+
 def _meta(name: str) -> dict:
+    """The policy's meta.json (read only: the answer is shared)."""
+    p = POLICIES_DIR / name / "meta.json"
     try:
-        return json.loads((POLICIES_DIR / name / "meta.json").read_text())
+        at = p.stat().st_mtime
+        if _META_CACHE.get(str(p), (None,))[0] != at:
+            _META_CACHE[str(p)] = (at, json.loads(p.read_text()))
+        return _META_CACHE[str(p)][1]
     except (OSError, ValueError):
         return {}
 

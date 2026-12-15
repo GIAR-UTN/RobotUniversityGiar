@@ -11,6 +11,9 @@ and a person at a terminal all launch the same thing::
       "note": "what this run tries, one line"
     }
 
+A training is applied TO a policy, the one selected in the web: "{base}" in argv is that
+policy's folder and "{base_name}" its name (``start(..., base=NAME)``).
+
 ``argv[0] == "python"`` is replaced by the mjlab interpreter (the trainer needs it); ``argv[1]``
 must be a script inside ``cwd``. The process is detached (its own session, nice 10), so it
 outlives the web server, including a stage relaunch. Which experiment started which process is
@@ -84,14 +87,34 @@ def trainings() -> list:
     return [o[1:] for o in sorted(out)]
 
 
-def resolve_command(spec: dict, python: Optional[str] = None) -> tuple:
-    """(argv, cwd, log path) of a ``train`` block, checked: a python script inside cwd."""
+def check_base(name: Optional[str], family: Optional[str] = None) -> Path:
+    """The folder of the policy a training starts from, checked: it can be trained further and
+    (given the experiment's family) it is a network of the same robot task."""
+    from legged_gym.control import policy_catalog
+    folder = policy_catalog.POLICIES_DIR / (name or "")
+    if not name or Path(name).name != name or name.startswith(".") or not folder.is_dir():
+        raise ValueError(f"no policy '{name}' to train from: select one first")
+    if not (folder / "train_checkpoint.pt").is_file():
+        raise ValueError(f"'{name}' has no train_checkpoint.pt, it cannot be trained further")
+    task = policy_catalog._meta(name).get("task")
+    if family and task != family:
+        raise ValueError(f"'{name}' is a policy of {task}, this training is for {family}")
+    return folder
+
+
+def resolve_command(spec: dict, python: Optional[str] = None, base: Optional[str] = None,
+                    family: Optional[str] = None) -> tuple:
+    """(argv, cwd, log path) of a ``train`` block, checked: a python script inside cwd, and
+    the policy it starts from filled in."""
     if not isinstance(spec, dict) or not spec.get("argv"):
         raise ValueError("this experiment has no training recipe yet (no train.argv)")
     cwd = (REPO / spec.get("cwd", ".")).resolve()
     if not cwd.is_dir():
         raise ValueError(f"train.cwd {cwd} does not exist")
     argv = [str(a) for a in spec["argv"]]
+    if any("{base}" in a or "{base_name}" in a for a in argv):
+        folder = str(check_base(base, family))
+        argv = [a.replace("{base}", folder).replace("{base_name}", str(base)) for a in argv]
     if argv[0] != "python" or len(argv) < 2:
         raise ValueError("train.argv must be ['python', '<script inside cwd>', ...]")
     script = (cwd / argv[1]).resolve()
@@ -112,19 +135,21 @@ def status(experiment_id: Optional[str] = None) -> dict:
     return state
 
 
-def start(experiment_id: str, spec: dict, python: Optional[str] = None) -> dict:
-    """Launch the experiment's training in the background; one at a time per experiment."""
+def start(experiment_id: str, spec: dict, python: Optional[str] = None, base: Optional[str] = None,
+          family: Optional[str] = None) -> dict:
+    """Launch the experiment's training on the policy ``base``, in the background; one at a time
+    per experiment."""
     cur = status(experiment_id)
     if cur.get("running"):
         raise ValueError(f"'{experiment_id}' is already training (pid {cur['pid']})")
-    argv, cwd, log = resolve_command(spec, python)
+    argv, cwd, log = resolve_command(spec, python, base, family)
     log.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "SIMULATOR": "mjlab", "PYTHONPATH": "", "LEGGED_GYM_ROOT_DIR": str(cwd)}
     with open(log, "ab") as fh:
         proc = subprocess.Popen(["nice", "-n", "10", *argv], cwd=cwd, env=env, stdout=fh,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     entry = {"pid": proc.pid, "started": time.time(), "log": str(log), "argv": argv,
-             "note": spec.get("note", "")}
+             "note": spec.get("note", ""), "base": base}
     state = _load()
     state[experiment_id] = entry
     _save(state)

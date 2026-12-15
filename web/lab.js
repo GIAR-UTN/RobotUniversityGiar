@@ -69,7 +69,7 @@
   // half the screen with two tabs. Operation = the controls (#panel). Training = this lab. The
   // Training tab always shows the policy that is driving; picking another one switches to it, and
   // every chart keeps its place so the two can be compared.
-  const LS_TAB = 'giar.side.tab.v1', LS_SPLIT = 'giar.side.width.v1';
+  const LS_TAB = 'giar.side.tab.v1', LS_SPLIT = 'giar.side.width.v1', LS_TREE = 'giar.lab.tree.v1';
   const mainEl = document.querySelector('main');
   const panelEl = document.getElementById('panel');
   const split = document.getElementById('side-split');
@@ -122,6 +122,7 @@
   function startLab() {
     if (L.open) return;
     L.open = true;
+    L.brainKey = L.treeText = null; // drawn while hidden, the tree could not scroll to the selected one
     // Before the socket is up the experiments come with the page's hello (window.labHello).
     if (!L.trainings && typeof ws !== 'undefined' && ws && ws.readyState === WebSocket.OPEN) loadExperiments();
     syncActive(true);
@@ -151,13 +152,14 @@
     if (!L.open) return;
     const st = curStatus();
     if (!st) return;
-    renderPolicyPicker(st);
-    renderLiveRuns(st);
+    renderBrain(st);
+    renderRunNow(st);
     syncScene(st);
     const name = st.active;
     if (!name || name === 'damping' || (name === L.name && !force)) return;
     L.name = name;
-    if (L.ptable) renderPolicyTable();
+    note('');
+    renderTrain();
     L.weights = null; L.actOrder = {}; L.netDirty = true;
     if (!L.trPinned) selectTrainingForStage((st.policy_stage || {})[name]);
     loadInfo();
@@ -1063,20 +1065,14 @@
     if (t.kind === 'investigation') return { invest: true };
     return t.watch || null;
   }
+  // One WATCH, one meaning (José, 2026-12-15): see what is being trained. While a run goes on it
+  // is played by the run's newest live cut. Free tests of a policy belong to Operation.
   function renderWatch() {
     const b = root.querySelector('#lab-watch');
-    const spec = watchSpec();
-    const sc = curScene();
-    const mine = !!(sc && sc.id === (curTraining() || {}).id);
-    const on = !!(spec && mine && (sc.variant || 'watch') === 'watch');
-    const v = root.querySelector('#lab-validate'), t0 = curTraining();
-    v.hidden = !(t0 && t0.validate);
-    const von = !!(mine && sc.variant === 'validate');
-    v.classList.toggle('on', von);
-    v.textContent = von ? '■ STOP' : '✓ VALIDATE';
-    if (t0 && t0.validate && t0.validate.note) v.title = t0.validate.note;
+    const spec = watchSpec(), sc = curScene();
+    const on = !!(spec && sc && sc.id === (curTraining() || {}).id);
     b.disabled = !spec;
-    b.classList.toggle('on', !!on);
+    b.classList.toggle('on', on);
     b.textContent = on ? '■ STOP' : '▶ WATCH';
     b.title = !spec ? 'This training has no scripted scene yet: drive it with the sticks in the command map below'
       : spec.invest ? 'Run this experiment\'s protocol on the policy that is driving' : (spec.note || 'Play this training\'s scene');
@@ -1085,93 +1081,186 @@
     const t = curTraining();
     if (!watchSpec() || !t) return;
     const sc = curScene();
-    const req = sc && sc.id === t.id && (sc.variant || 'watch') === 'watch' ? call('stop_scene') : call('start_scene', { experiment_id: t.id });
+    const on = sc && sc.id === t.id;
+    const req = on ? call('stop_scene') : call('start_scene', { experiment_id: t.id }).then(() => watchNewestCut(true));
     req.then(() => (t.kind === 'investigation' ? call('lab_experiment_status').then(updateExperiment) : null))
-      .catch((e) => { root.querySelector('#lab-active-note').textContent = `WATCH: ${e.message}`; });
+      .catch((e) => note(`WATCH: ${e.message}`));
+  }
+  // The run being made in this training: its newest cut drives, and the next ones as they come
+  // (unless another policy was picked meanwhile).
+  function watchNewestCut(first) {
+    const t = curTraining(), st = curStatus(), sc = curScene();
+    if (!t || !st || (!first && !(sc && sc.id === t.id))) return;
+    const run = (L.tree || []).find((n) => n.running && (t.stages || []).includes(n.stage));
+    if (!run) return;
+    const loaded = run.cuts.map((c) => c.name).filter((n) => (st.policies || []).includes(n));
+    const newest = loaded[loaded.length - 1];
+    if (!newest) { if (first) note('This run has no live cut yet: you are watching the policy selected below.'); return; }
+    if (st.active !== newest && (first || loaded.includes(st.active))) pick(newest);
   }
 
-  // ---------- TRAIN: the chapter's own recipe, in the background (experiment.json "train") ----------
+  const note = (text) => { root.querySelector('#lab-active-note').textContent = text; };
+  function pick(name) {
+    const st = curStatus();
+    note('');
+    if (st && !(st.policies || []).includes(name)) { note(`${name} is not loaded in this server yet`); return; }
+    call('request_switch', { name }).catch((e) => note(`select: ${e.message}`));
+  }
+
+  // ---------- TRAIN: this training applied to the selected policy, in the background ----------
   function renderTrain() {
-    const t = curTraining(), b = root.querySelector('#lab-train'), line = root.querySelector('#lab-train-state');
+    const t = curTraining(), b = root.querySelector('#lab-train'), st = curStatus() || {};
     const can = !!(t && t.kind === 'training' && t.train);
+    const on = can && !!((L.trainSt || {})[t.id] || {}).running;
+    const other = !on && runsNow(st)[0];
+    const name = Lineage.title(st.active);
     b.hidden = !can;
-    const st = can ? (L.trainSt || {})[t.id] : null;
-    const on = !!(st && st.running);
+    b.disabled = !!other;
     b.classList.toggle('on', on);
     b.textContent = on ? '■ STOP TRAINING' : '⚙ TRAIN';
-    b.title = can ? `Train in the background: ${t.train.note || t.train.argv.join(' ')}` : '';
-    // The action box: what WATCH plays, what one TRAIN press does and how long it lasts, next to the buttons.
+    b.title = !can ? '' : on ? 'Stop this training: what it learned so far stays in its live cuts'
+      : other ? `One training at a time: ${other.name} is running` : `Train ${name} in the background: ${t.train.note || ''}`;
     const w = root.querySelector('#lab-act-watch');
     w.innerHTML = '';
     if (t && t.watch && t.watch.note) { w.appendChild(el('span', 'lab-act-k', 'Watch')); w.appendChild(document.createTextNode(t.watch.note)); }
     root.querySelector('#lab-act-train').hidden = !can;
-    root.querySelector('#lab-act-each').textContent = can ? (t.train.each || t.train.note || '') : '';
+    const each = root.querySelector('#lab-act-each');
+    each.innerHTML = '';
+    if (can) each.append(el('b', null, on ? '' : `${name} → a new policy, its child. `), document.createTextNode(t.train.each || t.train.note || ''));
     const dur = root.querySelector('#lab-act-dur');
     dur.hidden = !(can && t.train.duration);
     dur.textContent = can && t.train.duration ? `⏱ ${t.train.duration}` : '';
-    line.hidden = !st;
-    if (st) {
-      const when = new Date(st.started * 1000).toLocaleTimeString();
-      const last = (st.tail || []).slice(-1)[0] || '';
-      line.textContent = `${on ? '⚙ training since' : 'last training started'} ${when}${last ? ` · ${last}` : ''}`;
-      line.title = (st.tail || []).join('\n');
-    }
   }
   function pollTrain() {
-    const t = curTraining();
-    const one = t && t.train ? call('experiment_training_status', { experiment_id: t.id }) : Promise.resolve(null);
-    one.then((st) => {
-      L.trainSt = L.trainSt || {};
-      if (t && st) L.trainSt[t.id] = Object.keys(st).length > 1 ? st : null;
+    call('experiment_training_status').then((all) => {
+      L.trainSt = all || {};
       renderTrain();
+      const st = curStatus();
+      if (st) renderRunNow(st);
     }).catch(() => {});
     L.trainTicks = (L.trainTicks || 0) + 1;
-    if (L.trainTicks % 5 === 0) loadPolicyTable();
+    if (L.trainTicks % 5 === 0) loadLineage();
   }
   function toggleTrain() {
-    const t = curTraining();
-    if (!t || !t.train) return;
-    const st = (L.trainSt || {})[t.id];
-    const req = st && st.running ? call('stop_experiment_training', { experiment_id: t.id })
-      : call('start_experiment_training', { experiment_id: t.id });
-    req.then(pollTrain).catch((e) => { root.querySelector('#lab-active-note').textContent = `TRAIN: ${e.message}`; });
+    const t = curTraining(), st = curStatus();
+    if (!t || !t.train || !st) return;
+    const on = ((L.trainSt || {})[t.id] || {}).running;
+    const req = on ? call('stop_experiment_training', { experiment_id: t.id })
+      : call('start_experiment_training', { experiment_id: t.id, base: st.active });
+    req.then(() => { pollTrain(); setTimeout(loadLineage, 1500); }).catch((e) => note(`TRAIN: ${e.message}`));
   }
 
-  // ---------- the training's policies: one line of fitness, local / published ----------
-  function loadPolicyTable() {
-    const t = curTraining(), box = root.querySelector('#lab-ptable-box');
-    box.hidden = !t || t.kind !== 'training';
-    if (box.hidden) return;
-    const id = t.id;
-    call('policy_table', { experiment_id: id }).then((rows) => {
-      if (id !== L.trId) return;
-      L.ptable = rows;
-      renderPolicyTable();
-    }).catch((e) => { root.querySelector('#lab-ptable').textContent = `policies not loaded: ${e.message}`; });
-  }
-  function renderPolicyTable() {
-    const div = root.querySelector('#lab-ptable'), active = (curStatus() || {}).active;
-    div.innerHTML = '';
-    if (!(L.ptable || []).length) { div.textContent = 'no policy of this training yet'; return; }
-    for (const r of L.ptable) {
-      const f = r.fitness || {};
-      const row = el('div', `lab-prow${r.name === active ? ' active' : ''}`);
-      const n = el('span', 'pn', r.name);
-      n.title = `${r.name} · stage ${r.stage} · click: drive the robot with it`;
-      n.onclick = () => call('request_switch', { name: r.name }).catch(() => {});
-      row.appendChild(n);
-      row.appendChild(el('span', 'num', f.score != null ? f.score.toFixed(2) : '—'));
-      row.appendChild(el('span', 'num', f.hand_m != null ? `${Math.round(f.hand_m * 100)} cm` : '—'));
-      row.appendChild(el('span', 'num', f.fall_rate != null ? `${(f.fall_rate * 100).toFixed(1)}%` : '—'));
-      const b = el('button', `lab-tier ${r.tier}`, r.tier === 'published' ? '✓ published' : 'local');
-      b.type = 'button';
-      b.title = r.tier === 'published' ? 'In the repository: click to take it back to local work'
-        : 'Local work: click to publish it to the repository (staged in git, committed with the next commit)';
-      b.onclick = () => call('publish_policy', { name: r.name, on: r.tier !== 'published' }).then(loadPolicyTable)
-        .catch((e) => { root.querySelector('#lab-active-note').textContent = `publish: ${e.message}`; });
-      row.appendChild(b);
-      div.appendChild(row);
+  // ---------- what is training right now: the first line of the tab ----------
+  // Every run, whoever launched it: the web's own jobs, Kaggle, a ladder announced by its launcher
+  // (status.training_jobs), and a chapter's TRAIN that does not announce itself.
+  function runsNow(st) {
+    const runs = (st.training_jobs || []).filter((j) => /run|queue|start|launch/i.test(String(j.status || '')))
+      .map((j) => ({ name: j.policy_name, base: j.base_policy, phase: j.phase, pid: j.pid, done: j.iterations_done,
+        total: j.iterations_planned || j.max_iterations, cap: j.max_iterations, min: j.max_minutes, elapsed: j.elapsed_s, where: j.backend, queued: /queue/i.test(j.status) }));
+    for (const [id, e] of Object.entries(L.trainSt || {})) {
+      if (!e.running || runs.some((r) => r.pid === e.pid)) continue;
+      const t = (L.trainings || []).find((x) => x.id === id);
+      const m = /--minutes (\d+)/.exec((e.argv || []).join(' '));
+      runs.push({ name: t ? t.title : id, base: e.base, min: m ? +m[1] : null, elapsed: Date.now() / 1000 - e.started });
     }
+    return runs;
+  }
+  const mins = (s) => (s < 90 ? `${Math.max(0, Math.round(s))} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
+  function renderRunNow(st) {
+    const box = root.querySelector('#lab-run-now'), runs = runsNow(st), r = runs[0];
+    const see = root.querySelector('#lab-run-see');
+    box.classList.toggle('on', !!r);
+    let title = 'Nothing is training', detail = '', frac = 0;
+    if (r) {
+      title = `TRAINING · ${r.name}`;
+      const exam = /exam/i.test(r.phase || '');
+      // The critic warms up first, with a short plan of its own in the log: no estimate from it.
+      const warm = !!(r.cap && r.total && r.total < r.cap);
+      const left = exam || warm ? null : r.total && r.done > 5 ? r.elapsed * (r.total - r.done) / r.done : r.min ? r.min * 60 - r.elapsed : null;
+      frac = exam ? 1 : warm ? 0 : r.total && r.done ? r.done / r.total : r.min ? r.elapsed / 60 / r.min : 0;
+      detail = [r.base ? `from ${Lineage.title(r.base)}` : '', r.queued ? 'waiting in the queue' : exam ? 'taking its exam' : warm ? `warming up, ${r.done} of ${r.total}` : r.done ? `iteration ${r.done}${r.total ? ` of ${r.total}` : ''}` : 'starting',
+        `${mins(r.elapsed || 0)} so far`, left > 0 ? `about ${mins(left)} of training left` : '', r.where && r.where !== 'local' ? `on ${r.where}` : '',
+        runs.length > 1 ? `and ${runs.length - 1} more` : ''].filter(Boolean).join(' · ');
+    } else {
+      const last = (L.tree || []).filter((n) => n.kind === 'train' || n.kind === 'run').slice(-1)[0];
+      if (last) detail = `last one: ${last.parents[0] ? Lineage.title(last.parents[0].name) : '?'} → ${last.kind === 'run' ? `${last.name}, no new policy` : Lineage.title(last.name)} · ${new Date(last.created * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+    }
+    root.querySelector('#lab-run-title').textContent = title;
+    root.querySelector('#lab-run-detail').textContent = detail;
+    root.querySelector('#lab-run-fill').style.width = `${Math.min(100, 100 * Math.max(0, frac)).toFixed(1)}%`;
+    const node = r && (L.tree || []).find((n) => n.running && n.cuts.length);
+    see.hidden = !node;
+    see.title = node ? `Select its newest live cut (${node.cuts[node.cuts.length - 1].name})` : '';
+    see.onclick = node ? () => pick(node.cuts[node.cuts.length - 1].name) : null;
+  }
+
+  // ---------- the selected policy: its name, its facts, its place in the family tree ----------
+  function loadLineage() {
+    call('policy_lineage').then((nodes) => {
+      L.tree = nodes;
+      const st = curStatus();
+      if (!st) return;
+      renderBrain(st, true);
+      renderRunNow(st);
+      watchNewestCut(false);
+    }).catch((e) => { root.querySelector('#lab-tree').textContent = `family tree not loaded: ${e.message}`; });
+  }
+  function treeCourses() {
+    return (L.trainings || []).filter((t) => t.kind === 'training' && t.family === (curStatus() || {}).current_task)
+      .sort((a, b) => (a.order || 99) - (b.order || 99))
+      .reduce((out, t) => { // chapters that share a stage are one course: the first one names it
+        const stages = (t.stages || []).filter((s) => !out.some((c) => c.stages.includes(s)));
+        if (stages.length) out.push({ title: t.title.replace(/\s*[(:].*$/, ''), stages });
+        return out;
+      }, []);
+  }
+  function renderBrain(st, force) {
+    const key = `${st.active}|${L.treeFolded}|${JSON.stringify(L.tree || []).length}|${(L.trainings || []).length}|${L.trId}`;
+    if (key === L.brainKey && !force) return;
+    const sameTree = key === L.brainKey && L.treeText === JSON.stringify(L.tree);
+    L.brainKey = key;
+    const tree = L.tree || [], n = Lineage.nodeOf(tree, st.active);
+    const cutNow = n && (n.cuts || []).find((c) => c.name === st.active);
+    root.querySelector('#lab-brain-name').textContent = Lineage.title(st.active) || '—';
+    root.querySelector('#lab-brain-name').title = st.active || '';
+    const f = (n && !cutNow && n.fitness) || {};
+    const facts = !n ? [] : [
+      cutNow ? `live cut at iteration ${cutNow.it}` : { merge: 'mix', distill: 'copied from its teachers' }[n.kind] || '',
+      n.parents.length ? `${n.kind === 'merge' ? 'of' : 'from'} ${n.parents.map((p) => Lineage.title(p.name)).join(' + ')}` : '',
+      cutNow ? 'no exam' : f.score != null ? `exam ${f.score.toFixed(2)} (lower is better)` : 'no exam on record',
+      f.hand_m != null ? `hand ${Math.round(f.hand_m * 100)} cm from the ball` : '', f.fall_rate != null ? `falls ${(f.fall_rate * 100).toFixed(1)}%` : ''];
+    root.querySelector('#lab-brain-facts').textContent = facts.filter(Boolean).join(' · ');
+    const b = root.querySelector('#lab-tier'), tier = n && n.policy && !cutNow ? n.tier : null;
+    b.hidden = !tier;
+    b.className = `lab-tier ${tier || ''}`;
+    b.textContent = tier === 'published' ? '✓ published' : 'local · publish';
+    b.title = tier === 'published' ? 'In the repository: click to take it back to local work'
+      : 'Local work: click to publish it to the repository (staged in git, committed with the next commit)';
+    b.onclick = () => call('publish_policy', { name: st.active, on: tier !== 'published' }).then(loadLineage).catch((e) => note(`publish: ${e.message}`));
+    const t = curTraining(), task = runningTask();
+    if (t && t.kind === 'training' && task && t.family !== task) note(`This training belongs to ${t.family}; the robot runs ${task} (switch family in Operation).`);
+    const cuts = root.querySelector('#lab-cuts');
+    cuts.innerHTML = '';
+    if (n && (n.cuts || []).length) {
+      cuts.appendChild(el('span', 'lab-muted', 'Along that training: '));
+      for (const c of n.cuts) {
+        const x = el('button', `lab-btn-small${c.name === st.active ? ' on' : ''}`, `iteration ${c.it}`);
+        x.type = 'button'; x.title = c.name; x.onclick = () => pick(c.name);
+        cuts.appendChild(x);
+      }
+      if (n.policy) {
+        const x = el('button', `lab-btn-small${cutNow ? '' : ' on'}`, Lineage.title(n.name));
+        x.type = 'button'; x.onclick = () => pick(n.name);
+        cuts.appendChild(x);
+      }
+    }
+    if (!tree.length || sameTree) return;
+    L.treeText = JSON.stringify(L.tree);
+    const fold = root.querySelector('#lab-tree-fold');
+    fold.textContent = L.treeFolded ? '▸ Family tree' : '▾ Family tree';
+    fold.setAttribute('aria-expanded', String(!L.treeFolded));
+    fold.title = L.treeFolded ? 'Open the whole family tree' : 'Fold: only the branch of the selected policy';
+    Lineage[L.treeFolded ? 'drawBranch' : 'drawTree'](root.querySelector('#lab-tree'), tree, { courses: treeCourses(), active: st.active, onPick: pick });
   }
 
   function startExperiment() {
@@ -1408,92 +1497,11 @@
       for (const r of t.rules || []) ul.appendChild(el('li', null, r));
       root.querySelector('#lab-tr-status').textContent = t.status || '';
     }
-    L.pickerKey = null;
     renderWatch();
     renderTrain();
-    L.ptable = null;
-    loadPolicyTable();
+    loadLineage();
     pollTrain();
-    const st = curStatus();
-    if (st) renderPolicyPicker(st);
     if (!root.querySelector('#lab-explain-pop').hidden) renderExplanation();
-  }
-
-  // The policies of this training, newest first; ◀ older, ▶ newer. Live cuts of a run being made
-  // (<run>_it<N>) are policies too, marked ⏺.
-  function trainingPolicies(st) {
-    const t = curTraining();
-    if (!t || t.kind !== 'training') return [];
-    const task = runningTask();
-    if (task && t.family !== task) return [];
-    const stages = new Set(t.stages || []);
-    const created = st.policy_created || {};
-    return (st.policies || []).filter((p) => stages.has((st.policy_stage || {})[p] || ''))
-      .sort((a, b) => (created[b] || 0) - (created[a] || 0));
-  }
-
-  function renderPolicyPicker(st) {
-    const list = trainingPolicies(st);
-    const key = `${L.trId}|${st.active}|${list.join(',')}`;
-    if (key === L.pickerKey) return;
-    L.pickerKey = key;
-    const sel = root.querySelector('#lab-policy');
-    sel.innerHTML = '';
-    const t = curTraining();
-    const opts = list.slice();
-    if (st.active && !opts.includes(st.active)) opts.unshift(st.active);
-    for (const p of opts) {
-      const cut = /_it\d+$/.test(p);
-      const other = !list.includes(p) && t && t.kind === 'training';
-      const o = el('option', null, `${cut ? '⏺ ' : ''}${p}${other ? '  (driving · another training)' : ''}`);
-      o.value = p;
-      sel.appendChild(o);
-    }
-    sel.value = st.active;
-    const i = list.indexOf(st.active);
-    root.querySelector('#lab-next').disabled = i <= 0;
-    root.querySelector('#lab-prev').disabled = i < 0 || i >= list.length - 1;
-    const meta = root.querySelector('#lab-policy-meta');
-    const task = runningTask();
-    if (t && t.kind === 'training' && task && t.family !== task) {
-      meta.textContent = `This training belongs to ${t.family}; the robot runs ${task} (switch family in Operation).`;
-    } else if (t && t.kind === 'training') {
-      meta.textContent = list.length ? `${i >= 0 ? `${list.length - i} of ${list.length}` : `${list.length} policies`} in this training · ◀ older · newer ▶` : 'no policy of this training is loaded';
-    } else {
-      meta.textContent = 'investigation: it runs on the policy that is driving';
-    }
-  }
-
-  function stepPolicy(dir) {
-    const st = curStatus();
-    if (!st) return;
-    const list = trainingPolicies(st);
-    const i = list.indexOf(st.active);
-    const j = i < 0 ? 0 : i + dir; // the list is newest first: ▶ (newer) is -1
-    if (j >= 0 && j < list.length) call('request_switch', { name: list[j] }).catch(() => {});
-  }
-
-  // Runs being made right now (Create Policy, Kaggle, a ladder of portions), with their live cuts.
-  function renderLiveRuns(st) {
-    const box = root.querySelector('#lab-live-runs');
-    const jobs = (st.training_jobs || []).filter((j) => !j.status || /run|train|queue|exam|install|start/i.test(String(j.status || j.phase || 'run')));
-    const key = jobs.map((j) => `${j.policy_name}:${j.phase}:${j.iteration || j.current_iteration || ''}`).join('|') + `|${st.active}|${(st.policies || []).length}`;
-    if (key === L.runsKey) return;
-    L.runsKey = key;
-    box.innerHTML = '';
-    if (!jobs.length) { box.appendChild(el('span', 'lab-muted', 'Being trained: nothing right now.')); return; }
-    box.appendChild(el('span', 'lab-muted', 'Being trained:'));
-    for (const j of jobs) {
-      const cuts = (st.policies || []).filter((p) => p.startsWith(`${j.policy_name}_it`))
-        .sort((a, b) => +b.split('_it').pop() - +a.split('_it').pop());
-      const it = j.iteration || j.current_iteration;
-      const c = el('button', 'lab-run-chip' + (cuts.includes(st.active) ? ' on' : ''),
-        `⏺ ${j.policy_name}${j.phase ? ' · ' + j.phase : ''}${it != null ? ` · it ${it}${j.max_iterations ? '/' + j.max_iterations : ''}` : ''}${cuts.length ? ` · ${cuts.length} cuts` : ''}`);
-      c.title = cuts.length ? `Watch its newest cut (${cuts[0]})` : 'No cut in the web yet';
-      c.disabled = !cuts.length;
-      c.onclick = () => call('request_switch', { name: cuts[0] }).catch(() => {});
-      box.appendChild(c);
-    }
   }
 
   function renderExplanation() {
@@ -1817,9 +1825,12 @@
     const pop = root.querySelector('#lab-explain-pop');
     if (!pop.hidden && !pop.contains(e.target) && e.target.id !== 'lab-explain') pop.hidden = true;
   });
-  root.querySelector('#lab-policy').onchange = (e) => call('request_switch', { name: e.target.value }).catch(() => {});
-  root.querySelector('#lab-prev').onclick = () => stepPolicy(+1);
-  root.querySelector('#lab-next').onclick = () => stepPolicy(-1);
+  L.treeFolded = lsGet(LS_TREE) === 'folded';
+  root.querySelector('#lab-tree-fold').onclick = () => {
+    L.treeFolded = !L.treeFolded;
+    lsSet(LS_TREE, L.treeFolded ? 'folded' : 'open');
+    if (curStatus()) renderBrain(curStatus());
+  };
   root.querySelector('#lab-order').onchange = (e) => setOrder(e.target.value, true);
   root.querySelector('#lab-resort').onclick = () => setOrder('activity', true);
   root.querySelector('#lab-run').onchange = (e) => { const [exp, run] = e.target.value.split('/'); if (run) loadRun(exp, run); };
@@ -1849,12 +1860,6 @@
   root.querySelector('#lab-topk').oninput = (e) => { L.topK = +e.target.value; root.querySelector('#lab-topk-v').textContent = L.topK; L.netDirty = true; };
   root.querySelector('#lab-exp-start').onclick = startExperiment;
   root.querySelector('#lab-watch').onclick = toggleWatch;
-  root.querySelector('#lab-validate').onclick = () => {
-    const t = curTraining(), sc = curScene();
-    if (!t || !t.validate) return;
-    const req = sc && sc.id === t.id && sc.variant === 'validate' ? call('stop_scene') : call('start_scene', { experiment_id: t.id, variant: 'validate' });
-    req.catch((e) => { root.querySelector('#lab-active-note').textContent = `VALIDATE: ${e.message}`; });
-  };
   root.querySelector('#lab-train').onclick = toggleTrain;
   L.xmode = 'pulse';
   root.querySelectorAll('[data-xmode]').forEach((b) => {

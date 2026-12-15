@@ -84,3 +84,17 @@ def test_train_starts_once_and_stops(tmp_path, monkeypatch):
             break
         time.sleep(0.1)
     assert not et.status("x")["running"]
+
+
+def test_training_starts_from_the_selected_policy(repo, monkeypatch):
+    monkeypatch.setattr(et, "REPO", repo)
+    (repo / "t.py").write_text("")
+    spec = {"argv": ["python", "t.py", "--start", "{base}/train_checkpoint.pt", "--out", "{base_name}_x{n}"]}
+    for bad in (None, "nope", "../old", "v6"):  # v6 is there but has no train_checkpoint.pt yet
+        with pytest.raises(ValueError):
+            et.resolve_command(spec, python="py", base=bad, family="T")
+    (repo / "policies" / "v6" / "train_checkpoint.pt").write_text("")
+    with pytest.raises(ValueError):
+        et.resolve_command(spec, python="py", base="v6", family="another robot task")
+    argv, _, _ = et.resolve_command(spec, python="py", base="v6", family="T")
+    assert argv[3] == f"{repo}/policies/v6/train_checkpoint.pt" and argv[5] == "v6_x{n}"

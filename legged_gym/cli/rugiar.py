@@ -753,6 +753,7 @@ def _build_catalog_parsers(subparsers: argparse._SubParsersAction) -> dict:
                                help="Training chapters (experiments/<id>): list, train in the background, stop, status")
     ch.add_argument("action", choices=["list", "train", "stop", "status"])
     ch.add_argument("id", nargs="?", default=None, help="the experiment id (all but list)")
+    ch.add_argument("--base", default=None, help="train: the policy to train further (its result is a child of it)")
     return {"policies": pol, "publish": pub, "chapter": ch}
 
 
@@ -793,7 +794,8 @@ def run_chapter(args, parser) -> int:
     if not args.id:
         parser.error(f"'{args.action}' needs the experiment id")
     if args.action == "train":
-        r = et.start(args.id, et.experiment(args.id).get("train"))
+        exp = et.experiment(args.id)
+        r = et.start(args.id, exp.get("train"), base=args.base, family=exp.get("family"))
         print(f"[rugiar] {args.id}: training in the background, pid {r['pid']}, log {r['log']}")
     elif args.action == "stop":
         r = et.stop(args.id)

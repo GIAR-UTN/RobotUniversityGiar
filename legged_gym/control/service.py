@@ -1204,24 +1204,20 @@ class ControlService:
                 raise ValueError(f"a scene may not call '{method}' (allowed: {sorted(self.SCENE_METHODS)})")
             getattr(self, method)(**(st.get("params") or {}))
 
-    def start_scene(self, experiment_id: str, variant: Optional[str] = None) -> Optional[dict]:
+    def start_scene(self, experiment_id: str) -> Optional[dict]:
         """Play a training's scene (its experiment.json watch.start steps) or run an
-        investigation's protocol. Whatever played before is stopped first. variant="validate"
-        plays the chapter's validate scene instead: the active policy alone, no tutor or helpers."""
-        if variant not in (None, "watch", "validate"):
-            raise ValueError(f"unknown scene variant '{variant}'")
-        key = variant or "watch"
+        investigation's protocol. Whatever played before is stopped first."""
         exp = self._experiment(experiment_id)
         self.stop_scene()
         if exp.get("kind") == "investigation":
             self.lab.start_experiment(experiment_id=experiment_id)
         else:
-            steps = (exp.get(key) or {}).get("start") or []
+            steps = (exp.get("watch") or {}).get("start") or []
             if not steps:
-                raise ValueError(f"'{experiment_id}' has no scene to play yet (no {key}.start)")
+                raise ValueError(f"'{experiment_id}' has no scene to play yet (no watch.start)")
             self._run_scene_steps(steps)
         self._scene = {"id": experiment_id, "kind": exp.get("kind") or "training",
-                       "title": exp.get("title"), "started": time.time(), "variant": key}
+                       "title": exp.get("title"), "started": time.time()}
         return self.scene_status()
 
     def stop_scene(self) -> dict:
@@ -1233,7 +1229,7 @@ class ControlService:
                 self.lab.stop_experiment()
             else:
                 try:
-                    steps = (self._experiment(sc["id"]).get(sc.get("variant") or "watch") or {}).get("stop") or []
+                    steps = (self._experiment(sc["id"]).get("watch") or {}).get("stop") or []
                 except ValueError:
                     steps = []
                 self._run_scene_steps(steps)
@@ -1241,14 +1237,16 @@ class ControlService:
 
     # ---- a training's background run (TRAIN) and the policy catalogue (local / published) ----
 
-    def start_experiment_training(self, experiment_id: str) -> dict:
+    def start_experiment_training(self, experiment_id: str, base: Optional[str] = None) -> dict:
         """Launch the training experiment's own recipe (experiment.json "train") in the
-        background; how it evolves shows in the External runs card (curves, live cuts)."""
+        background, on the policy ``base`` (the one driving without it): its result is a new
+        policy, child of that one (policy_lineage)."""
         from legged_gym.control import experiment_training
         exp = self._experiment(experiment_id)
         if exp.get("kind") != "training":
             raise ValueError(f"'{experiment_id}' is not a training")
-        return experiment_training.start(experiment_id, exp.get("train"))
+        return experiment_training.start(experiment_id, exp.get("train"), family=exp.get("family"),
+                                         base=base or self.supervisor.active_name)
 
     def stop_experiment_training(self, experiment_id: str) -> dict:
         from legged_gym.control import experiment_training
@@ -1270,6 +1268,11 @@ class ControlService:
         if experiment_id:
             stages = self._experiment(experiment_id).get("stages") or None
         return policy_catalog.table(task=self.task_name, stages=stages)
+
+    def policy_lineage(self) -> list:
+        """The family tree of this task's policies (policy_lineage.py): parents, merges, lessons."""
+        from legged_gym.control import policy_lineage
+        return policy_lineage.lineage(task=self.task_name)
 
     def publish_policy(self, name: str, on: bool = True) -> dict:
         """Publish a policy to the repository (manifest + git index) or take it back to local."""

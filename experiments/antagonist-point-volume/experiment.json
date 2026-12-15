@@ -15,25 +15,27 @@
   "lift: points between 0.3 and 1.0 m, no floor points.",
   "A portion is installed only if it beats the start in the exam (lower score is better)."
  ],
- "status": "Latest: point_volume_v6 (lift, 2026-12-11): hand error 0.453 -> 0.422 m; high points are still not reached.",
+ "status": "2026-12-14: far balls at mid height, two rounds. v7 and v8 walk steadily (falls 0.5 %) but stay 60 cm from the ball on average: more of the same does not move it.",
  "runs": [],
  "created": "2026-12-12",
  "watch": {
-  "note": "Random points anywhere in the cylinder up to 1 m, one order after the other. Orders last 8 s, the mean of the stage's training orders.",
+  "note": "Far balls at mid height (0.8-1.1 m): it walks a little, then reaches. Orders of 4 s + 4 s/m + 2 s hold, as in the training.",
   "start": [
    {
     "method": "set_random_points",
     "params": {
      "on": true,
-     "z_max": 1.0,
-     "near_hands": false
+     "z_min": 0.8,
+     "z_max": 1.1,
+     "near_hands": false,
+     "far_only": true
     }
    },
    {
     "method": "set_order_fit",
     "params": {
-     "a": 6.0,
-     "b": 0.0,
+     "a": 4.0,
+     "b": 4.0,
      "hold": 2.0
     }
    }
@@ -46,5 +48,34 @@
     }
    }
   ]
+ },
+ "train": {
+  "cwd": "../RobotUniversityGiar-antagonist",
+  "argv": [
+   "python",
+   "logs/tools/portions.py",
+   "--base",
+   "{base}",
+   "--tops",
+   "1.1",
+   "--z_min",
+   "0.8",
+   "--iterations",
+   "300",
+   "--prefix",
+   "midfar",
+   "--state",
+   "portions_midfar.json",
+   "--order_fit",
+   "4",
+   "4",
+   "2",
+   "--extra",
+   "--point_mix 0.05 0.15 0.6"
+  ],
+  "log": "logs/point_volume/midfar.log",
+  "note": "PPO on far balls at mid height, 0.8-1.1 m, 300 it; exam, then installed if better.",
+  "each": "One 300-iteration run on 512 robots, its exam, and a second seed if the first did not win. It becomes the next point_volume_vN only if it beats the policy it started from; if not, it stays in the tree as an open circle.",
+  "duration": "45-90 min (1 or 2 runs + exams)"
  }
 }

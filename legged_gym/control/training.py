@@ -534,17 +534,19 @@ class ExternalRuns:
         except (OSError, TypeError, ValueError):
             return False
 
-    def _iterations(self, log_path: Optional[str]) -> Optional[int]:
+    def _iterations(self, log_path: Optional[str]) -> tuple:
+        """(done, planned) from the log's last "Learning iteration N/M"; the plan includes the
+        critic's warm-up, which max_iterations does not."""
         if not log_path:
-            return None
+            return None, None
         try:
             with open(log_path, "rb") as f:
                 f.seek(0, os.SEEK_END)
                 f.seek(max(0, f.tell() - self.TAIL_BYTES))
                 found = _ITER_RE_BYTES.findall(f.read())
         except OSError:
-            return None
-        return int(found[-1][0]) + 1 if found else None
+            return None, None
+        return (int(found[-1][0]) + 1, int(found[-1][1])) if found else (None, None)
 
     def status(self, now: Optional[float] = None) -> List[dict]:
         now = time.time() if now is None else now
@@ -568,11 +570,13 @@ class ExternalRuns:
             if state != "running" and now - end > self.KEEP_DONE_S:
                 continue
             started = float(d.get("started_at") or end)
+            done, planned = self._iterations(d.get("log_path"))
             out.append({
                 "id": f"ext:{d.get('id') or fp.stem}", "external": True,
                 "policy_name": d.get("policy_name") or fp.stem, "task": d.get("task"),
                 "max_iterations": d.get("max_iterations"), "max_minutes": d.get("max_minutes"),
-                "num_envs": d.get("num_envs"), "iterations_done": self._iterations(d.get("log_path")),
+                "num_envs": d.get("num_envs"), "iterations_done": done,
+                "iterations_planned": planned, "pid": d.get("pid"),
                 "command": d.get("command") or "", "status": state, "started_at": started,
                 "finished_at": None if state == "running" else end,
                 "elapsed_s": round(end - started, 1), "error": d.get("error"),
