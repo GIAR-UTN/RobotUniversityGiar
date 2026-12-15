@@ -1,5 +1,8 @@
 # Neuro lab: seeing what the policy's brain does
 
+> 2026-12-15: the page described below was simplified. Its current layout is in
+> [training_tab.md](training_tab.md); modules and limb shaking are off the page until redesigned.
+
 José, 2026-12-12. The goal is to understand the modules inside a policy's network:
 1. Shake one limb and see which neurons answer.
 2. Group the neurons that answer together and name them.

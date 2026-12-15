@@ -71,7 +71,7 @@
    "4",
    "2",
    "--extra",
-   "--point_mix 0.05 0.15 0.6"
+   "--point_mix 0.05 0.15 0.6 {rewards}"
   ],
   "log": "logs/point_volume/midfar.log",
   "note": "PPO on far balls at mid height, 0.8-1.1 m, 300 it; exam, then installed if better.",

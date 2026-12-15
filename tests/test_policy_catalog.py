@@ -98,3 +98,24 @@ def test_training_starts_from_the_selected_policy(repo, monkeypatch):
         et.resolve_command(spec, python="py", base="v6", family="another robot task")
     argv, _, _ = et.resolve_command(spec, python="py", base="v6", family="T")
     assert argv[3] == f"{repo}/policies/v6/train_checkpoint.pt" and argv[5] == "v6_x{n}"
+
+
+def test_changed_reward_weights_go_into_the_recipe(tmp_path, monkeypatch):
+    monkeypatch.setattr(et, "REPO", tmp_path)
+    (tmp_path / "t.py").write_text("")
+    spec = {"argv": ["python", "t.py", "--extra", "--noise_std 0.2 {rewards}"]}
+    assert et.resolve_command(spec)[0][-1] == "--noise_std 0.2 "
+    argv = et.resolve_command(spec, rewards={"foot_slip": -2, "run_bonus": 0, "acc": -2.5e-7})[0]
+    assert argv[-1] == ("--noise_std 0.2 --reward_scale foot_slip -2 --reward_scale run_bonus 0 "
+                        "--reward_scale acc -0.00000025")
+    with pytest.raises(ValueError):
+        et.resolve_command(spec, rewards={"x; rm": 1})
+    with pytest.raises(ValueError):
+        et.resolve_command({"argv": ["python", "t.py"]}, rewards={"foot_slip": -2})
+
+
+def test_every_training_declares_what_the_tab_needs():
+    for cid, title, _ in et.trainings():
+        exp = et.experiment(cid)
+        assert title and exp.get("family") and exp.get("stages") is not None, cid
+        assert exp.get("question") or (et.EXPERIMENTS_DIR / cid / "card.html").is_file(), cid

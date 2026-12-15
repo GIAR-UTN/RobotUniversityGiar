@@ -585,22 +585,22 @@
   .lab-tr-status{font-size:.84rem; color:var(--accent2);}
   .lab-joint{display:flex; gap:1rem; align-items:center; height:132px; margin-top:.5rem; overflow:hidden;}
   #lab-joint-can{width:90px; height:120px; flex:none; background:var(--bg); border:1px solid var(--line); border-radius:8px;}
-  #lab-sec-mod #lab-exp-result{height:330px; overflow-y:auto;}
-  .lab-train-body{min-height:620px;}
+  .lab-rewtrain{display:block; width:100%; height:230px;}
+  #lab-rt-read{min-height:2.6em;}
+  .lab-h2{font-size:1.05rem; margin:1.6rem 0 .6rem;}
+  .lab-rew-table .grp td{font-weight:700; border-top:none; padding-top:.8rem;}
+  .lab-rew-table tr.off td:not(:first-child){opacity:.45;}
+  .lab-rew-table tr.changed input[type=number]{border-color:var(--accent); font-weight:700;}
+  .lab-rew-table input[type=number]{width:6.4em; font:inherit; text-align:right; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:5px; padding:.1rem .3rem;}
+  .lab-rew-table .doc{max-width:0; width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted);}
+  .lab-rew-share{display:inline-block; width:70px; height:8px; background:var(--bg); border:1px solid var(--line); border-radius:3px; overflow:hidden; vertical-align:middle;}
+  .lab-rew-share i{display:block; height:100%; width:0;}
   .lab-rew-table table{width:100%; border-collapse:collapse; font-size:.8rem;}
   .lab-rew-table td, .lab-rew-table th{border-top:1px solid var(--line); padding:.25rem .4rem; vertical-align:top; text-align:left;}
   .lab-rew-table td.num{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap;}
   .lab-btn.on{border-color:var(--accent2); color:var(--accent2);}
   .lab-kv-tight{grid-template-columns:130px 1fr; font-size:.82rem; margin:.4rem 0 .6rem;}
-  .lab-exp-head{display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap;}
-  .lab-exp-title{font-weight:700; font-size:1.05rem;}
-  .lab-exp-live{display:flex; gap:1rem; align-items:center; flex-wrap:wrap;}
-  .lab-exp-body{width:165px; height:195px; background:var(--bg); border:1px solid var(--line); border-radius:8px; flex:none;}
-  .lab-exp-now{flex:1; min-width:220px;}
   .lab-exp-big{font-size:1.15rem; font-weight:700; font-variant-numeric:tabular-nums; min-height:1.6rem;}
-  .lab-phase-bar{height:10px; background:var(--line); border-radius:5px; overflow:hidden; margin:.5rem 0;}
-  #lab-exp-phase{height:100%; width:0; background:var(--accent);}
-  .lab-exp-sched{display:block; width:100%; height:84px; background:var(--bg); border:1px solid var(--line); border-radius:8px;}
   .lab-head h2{margin:.1rem 0; font-size:1.35rem; overflow-wrap:anywhere;}
   .lab-head{flex-wrap:wrap;}
   .lab-kicker{font-size:.75rem; letter-spacing:.12em; text-transform:uppercase; color:var(--accent2); font-weight:700;}
@@ -633,7 +633,7 @@
   .lab-cursor-grip{position:absolute; top:-6px; left:-7px; width:12px; height:12px; border-radius:3px; background:var(--accent);}
   .lab-cursor::after{content:''; position:absolute; top:0; bottom:0; left:-6px; width:12px;}
   .lab-select{position:absolute; top:0; bottom:26px; background:rgba(79,209,193,.15); border:1px dashed var(--accent2); pointer-events:none;}
-  .lab-legend{height:58px; overflow-y:auto; display:flex; flex-wrap:wrap; align-content:flex-start; gap:.15rem .5rem; margin-top:.3rem; padding-left:150px;}
+  .lab-legend{min-height:58px; display:flex; flex-wrap:wrap; align-content:flex-start; gap:.15rem .5rem; margin-top:.3rem; }
   .lab-legend-row{display:flex; flex-wrap:wrap; gap:.2rem .6rem; margin:.3rem 0;}
   .lab-chip{display:inline-flex; align-items:center; gap:.3rem; font-size:.8rem; white-space:nowrap;}
   .lab-swatch{display:inline-block; width:10px; height:10px; border-radius:2px;}
@@ -649,19 +649,6 @@
   .lab-form{display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .9rem; margin:.3rem 0; font-size:.85rem;}
   .lab-form input[type=number]{width:4.5rem;}
   .lab-form input, .lab-form select{background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:5px; padding:.15rem .3rem; font:inherit; font-size:.85rem;}
-  .lab-exp-list{max-height:220px; overflow-y:auto; margin-top:.5rem;}
-  .lab-exp-item{border-top:1px solid var(--line); padding:.4rem 0;}
-  .lab-exp-result{margin-top:.8rem;}
-  .lab-res-grid{display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:.8rem; margin-top:.5rem;}
-  .lab-res-card{background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:.5rem;}
-  .lab-res-title{font-weight:600; font-size:.82rem; margin-bottom:.3rem;}
-  .lab-res-bar{display:flex; height:12px; border-radius:3px; overflow:hidden; background:var(--line);}
-  .lab-res-counts{font-size:.72rem; margin:.25rem 0; min-height:2rem;}
-  .lab-res-heat{width:100%; height:180px; image-rendering:pixelated; border:1px solid var(--line);}
-  .lab-res-axis{font-size:.7rem;}
-  .lab-hist{display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:.8rem; margin-bottom:1rem;}
-  .lab-hist-card{background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:.5rem;}
-  .lab-hist-canvas{display:block; width:100%; height:110px;}
 
   /* ---- policy info dock ----
      Was a centered modal overlay; now a permanent column sitting BETWEEN
@@ -1937,7 +1924,6 @@
           <option value="body">by the body (puppet)</option>
           <option value="native">as in the checkpoint</option>
           <option value="activity">by activity (last window)</option>
-          <option value="modules">by modules (limb shaking)</option>
         </select></label>
       <button type="button" id="lab-resort" class="lab-btn-small" title="Sort again by the activity of the current window">re-sort</button>
       <label class="lab-chip">messages per layer <input type="range" id="lab-topk" min="5" max="200" value="40"> <span id="lab-topk-v">40</span></label>
@@ -1948,13 +1934,12 @@
       <div id="lab-pup-grip" class="lab-pup-grip" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Size of the puppet" hidden></div>
       <div id="lab-net-tip" class="lab-tip" hidden></div>
     </div>
-    <div id="lab-net-note" class="lab-muted lab-caption"></div>
     <div class="lab-muted lab-caption">Colour: teal negative · black zero · orange positive. Lines: orange excites, teal inhibits; thickness = |weight × activation| relative to the strongest of that layer pair. Hover a neuron for its name.</div>
   </section>
 
   <!-- Live with live (José, 2026-12-15): the charts of now sit right under the network of now. -->
   <section class="lab-sec" id="lab-sec-strip">
-    <h3>Real time <span class="lab-muted">— one time axis for every chart; a dashed line marks a policy change</span></h3>
+    <h3>Rewards now <span class="lab-muted">— every term of the robot above, live</span></h3>
     <div class="lab-toolbar">
       <button type="button" id="lab-live" class="lab-btn">❚❚ Pause charts</button>
       <span class="lab-seg" title="Per instance: time starts at 0 with each order, trial or episode (what one training env lives through) and the charts clear when the next one begins. Rolling: the last seconds.">
@@ -1972,11 +1957,27 @@
     </div>
     <div id="lab-cursor-read" class="lab-readout"></div>
     <div id="lab-pulse-head" class="lab-pulse-head"></div>
-    <div id="lab-rew-legend" class="lab-legend"></div>
     <div id="lab-strip-charts" class="lab-strip"></div>
+    <div id="lab-rew-legend" class="lab-legend"></div>
   </section>
 
-  <section class="lab-sec" id="lab-sec-joint">
+  <section class="lab-sec" id="lab-sec-rewtrain">
+    <h3>Rewards along its training <span class="lab-muted" id="lab-rt-sub"></span></h3>
+    <canvas id="lab-rewtrain" class="lab-rewtrain"></canvas>
+    <div id="lab-rt-read" class="lab-muted lab-caption"></div>
+  </section>
+
+  <!-- What the next training pays and charges for: chosen and weighted here, sent with TRAIN. -->
+  <section class="lab-sec" id="lab-sec-rew">
+    <h3>Rewards for the training <span class="lab-muted">— which ones count and how much; TRAIN starts with these</span></h3>
+    <div class="lab-toolbar">
+      <span id="lab-rew-note" class="lab-muted"></span>
+      <button type="button" id="lab-rew-reset" class="lab-btn-small" hidden>Back to the stage's weights</button>
+    </div>
+    <div id="lab-rew-table" class="lab-rew-table"></div>
+  </section>
+
+  <section class="lab-sec" id="lab-sec-joint" hidden>
     <div class="lab-joint">
       <canvas id="lab-joint-can" width="90" height="120"></canvas>
       <div>
@@ -1987,6 +1988,11 @@
     </div>
   </section>
 
+
+
+
+  <!-- Orchestration: the order of things in this training, its scene and its command map. -->
+  <h2 class="lab-h2" id="lab-orch">Orchestration <span class="lab-muted">— what is asked of the robot in this training, where and for how long</span></h2>
   <section class="lab-sec lab-fixed" id="lab-sec-exp">
     <div id="lab-exp-training">
       <div id="lab-tr-card" class="lab-tr-card" hidden></div>
@@ -1995,32 +2001,10 @@
       <ul id="lab-tr-rules" class="lab-rules"></ul>
       <div id="lab-tr-status" class="lab-tr-status"></div>
     </div>
-    <div id="lab-exp-invest" hidden>
-      <div class="lab-exp-head">
-        <div>
-          <div id="lab-exp-title" class="lab-exp-title">—</div>
-          <div id="lab-exp-question" class="lab-muted"></div>
-        </div>
-        <div class="lab-form">
-          <button type="button" id="lab-exp-start" class="lab-btn">▶ Run experiment</button>
-          <button type="button" id="lab-exp-stop" class="lab-btn" disabled>■ Stop</button>
-        </div>
-      </div>
-      <div class="lab-exp-live">
-        <canvas id="lab-exp-body" class="lab-exp-body" width="220" height="260"></canvas>
-        <div class="lab-exp-now">
-          <div id="lab-exp-msg" class="lab-exp-big">Not running</div>
-          <div id="lab-exp-sub" class="lab-muted"></div>
-          <div class="lab-phase-bar"><div id="lab-exp-phase"></div></div>
-          <canvas id="lab-exp-sched" class="lab-exp-sched"></canvas>
-          <div id="lab-exp-sched-legend" class="lab-legend-row"></div>
-        </div>
-      </div>
-    </div>
   </section>
 
   <!-- The command map (zones, sticks, points) belongs to the trainings, so it lives here,
-       after the live network and its charts (moved out of Operation, 2026-12-12). -->
+       last: how the orders are staged is each training's own; what is above serves them all. -->
   <div id="lab-sec-cmd">
     <section class="panel-section" data-section="command">
       <div class="section-head">
@@ -2125,23 +2109,7 @@
   </div>
 
 
-  <section class="lab-sec lab-fixed-modules" id="lab-sec-mod">
-    <h3>Modules <span class="lab-muted">— limb shaking: which neurons answer to which body part, ordered and clustered by activity in time</span></h3>
-    <div class="lab-toolbar"><label class="lab-chip">run <select id="lab-run"></select></label><span id="lab-mod-note" class="lab-muted"></span></div>
-    <div id="lab-exp-result" class="lab-exp-result"></div>
-  </section>
 
-  <section class="lab-sec" id="lab-sec-train">
-    <h3>Training <span class="lab-muted">— the run that made this policy</span></h3>
-    <div id="lab-train-body" class="lab-train-body"></div>
-    <div class="lab-sub">Weight histograms</div>
-    <div id="lab-hist" class="lab-hist"></div>
-  </section>
-
-  <section class="lab-sec" id="lab-sec-rew">
-    <h3>Reward terms <span class="lab-muted">— what each curve pays for, from the task's code</span></h3>
-    <div id="lab-rew-table" class="lab-rew-table"></div>
-  </section>
 </section>
   </div>
 

@@ -69,7 +69,7 @@
    "--anchor",
    "0",
    "--extra",
-   "--noise_std 0.2"
+   "--noise_std 0.2 {rewards}"
   ],
   "log": "logs/point_volume/grasp.log",
   "note": "Spheres 0.05-1.0 m, noise >= 0.2, lr 5e-5, no anchor, 300 it; exam, then installed if better.",

@@ -1240,15 +1240,35 @@ class ControlService:
 
     # ---- a training's background run (TRAIN) and the policy catalogue (local / published) ----
 
-    def start_experiment_training(self, experiment_id: str, base: Optional[str] = None) -> dict:
+    def training_rewards(self, experiment_id: str) -> dict:
+        """What a training pays and charges for: the reward terms and weights of the stage it
+        trains (not of the one the robot is in now), and whether its recipe takes other weights."""
+        from legged_gym.control.neuro_lab import NeuroLab
+        exp = self._experiment(experiment_id)
+        cache = self.__dict__.setdefault("_training_rewards", {})
+        family, stage = exp.get("family"), (exp.get("stages") or [""])[0]
+        if (family, stage) not in cache:
+            from mjlab_tasks import stage_env_cfg
+            cache[(family, stage)] = NeuroLab.describe_rewards(stage_env_cfg(family, stage).rewards.items())
+        recipe = exp.get("train") or {}
+        return {"experiment": experiment_id, "stage": stage, "terms": cache[(family, stage)], "recipe": bool(recipe),
+                "editable": any("{rewards}" in str(a) for a in recipe.get("argv") or [])}
+
+    def start_experiment_training(self, experiment_id: str, base: Optional[str] = None,
+                                  rewards: Optional[dict] = None) -> dict:
         """Launch the training experiment's own recipe (experiment.json "train") in the
         background, on the policy ``base`` (the one driving without it): its result is a new
-        policy, child of that one (policy_lineage)."""
+        policy, child of that one (policy_lineage). ``rewards``: weights that differ from the
+        stage's own, {term: weight}, 0 = without it (training_rewards lists them)."""
         from legged_gym.control import experiment_training
         exp = self._experiment(experiment_id)
         if exp.get("kind") != "training":
             raise ValueError(f"'{experiment_id}' is not a training")
-        return experiment_training.start(experiment_id, exp.get("train"), family=exp.get("family"),
+        if rewards:
+            unknown = set(rewards) - {t["name"] for t in self.training_rewards(experiment_id)["terms"]}
+            if unknown:
+                raise ValueError(f"no reward term {', '.join(sorted(unknown))} in this training")
+        return experiment_training.start(experiment_id, exp.get("train"), family=exp.get("family"), rewards=rewards,
                                          base=base or self.supervisor.active_name)
 
     def stop_experiment_training(self, experiment_id: str) -> dict:

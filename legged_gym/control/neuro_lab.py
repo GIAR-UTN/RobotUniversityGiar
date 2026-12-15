@@ -599,14 +599,22 @@ class NeuroLab:
         """Each reward term of the running task: weight, parameters and the first paragraph of
         its function's docstring, so the page explains what every curve pays for."""
         rm = getattr(self.env, "reward_manager", None)
-        out = []
         if rm is None:
-            return out
+            return []
+        terms = []
         for n in list(getattr(rm, "active_terms", []) or []):
             try:
-                cfg = rm.get_term_cfg(n)
+                terms.append((n, rm.get_term_cfg(n)))
             except Exception:  # noqa: BLE001
-                cfg = None
+                terms.append((n, None))
+        return self.describe_rewards(terms)
+
+    @staticmethod
+    def describe_rewards(terms) -> list:
+        """(name, term config) pairs, of the running task or of a stage about to be trained, as
+        the page shows them."""
+        out = []
+        for n, cfg in terms:
             func = getattr(cfg, "func", None)
             params = getattr(cfg, "params", None) or {}
             inner = params.get("func")  # wrappers such as unless_pointing(func=...)

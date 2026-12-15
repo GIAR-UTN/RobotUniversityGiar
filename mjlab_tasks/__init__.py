@@ -14,3 +14,11 @@ is literally named `src`, which is part of why it isn't pip-installable
 from . import tracking  # noqa: F401
 from . import velocity  # noqa: F401
 from . import antagonist  # noqa: F401  (symlink to the g1edu-antagonist worktree until the branches merge)
+
+
+def stage_env_cfg(task: str, stage: str = ""):
+    """A task's training environment config, at one of its stages when it is trained in stages."""
+    if stage and task == "Rugiar-G1Edu-Antagonist":
+        return antagonist.rugiar_g1_edu_antagonist_env_cfg(stage=stage)
+    from mjlab.tasks import registry
+    return registry.load_env_cfg(task)

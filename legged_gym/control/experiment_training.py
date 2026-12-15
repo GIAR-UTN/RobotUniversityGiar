@@ -14,6 +14,11 @@ and a person at a terminal all launch the same thing::
 A training is applied TO a policy, the one selected in the web: "{base}" in argv is that
 policy's folder and "{base_name}" its name (``start(..., base=NAME)``).
 
+A recipe that trains on rewards marks where the changed weights go with "{rewards}" in argv:
+``start(..., rewards={"foot_slip": -2.0, "run_bonus": 0})`` puts "--reward_scale NAME VALUE"
+there for each one (nothing without changes: the stage's own weights; 0 takes the term out).
+A recipe without that mark, such as one that copies a tutor, refuses changed weights.
+
 ``argv[0] == "python"`` is replaced by the mjlab interpreter (the trainer needs it); ``argv[1]``
 must be a script inside ``cwd``. The process is detached (its own session, nice 10), so it
 outlives the web server, including a stage relaunch. Which experiment started which process is
@@ -23,7 +28,9 @@ live cuts to watch) is the External runs card, fed by the trainer's own live_run
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import signal
 import subprocess
 import time
@@ -102,8 +109,21 @@ def check_base(name: Optional[str], family: Optional[str] = None) -> Path:
     return folder
 
 
+def reward_args(rewards: Optional[dict]) -> str:
+    """"--reward_scale NAME VALUE ..." of the changed weights, checked. Plain decimals: argparse
+    takes "-2.5e-07" for an option."""
+    out = []
+    for name, value in (rewards or {}).items():
+        v = float(value)
+        if not re.fullmatch(r"\w+", str(name)) or not math.isfinite(v):
+            raise ValueError(f"bad reward weight {name!r} = {value!r}")
+        text = f"{v:.12f}".rstrip("0").rstrip(".")
+        out.append(f"--reward_scale {name} {'0' if text in ('-0', '') else text}")
+    return " ".join(out)
+
+
 def resolve_command(spec: dict, python: Optional[str] = None, base: Optional[str] = None,
-                    family: Optional[str] = None) -> tuple:
+                    family: Optional[str] = None, rewards: Optional[dict] = None) -> tuple:
     """(argv, cwd, log path) of a ``train`` block, checked: a python script inside cwd, and
     the policy it starts from filled in."""
     if not isinstance(spec, dict) or not spec.get("argv"):
@@ -115,6 +135,9 @@ def resolve_command(spec: dict, python: Optional[str] = None, base: Optional[str
     if any("{base}" in a or "{base_name}" in a for a in argv):
         folder = str(check_base(base, family))
         argv = [a.replace("{base}", folder).replace("{base_name}", str(base)) for a in argv]
+    if rewards and not any("{rewards}" in a for a in argv):
+        raise ValueError("this training does not use reward weights")
+    argv = [a.replace("{rewards}", reward_args(rewards)) for a in argv]
     if argv[0] != "python" or len(argv) < 2:
         raise ValueError("train.argv must be ['python', '<script inside cwd>', ...]")
     script = (cwd / argv[1]).resolve()
@@ -136,20 +159,20 @@ def status(experiment_id: Optional[str] = None) -> dict:
 
 
 def start(experiment_id: str, spec: dict, python: Optional[str] = None, base: Optional[str] = None,
-          family: Optional[str] = None) -> dict:
+          family: Optional[str] = None, rewards: Optional[dict] = None) -> dict:
     """Launch the experiment's training on the policy ``base``, in the background; one at a time
     per experiment."""
     cur = status(experiment_id)
     if cur.get("running"):
         raise ValueError(f"'{experiment_id}' is already training (pid {cur['pid']})")
-    argv, cwd, log = resolve_command(spec, python, base, family)
+    argv, cwd, log = resolve_command(spec, python, base, family, rewards)
     log.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "SIMULATOR": "mjlab", "PYTHONPATH": "", "LEGGED_GYM_ROOT_DIR": str(cwd)}
     with open(log, "ab") as fh:
         proc = subprocess.Popen(["nice", "-n", "10", *argv], cwd=cwd, env=env, stdout=fh,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     entry = {"pid": proc.pid, "started": time.time(), "log": str(log), "argv": argv,
-             "note": spec.get("note", ""), "base": base}
+             "note": spec.get("note", ""), "base": base, "rewards": rewards or {}}
     state = _load()
     state[experiment_id] = entry
     _save(state)
