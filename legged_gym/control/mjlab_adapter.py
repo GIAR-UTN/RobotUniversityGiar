@@ -176,6 +176,58 @@ class MjlabAdapter:
         MjlabVelocityAdapter pins its manual command in it."""
         self._reward_tick()
 
+    # ---- random orders: what a walking lesson feeds the robot, played live ----
+    _orders: dict | None = None
+
+    def set_random_orders(self, cfg=None, stage: str = "", push=None) -> None:
+        """Play the orders a training draws, one after another: ``cfg`` is that training's command
+        config (its ranges, shares and lengths), ``push`` its push event or None. The controls
+        move by themselves; a person taking them ends it (ControlService). cfg None = stop."""
+        if cfg is None:
+            if self._orders is not None:
+                self._orders = None
+                self._release_controls()
+            return
+        self._orders = {"cfg": cfg, "stage": stage, "push": push, "n": 0, "t": 0.0, "len": 0.0,
+                        "pushes": 0, "next_push": random.uniform(*push.interval_range_s) if push else None,
+                        "push_xy": None, "push_t": None}
+
+    def _orders_tick(self) -> None:
+        o = self._orders
+        if o is None:
+            return
+        dt = float(self.env.step_dt)
+        o["t"] += dt
+        if o["n"] == 0 or o["t"] >= o["len"]:
+            o.update(n=o["n"] + 1, t=0.0, len=random.uniform(*o["cfg"].resampling_time_range))
+            self._draw_order(o["cfg"])
+        if o["push"] is None:
+            return
+        o["next_push"] -= dt
+        if o["push_t"] is not None:
+            o["push_t"] += dt
+        if o["next_push"] <= 0.0:
+            robot = self.env.scene[self._robot_name]
+            from mjlab.utils.lab_api.math import quat_apply_inverse, yaw_quat
+            # read from qvel: the derived root velocity only changes at the next forward
+            adr = robot.data.indexing.free_joint_v_adr[:3]
+            before = robot.data.data.qvel[0, adr].clone()
+            # ramp_steps grows the pushes along a run; the live robot gets them at full strength
+            params = {**o["push"].params, **({"ramp_steps": 0} if "ramp_steps" in o["push"].params else {})}
+            o["push"].func(self.env, torch.arange(self.num_envs, device=self.env.device), **params)
+            dv = quat_apply_inverse(yaw_quat(robot.data.root_link_quat_w[:1]),
+                                    (robot.data.data.qvel[0, adr] - before).unsqueeze(0))[0]
+            o.update(pushes=o["pushes"] + 1, next_push=random.uniform(*o["push"].interval_range_s), push_t=0.0,
+                     push_xy=[round(float(dv[0]), 2), round(float(dv[1]), 2)])
+
+    def _orders_status(self) -> dict | None:
+        o = self._orders
+        if o is None:
+            return None
+        return {"stage": o["stage"], "n": o["n"], "elapsed_s": round(o["t"], 1), "order_s": round(o["len"], 1),
+                "pushes": o["pushes"], "push_xy": o["push_xy"],
+                "push_s": None if o["push_t"] is None else round(o["push_t"], 1)}
+
     LIVE_BIN_STEPS = 5
     """Live rewards: one bin = the mean of this many control steps (0.1 s at 50 Hz)."""
     LIVE_BINS_KEPT = 20
@@ -362,8 +414,44 @@ class MjlabVelocityAdapter(MjlabAdapter):
         return state
 
     def before_step(self) -> None:
+        self._orders_tick()
         self._pin_command()
         self._reward_tick()
+
+    # ---- random orders (MjlabAdapter.set_random_orders) ----
+
+    def _draw_order(self, cfg) -> None:
+        """One order, drawn by the trainer's own sampler, with that training's config."""
+        term, mine = self._term(), self._term().cfg
+        term.cfg = cfg
+        try:
+            term._resample_command(torch.arange(self.num_envs, device=self.env.device))
+        finally:
+            term.cfg = mine
+        still = bool(term.is_standing_env[0])
+        self._manual_command = self._clamp_command(*([0.0] * 3 if still else term.vel_command_b[0].tolist()))
+        if self._manual_height is not None:
+            self._manual_height = self._clamp_height(float(term.height_command[0]))
+        if self._manual_grip is not None:
+            self._manual_grip = [float(g) for g in term.grip_command[0]]
+
+    def _release_controls(self) -> None:
+        self._manual_command = (0.0, 0.0, 0.0)
+        if self._manual_height is not None:
+            self._manual_height = float(self._term().cfg.default_height)
+        if self._manual_grip is not None:
+            self._manual_grip = [0.0, 0.0]
+        self._pin_command()
+
+    @property
+    def controls(self) -> dict:
+        """The two sticks as they are held now ([ahead, left], -1..1 each), for the web's drawing."""
+        r, (vx, vy, yaw) = self._term().cfg.ranges, self._manual_command
+        part = lambda v, lim: round(v / max(abs(lim[0] if v < 0 else lim[1]), 1e-6), 3)  # noqa: E731
+        return {"sticks": [[part(vx, r.lin_vel_x), part(vy, r.lin_vel_y)], [0.0, part(yaw, r.ang_vel_z)]],
+                "labels": ["walk", "turn"],
+                "values": [f"{vx:+.2f} m/s ahead, {vy:+.2f} m/s left", f"{yaw:+.2f} rad/s"],
+                "height": self._manual_height, "grip": self.grip, "orders": self._orders_status()}
 
     def send_action(self, action: torch.Tensor):
         self._pin_command()
@@ -904,7 +992,39 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         self._pin_command()
         return state
 
+    def _draw_order(self, cfg) -> None:
+        """One order of a walking stage, placed with the sticks: none, the same place for both
+        hands, or (walk_two) a place of its own for one or each."""
+        if random.random() < cfg.rel_stand:
+            self._sticks = ((0.0, 0.0), (0.0, 0.0))
+        else:
+            def stick(a):
+                d = 1.0 if random.random() < cfg.rel_edge else random.uniform(0.2, 1.0)
+                return (d * math.cos(a), d * math.sin(a))
+            a = random.uniform(-math.pi, math.pi)
+            left = right = stick(a)
+            if cfg.walk_two:
+                u = random.random()
+                if u < cfg.rel_one_hand:
+                    left, right = random.choice(((left, (0.0, 0.0)), ((0.0, 0.0), right)))
+                elif u < cfg.rel_one_hand + cfg.rel_different:
+                    right = stick(a + random.uniform(-math.pi / 2, math.pi / 2))
+            self._sticks = (left, right)
+        self._mode, self._stick_zone, self._order = "sticks", "far", None
+
+    def _release_controls(self) -> None:
+        self._stick, self._sticks, self._mode = (0.0, 0.0), ((0.0, 0.0), (0.0, 0.0)), "sticks"
+        self._pin_command()
+
+    @property
+    def controls(self) -> dict:
+        """The two sticks as they are held now ([ahead, left], -1..1 each), for the web's drawing."""
+        s = self._sticks if self._mode == "sticks" else (self._stick, self._stick) if self._mode == "stick" else ((0, 0), (0, 0))
+        return {"sticks": [[round(float(v), 3) for v in h] for h in s], "labels": ["left hand", "right hand"],
+                "values": ["released" if not any(h) else "" for h in s], "orders": self._orders_status()}
+
     def before_step(self) -> None:
+        self._orders_tick()
         self._pin_command()
         self._random_tick()
         self._reward_tick()

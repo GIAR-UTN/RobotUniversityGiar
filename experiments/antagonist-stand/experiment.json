@@ -18,5 +18,61 @@
  ],
  "status": "Done: stand_v5 is the base the walking stages grew from.",
  "runs": [],
- "created": "2026-12-12"
+ "created": "2026-12-12",
+ "orchestration": "control",
+ "watch": {
+  "note": "Both sticks released and pushes from every side, as in the training: it has to stay standing.",
+  "start": [
+   {
+    "method": "set_random_orders",
+    "params": {
+     "on": true,
+     "stage": "stand",
+     "pushes": true
+    }
+   }
+  ],
+  "stop": [
+   {
+    "method": "set_random_orders",
+    "params": {
+     "on": false
+    }
+   }
+  ]
+ },
+ "train": {
+  "cwd": ".",
+  "argv": [
+   "python",
+   "legged_gym/scripts/lesson_train.py",
+   "--trainer",
+   "../RobotUniversityGiar-antagonist",
+   "--task",
+   "Rugiar-G1Edu-Antagonist",
+   "--stage",
+   "stand",
+   "--lesson",
+   "stand",
+   "--prefix",
+   "g1edu_antagonist",
+   "--base",
+   "{base}",
+   "--iterations",
+   "200",
+   "--entropy_coef",
+   "0",
+   "--critic_warmup",
+   "60",
+   "--learning_rate",
+   "2e-5",
+   "--anchor_coef",
+   "0.0005",
+   "{rewards}"
+  ],
+  "log": "logs/lessons/stand.log",
+  "note": "PPO on standing with pushes, 200 it.",
+  "each": "One 200-iteration run on 512 robots. The result goes into the tree as a child of the selected policy, without an exam: compare the two before trusting it. If it ends falling much more than it began, it is not installed.",
+  "duration": "about 20 min on this Mac"
+ }
 }

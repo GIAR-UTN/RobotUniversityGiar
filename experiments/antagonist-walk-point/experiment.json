@@ -46,5 +46,39 @@
     }
    }
   ]
+ },
+ "train": {
+  "cwd": ".",
+  "argv": [
+   "python",
+   "legged_gym/scripts/lesson_train.py",
+   "--trainer",
+   "../RobotUniversityGiar-antagonist",
+   "--task",
+   "Rugiar-G1Edu-Antagonist",
+   "--stage",
+   "walk_point",
+   "--lesson",
+   "walk_point",
+   "--prefix",
+   "g1edu_antagonist",
+   "--base",
+   "{base}",
+   "--iterations",
+   "200",
+   "--entropy_coef",
+   "0",
+   "--critic_warmup",
+   "60",
+   "--learning_rate",
+   "2e-5",
+   "--anchor_coef",
+   "0.0005",
+   "{rewards}"
+  ],
+  "log": "logs/lessons/walk_point.log",
+  "note": "PPO on walking to a point and reaching it, 200 it.",
+  "each": "One 200-iteration run on 512 robots. The result goes into the tree as a child of the selected policy, without an exam: compare the two before trusting it. If it ends falling much more than it began, it is not installed.",
+  "duration": "about 20 min on this Mac"
  }
 }

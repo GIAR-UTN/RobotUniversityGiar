@@ -590,6 +590,23 @@
   .lab-fold{float:right; margin-left:.8rem;}
   #lab-sec-net.small .lab-toolbar, #lab-sec-net.small .lab-caption, #lab-sec-net.small h3 .lab-muted{display:none;}
   .lab-h2{font-size:1.05rem; margin:1.6rem 0 .6rem;}
+  .lab-rew-table tr[data-t]{cursor:pointer;}
+  .lab-rew-table tr[data-t]:hover td{background:color-mix(in srgb, var(--ink) 6%, transparent);}
+  .lab-rew-table .pick{all:unset; cursor:pointer; display:inline-flex; align-items:center; gap:.45rem; user-select:none; white-space:nowrap;}
+  .lab-rew-table .pick:focus-visible{outline:2px solid var(--accent); outline-offset:2px;}
+  .lab-rew-table .pick .lab-swatch{width:14px; height:14px; border:2px solid var(--c); background:var(--c); box-sizing:border-box;}
+  .lab-rew-table tr.hid .pick .lab-swatch{background:transparent;}
+  .lab-rew-table tr.hid .pick{color:var(--muted);}
+  .lab-chart-tip{position:fixed; z-index:60; pointer-events:none; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:.35rem .5rem; font-size:.78rem; line-height:1.45; font-variant-numeric:tabular-nums; box-shadow:0 4px 14px #0006;}
+  .lab-chart-tip div{display:flex; align-items:center; gap:.4rem;}
+  .lab-chart-tip b{margin-left:auto; padding-left:1rem;}
+  .lab-ctl{display:grid; grid-template-columns:minmax(240px,1fr) minmax(240px,1fr); gap:1.2rem; align-items:start;}
+  @media (max-width:640px){.lab-ctl{grid-template-columns:1fr;}}
+  #lab-ctl-pad{width:100%; max-width:420px;}
+  .lab-ctl-now{font-size:1.15rem; font-weight:700; min-height:3rem;}
+  .lab-ctl-bar{height:6px; border-radius:3px; background:var(--bg); border:1px solid var(--line); overflow:hidden; margin:.4rem 0;}
+  .lab-ctl-bar i{display:block; height:100%; width:0; background:var(--accent);}
+  #lab-ctl-order{min-height:2.6em;}
   .lab-rew-table .grp td{font-weight:700; border-top:none; padding-top:.8rem;}
   .lab-rew-table tr.off td:not(:first-child){opacity:.45;}
   .lab-rew-table tr.changed input[type=number]{border-color:var(--accent); font-weight:700;}
@@ -635,7 +652,6 @@
   .lab-cursor-grip{position:absolute; top:-6px; left:-7px; width:12px; height:12px; border-radius:3px; background:var(--accent);}
   .lab-cursor::after{content:''; position:absolute; top:0; bottom:0; left:-6px; width:12px;}
   .lab-select{position:absolute; top:0; bottom:26px; background:rgba(79,209,193,.15); border:1px dashed var(--accent2); pointer-events:none;}
-  .lab-legend{min-height:58px; display:flex; flex-wrap:wrap; align-content:flex-start; gap:.15rem .5rem; margin-top:.3rem; }
   .lab-legend-row{display:flex; flex-wrap:wrap; gap:.2rem .6rem; margin:.3rem 0;}
   .lab-chip{display:inline-flex; align-items:center; gap:.3rem; font-size:.8rem; white-space:nowrap;}
   .lab-swatch{display:inline-block; width:10px; height:10px; border-radius:2px;}
@@ -1943,7 +1959,7 @@
   <!-- Live with live (José, 2026-12-15): the charts of now sit right under the network of now. -->
   <section class="lab-sec" id="lab-sec-strip">
     <button type="button" id="lab-layers" class="lab-btn lab-fold" aria-controls="lab-strip-charts" title="One line per neuron, every layer, on the same time axis as the rewards"></button>
-    <h3>Rewards now <span class="lab-muted">— every term of the robot above, live</span></h3>
+    <h3>Rewards now <span class="lab-muted">— the robot above, live; which ones are drawn is chosen in the list below</span></h3>
     <div class="lab-toolbar">
       <button type="button" id="lab-live" class="lab-btn">❚❚ Pause charts</button>
       <span class="lab-seg" title="Per instance: time starts at 0 with each order, trial or episode (what one training env lives through) and the charts clear when the next one begins. Rolling: the last seconds.">
@@ -1962,7 +1978,6 @@
     <div id="lab-cursor-read" class="lab-readout"></div>
     <div id="lab-pulse-head" class="lab-pulse-head"></div>
     <div id="lab-strip-charts" class="lab-strip"></div>
-    <div id="lab-rew-legend" class="lab-legend"></div>
   </section>
 
   <section class="lab-sec" id="lab-sec-rewtrain">
@@ -1973,7 +1988,14 @@
 
   <!-- What the next training pays and charges for: chosen and weighted here, sent with TRAIN. -->
   <section class="lab-sec" id="lab-sec-rew">
-    <h3>Rewards for the training <span class="lab-muted">— which ones count and how much; TRAIN starts with these</span></h3>
+    <h3>Rewards for the training <span class="lab-muted">— the list: what the two charts draw, and what TRAIN starts with</span></h3>
+    <div class="lab-toolbar">
+      <span class="lab-seg">in the charts
+        <button type="button" id="lab-rew-all" class="lab-btn-small">all</button>
+        <button type="button" id="lab-rew-none" class="lab-btn-small">none</button>
+      </span>
+      <span class="lab-muted">click a reward: show or hide it · double click: only that one</span>
+    </div>
     <div class="lab-toolbar">
       <span id="lab-rew-note" class="lab-muted"></span>
       <button type="button" id="lab-rew-reset" class="lab-btn-small" hidden>Back to the stage's weights</button>
@@ -2004,6 +2026,22 @@
       <div id="lab-tr-summary" class="lab-muted"></div>
       <ul id="lab-tr-rules" class="lab-rules"></ul>
       <div id="lab-tr-status" class="lab-tr-status"></div>
+    </div>
+  </section>
+
+  <!-- A lesson driven by controls: the sticks as they are held, moved by the training's own
+       random orders (WATCH) or by a person, and what the trainer draws, in words. -->
+  <section class="lab-sec" id="lab-sec-ctl" hidden>
+    <h3>The control <span class="lab-muted" id="lab-ctl-sub"></span></h3>
+    <div class="lab-ctl">
+      <svg id="lab-ctl-pad" viewBox="0 0 340 170" role="img" aria-label="The two sticks as they are held now"></svg>
+      <div>
+        <div id="lab-ctl-now" class="lab-ctl-now"></div>
+        <div class="lab-ctl-bar" title="This order's time"><i id="lab-ctl-fill"></i></div>
+        <div id="lab-ctl-order" class="lab-muted"></div>
+        <h4>What this training asks</h4>
+        <ul id="lab-ctl-rules" class="lab-rules"></ul>
+      </div>
     </div>
   </section>
 

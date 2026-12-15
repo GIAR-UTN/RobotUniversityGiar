@@ -137,7 +137,8 @@ def resolve_command(spec: dict, python: Optional[str] = None, base: Optional[str
         argv = [a.replace("{base}", folder).replace("{base_name}", str(base)) for a in argv]
     if rewards and not any("{rewards}" in a for a in argv):
         raise ValueError("this training does not use reward weights")
-    argv = [a.replace("{rewards}", reward_args(rewards)) for a in argv]
+    text = reward_args(rewards)  # on its own it becomes arguments; inside a longer one it stays text
+    argv = [x for a in argv for x in (text.split() if a == "{rewards}" else [a.replace("{rewards}", text)])]
     if argv[0] != "python" or len(argv) < 2:
         raise ValueError("train.argv must be ['python', '<script inside cwd>', ...]")
     script = (cwd / argv[1]).resolve()

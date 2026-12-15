@@ -7,7 +7,7 @@
 // The panel's rules (José, 2026-12-12):
 //   1. charts never move: fixed places, fixed heights;
 //   2. clear scales: units, ticks, colour legends with numbers;
-//   3. same start: the live and the training chart share the left margin, colours and chooser;
+//   3. same start: the live and the training chart share the left margin and colours, and the one list of rewards chooses for both;
 //   4. zoom by dragging across a chart, "Reset" goes back to live;
 //   5. nothing changes by itself in front of the reader.
 // Talks to ControlService only through call() (app.js).
@@ -22,7 +22,7 @@
   const L = {
     open: false, name: null, info: null, weights: null, frames: [], since: 0, dt: 0.02,
     live: true, span: 20, t0: null, t1: null, cursorT: null, pollTimer: null, polling: false,
-    hiddenTerms: new Set(['__none__']), termColors: {},
+    hiddenTerms: new Set(), termColors: {},
     rowScale: {}, check: null, topK: 40, anim: null, netDirty: true, lastNetKey: '',
     netEdges: [], strip: null, drag: null, perf: {},
     trainings: null, trId: null, pupH: 300, focus: null, runs: null, order: 'body', orderUser: false,
@@ -150,6 +150,7 @@
     renderBrain(st);
     renderRunNow(st);
     syncScene(st);
+    renderControl(st);
     const name = st.active;
     if (!name || name === 'damping' || (name === L.name && !force)) return;
     L.name = name;
@@ -291,6 +292,15 @@
       cv.dataset.chart = c.id;
       c.canvas = cv;
       wrap.appendChild(cv);
+      if (c.id === 'rew') {
+        cv.addEventListener('mousemove', (e) => {
+          const [a, b] = stripWindow(), x = e.clientX - cv.getBoundingClientRect().left;
+          const f = x < ML || x > cv.clientWidth - MR ? null : frameAt(a + (x - ML) / (cv.clientWidth - MR - ML) * (b - a));
+          const all = f && f.rew ? { ...f.rew, total: Object.values(f.rew).reduce((s, v) => s + v, 0) } : null;
+          chartTip(e, f ? `${fmt(f.t - (L.origin || 0), 2)} s` : '', all && Object.entries(all).filter(([t]) => !L.hiddenTerms.has(t)));
+        });
+        cv.addEventListener('mouseleave', () => chartTip());
+      }
     }
     const cursor = el('div', 'lab-cursor');
     cursor.hidden = true;
@@ -557,33 +567,51 @@
     for (const t of shown) line((f) => f.rew[t] || 0, termColor(t), 1.2);
     if (!L.hiddenTerms.has('total')) line((f) => Object.values(f.rew || {}).reduce((s, v) => s + v, 0), css('--ink'), 2.2);
     drawYTicks(g, ys, 2);
-    renderRewardLegend([...terms].sort());
+    const last = fr[fr.length - 1];
+    if (last) {
+      const val = (t) => (t === 'total' ? Object.values(last.rew || {}).reduce((s, v) => s + v, 0) : last.rew[t] || 0);
+      endLabels(g, [...shown, ...(L.hiddenTerms.has('total') ? [] : ['total'])].map((t) => ({ t, v: val(t) })), ys, xOf(g, a, b, last.t));
+    }
+    noteTerms(terms);
   }
 
-  function renderRewardLegend(terms) {
-    const box = root.querySelector('#lab-rew-legend');
-    terms = [...new Set([...terms, ...trainTerms()])].sort(); // one chooser for both charts
-    const key = terms.join('|') + [...L.hiddenTerms].join('|');
-    if (box.dataset.key === key) return;
-    box.dataset.key = key;
-    box.innerHTML = '';
-    const redraw = () => { drawStrip(); drawRewTrain(); };
-    for (const [word, act] of [['all', () => L.hiddenTerms.clear()], ['none', () => ['total', ...terms].forEach((t) => L.hiddenTerms.add(t))]]) {
-      const b = el('button', 'lab-btn-small', word);
-      b.type = 'button'; b.onclick = () => { act(); redraw(); renderRewardLegend(terms); };
-      box.appendChild(b);
+  // The charts carry their own names: the biggest lines, at their end, in their colour.
+  const lineColor = (t) => (t === 'total' ? css('--ink') : termColor(t));
+  function endLabels(g, lines, ys, x) {
+    const { ctx } = g, H = 12, max = Math.max(1, Math.min(8, Math.floor((g.y1 - g.y0) / H)));
+    const top = lines.sort((p, q) => Math.abs(q.v) - Math.abs(p.v)).slice(0, max).map((l) => ({ ...l, y: ys.y(l.v) })).sort((p, q) => p.y - q.y);
+    let y = g.y0 + 8;
+    for (const l of top) { l.y = Math.max(l.y, y); y = l.y + H; }
+    y = g.y1 - 4;
+    for (const l of [...top].reverse()) { l.y = Math.min(l.y, y); y = l.y - H; }
+    ctx.font = '11px -apple-system, sans-serif';
+    const wide = Math.max(0, ...top.map((l) => ctx.measureText(l.t).width));
+    const left = x + 6 + wide > g.x1;
+    ctx.textAlign = left ? 'right' : 'left'; ctx.lineWidth = 3; ctx.strokeStyle = css('--bg');
+    for (const l of top) {
+      const px = left ? Math.min(x, g.x1) - 6 : x + 6;
+      ctx.strokeText(l.t, px, l.y + 3); ctx.fillStyle = lineColor(l.t); ctx.fillText(l.t, px, l.y + 3);
     }
-    for (const t of ['total', ...terms]) {
-      const lab = el('label', 'lab-chip');
-      const chk = el('input');
-      chk.type = 'checkbox';
-      chk.checked = !L.hiddenTerms.has(t);
-      chk.onchange = () => { if (chk.checked) L.hiddenTerms.delete(t); else L.hiddenTerms.add(t); redraw(); };
-      const sw = el('span', 'lab-swatch');
-      sw.style.background = t === 'total' ? css('--ink') : termColor(t);
-      lab.append(chk, sw, document.createTextNode(t));
-      box.appendChild(lab);
+    ctx.textAlign = 'start'; ctx.lineWidth = 1;
+  }
+
+  // What the pointer is on: the drawn rewards there, the biggest first.
+  document.addEventListener('scroll', () => chartTip(), true);
+  function chartTip(e, head, vals) {
+    if (!L.chartTip && !vals) return;
+    const tip = L.chartTip || (L.chartTip = document.body.appendChild(el('div', 'lab-chart-tip')));
+    tip.hidden = !vals || !vals.length;
+    if (tip.hidden) return;
+    tip.innerHTML = '';
+    tip.appendChild(el('div', 'lab-muted', head));
+    const top = vals.sort((p, q) => Math.abs(q[1]) - Math.abs(p[1]));
+    for (const [t, v] of top.slice(0, 12)) {
+      const d = el('div'), sw = el('span', 'lab-swatch'); sw.style.background = lineColor(t);
+      d.append(sw, document.createTextNode(t), el('b', null, fmt(v, 3))); tip.appendChild(d);
     }
+    if (top.length > 12) tip.appendChild(el('div', 'lab-muted', `and ${top.length - 12} smaller`));
+    tip.style.left = `${Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${Math.max(8, Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8))}px`;
   }
 
   function divergingRGB(v) { // v in [-1, 1]: teal (neg) — ink-black — orange (pos)
@@ -1450,11 +1478,12 @@
   // What the reader changes stays with the chapter (this browser) and goes with TRAIN.
   function loadRewardTerms() {
     const t = curTraining();
+    L.allTerms = new Set(trainTerms());
     if (!t) { L.rewardTerms = []; L.rewFor = null; renderRewardTable(); return; }
     call('training_rewards', { experiment_id: t.id }).then((r) => {
       if ((curTraining() || {}).id !== t.id) return;
       L.rewardTerms = r.terms || []; L.rewFor = r;
-      renderRewardTable(); renderTrain();
+      renderRewardTable(); renderTrain(); renderControl(curStatus());
     }).catch((e) => { L.rewardTerms = []; L.rewFor = null; renderRewardTable(e.message); });
   }
   const rewStore = () => { try { return JSON.parse(lsGet(LS_REWARDS)) || {}; } catch (e) { return {}; } };
@@ -1471,62 +1500,162 @@
     lsSet(LS_REWARDS, JSON.stringify(all));
     renderRewardTable(); renderTrain();
   }
+  // Every reward there is, in one list: the stage's, and any other the two charts draw (the robot
+  // may be running another stage, and the selected policy may come from one).
+  function noteTerms(terms) {
+    const known = L.allTerms = L.allTerms || new Set();
+    const n = known.size;
+    for (const t of terms) known.add(t);
+    if (known.size !== n) renderRewardTable();
+  }
+  function showTerms(act) {
+    act();
+    root.querySelectorAll('#lab-rew-table tr[data-t]').forEach((tr) => {
+      const hid = L.hiddenTerms.has(tr.dataset.t);
+      tr.classList.toggle('hid', hid);
+      tr.querySelector('.pick').setAttribute('aria-pressed', String(!hid));
+    });
+    drawStrip(); drawRewTrain();
+  }
+  const listed = () => [...root.querySelectorAll('#lab-rew-table tr[data-t]')].map((tr) => tr.dataset.t);
+  const toggleTerm = (t) => showTerms(() => { if (!L.hiddenTerms.delete(t)) L.hiddenTerms.add(t); });
+  const onlyTerm = (t) => showTerms(() => { L.hiddenTerms = new Set(listed().filter((x) => x !== t)); });
+  root.querySelector('#lab-rew-all').onclick = () => showTerms(() => L.hiddenTerms.clear());
+  root.querySelector('#lab-rew-none').onclick = () => showTerms(() => { L.hiddenTerms = new Set(listed()); });
+
   function renderRewardTable(err) {
     const box = root.querySelector('#lab-rew-table'), reset = root.querySelector('#lab-rew-reset'), say = root.querySelector('#lab-rew-note');
-    const t = curTraining(), r = L.rewFor, terms = L.rewardTerms || [], mine = changedRewards(), n = Object.keys(mine).length;
-    root.querySelector('#lab-sec-rew').hidden = !t;
+    const r = L.rewFor, terms = L.rewardTerms || [], mine = changedRewards(), n = Object.keys(mine).length;
+    if (box.contains(document.activeElement) && document.activeElement.type === 'number' && !err && L.rewDrawn === r) { L.rewStale = true; return; } // not under the fingers
+    L.rewDrawn = r; L.rewStale = false;
     box.innerHTML = '';
     reset.hidden = !n;
     say.textContent = err ? `rewards not loaded: ${err}` : !r ? '' : r.editable
-      ? (n ? `${n} changed. The robot above still runs with the stage's weights.` : "The stage's own weights.")
-      : r.recipe ? "This training copies the tutor: it does not train on rewards. For reference, the stage's weights."
-        : "This training has no TRAIN in the web yet. For reference, the stage's weights.";
-    if (!terms.length) return;
+      ? (n ? `${n} changed for the next TRAIN. The robot above still runs with the stage's weights.` : "Weights for the next TRAIN: the stage's own. Change any of them here.")
+      : r.recipe ? "This training copies the tutor, it does not train on rewards: the weights are the stage's, for reference."
+        : "This training has no TRAIN in the web yet: the weights are the stage's, for reference.";
     const tb = el('table'), hd = el('tr');
-    for (const h of ['', 'weight', 'now', 'share now', 'what it is for']) hd.appendChild(el('th', null, h));
+    for (const h of ['in the charts', 'train with it', 'weight', 'now', 'share now', 'what it is for']) hd.appendChild(el('th', null, h));
     tb.appendChild(hd);
-    const group = (title, list) => {
-      if (!list.length) return;
-      const g = el('tr', 'grp'), td = el('td', null, title); td.colSpan = 5; g.appendChild(td); tb.appendChild(g);
-      for (const x of list) tb.appendChild(row(x));
-    };
-    const row = (x) => {
-      const w = x.name in mine ? mine[x.name] : x.weight, tr = el('tr', `${w === 0 ? 'off' : ''}${x.name in mine ? ' changed' : ''}`);
-      const name = el('td'), lab = el('label'), chk = el('input'), sw = el('span', 'lab-swatch');
-      chk.type = 'checkbox'; chk.checked = w !== 0; chk.disabled = !r.editable || x.weight === 0;
-      chk.onchange = () => setReward(x.name, chk.checked ? null : 0);
-      sw.style.background = termColor(x.name);
-      lab.append(chk, ' ', sw, ` ${x.name}`); name.appendChild(lab); tr.appendChild(name);
-      const wt = el('td', 'num'), num = el('input');
-      num.type = 'number'; num.value = w; num.disabled = !r.editable; num.setAttribute('aria-label', `weight of ${x.name}`);
-      num.step = x.weight ? Number((Math.abs(x.weight) / 10).toPrecision(1)) : 0.1;
-      num.title = `The stage's: ${x.weight}`;
-      num.onchange = () => { // a prize stays a prize and a penalty a penalty
-        const v = Math.abs(parseFloat(num.value));
-        setReward(x.name, isFinite(v) ? (x.weight < 0 ? -v || 0 : v) : null);
-      };
-      wt.appendChild(num); tr.appendChild(wt);
-      const now = el('td', 'num', '—'); now.dataset.term = x.name; tr.appendChild(now);
-      const sh = el('td'), bar = el('span', 'lab-rew-share'), fill = el('i');
-      fill.dataset.share = x.name; fill.style.background = termColor(x.name); bar.appendChild(fill); sh.appendChild(bar); tr.appendChild(sh);
-      const params = Object.entries(x.params || {}).map(([k, v]) => `${k}=${v}`).join(', ');
-      const doc = el('td', 'doc', x.doc || '—'); doc.title = `${x.doc || ''}${params ? ` [${params}]` : ''}`; tr.appendChild(doc);
+    const row = (name, x) => {
+      const w = x ? (name in mine ? mine[name] : x.weight) : null;
+      const tr = el('tr', `${w === 0 ? 'off' : ''}${name in mine ? ' changed' : ''}${L.hiddenTerms.has(name) ? ' hid' : ''}`);
+      tr.dataset.t = name;
+      const td = el('td'), b = el('button', 'pick'), sw = el('span', 'lab-swatch');
+      b.type = 'button'; b.setAttribute('aria-pressed', String(!L.hiddenTerms.has(name)));
+      b.style.setProperty('--c', lineColor(name));
+      b.append(sw, document.createTextNode(name)); td.appendChild(b); tr.appendChild(td);
+      tr.onclick = (e) => { if (!e.target.closest('input')) toggleTerm(name); };
+      tr.ondblclick = (e) => { if (!e.target.closest('input')) onlyTerm(name); };
+      const on = el('td'), wt = el('td', 'num');
+      if (x) {
+        const chk = el('input'), num = el('input');
+        chk.type = 'checkbox'; chk.checked = w !== 0; chk.disabled = !r.editable || x.weight === 0;
+        chk.setAttribute('aria-label', `train with ${name}`);
+        chk.onchange = () => setReward(name, chk.checked ? null : 0);
+        on.appendChild(chk);
+        num.type = 'number'; num.value = w; num.disabled = !r.editable; num.setAttribute('aria-label', `weight of ${name}`);
+        num.step = x.weight ? Number((Math.abs(x.weight) / 10).toPrecision(1)) : 0.1;
+        num.title = `The stage's: ${x.weight}`;
+        num.onchange = () => { // a prize stays a prize and a penalty a penalty
+          const v = Math.abs(parseFloat(num.value));
+          num.blur();
+          setReward(name, isFinite(v) ? (x.weight < 0 ? -v || 0 : v) : null);
+        };
+        num.onblur = () => { if (L.rewStale) renderRewardTable(); };
+        wt.appendChild(num);
+      }
+      tr.append(on, wt);
+      const now = el('td', 'num', '—'); now.dataset.term = name; tr.appendChild(now);
+      const sh = el('td');
+      if (name !== 'total') {
+        const bar = el('span', 'lab-rew-share'), fill = el('i');
+        fill.dataset.share = name; fill.style.background = termColor(name); bar.appendChild(fill); sh.appendChild(bar);
+      }
+      tr.appendChild(sh);
+      const params = Object.entries((x && x.params) || {}).map(([k, v]) => `${k}=${v}`).join(', ');
+      const doc = el('td', 'doc', name === 'total' ? 'Everything added up' : x ? x.doc || '—' : 'Not part of this training');
+      if (x) doc.title = `${x.doc || ''}${params ? ` [${params}]` : ''}`;
+      tr.appendChild(doc);
       return tr;
     };
-    const by = (f) => terms.filter(f).sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight));
+    const group = (title, rows) => {
+      if (!rows.length) return;
+      const g = el('tr', 'grp'), td = el('td', null, title); td.colSpan = 6; g.appendChild(td); tb.append(g, ...rows);
+    };
+    const by = (f) => terms.filter(f).sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).map((x) => row(x.name, x));
+    tb.appendChild(row('total', null));
     group('Prizes: what it earns', by((x) => x.weight >= 0));
     group('Penalties: what it pays', by((x) => x.weight < 0));
+    const own = new Set(terms.map((x) => x.name));
+    group('In the charts, not in this training', [...(L.allTerms || [])].filter((t) => !own.has(t)).sort().map((t) => row(t, null)));
     box.appendChild(tb);
     L.rewAvg = {};
   }
   function updateRewardValues() {
     const f = L.frames[L.frames.length - 1];
     if (!f || !f.rew) return;
-    root.querySelectorAll('#lab-rew-table td[data-term]').forEach((td) => { const v = f.rew[td.dataset.term]; td.textContent = v == null ? '—' : fmt(v, 3); });
+    root.querySelectorAll('#lab-rew-table td[data-term]').forEach((td) => { const t = td.dataset.term, v = t === 'total' ? Object.values(f.rew).reduce((s, x) => s + x, 0) : f.rew[t]; td.textContent = v == null ? '—' : fmt(v, 3); });
     const avg = L.rewAvg = L.rewAvg || {};
     let sum = 0;
     for (const k in f.rew) if (k !== 'total') { avg[k] = 0.9 * (avg[k] ?? Math.abs(f.rew[k])) + 0.1 * Math.abs(f.rew[k]); sum += avg[k]; }
     root.querySelectorAll('#lab-rew-table i[data-share]').forEach((i) => { const p = sum ? 100 * (avg[i.dataset.share] || 0) / sum : 0; i.style.width = `${p.toFixed(1)}%`; i.parentNode.title = `${p.toFixed(1)} % of everything earned and paid now`; });
+  }
+
+  // ---------- the control: what a joystick lesson feeds the robot ----------
+  function renderControl(st) {
+    const t = curTraining(), sec = root.querySelector('#lab-sec-ctl'), on = !!t && t.orchestration === 'control';
+    sec.hidden = !on;
+    if (!on) return;
+    const rules = (L.rewFor && L.rewFor.experiment === t.id && L.rewFor.orders) || [], ul = root.querySelector('#lab-ctl-rules');
+    if (ul.dataset.key !== rules.join('|')) { ul.dataset.key = rules.join('|'); ul.replaceChildren(...rules.map((x) => el('li', null, x))); }
+    const c = st && st.controls, alien = !!st && st.current_task !== t.family, o = c && !alien && c.orders;
+    root.querySelector('#lab-ctl-sub').textContent = o ? '— moved by the training\'s random orders' : '— as it is held now';
+    const s = c && !alien ? c.sticks : [[0, 0], [0, 0]], labels = c && !alien ? c.labels : ['', ''];
+    drawPad(s, labels, o);
+    const say = ([x, y]) => {
+      if (Math.hypot(x, y) < 0.05) return 'released';
+      const w = [], big = Math.max(Math.abs(x), Math.abs(y));
+      if (Math.abs(x) > 0.35 * big) w.push(x > 0 ? 'forward' : 'back');
+      if (Math.abs(y) > 0.35 * big) w.push(y > 0 ? 'left' : 'right');
+      return `${w.join(' and ')} ${Math.round(100 * Math.min(1, Math.hypot(x, y)))} %`;
+    };
+    const now = root.querySelector('#lab-ctl-now'), lines = [];
+    if (alien) lines.push(`The robot runs ${familyName(st.current_task)}: this lesson is for ${familyName(t.family)}.`);
+    else if (c) {
+      c.sticks.forEach((v, i) => lines.push(`${labels[i]}: ${say(v)}`));
+      if (c.height != null) lines.push(`height: ${fmt(c.height, 2)} m`);
+      if (c.grip) lines.push(`hands closed: ${c.grip.map((g) => `${Math.round(100 * g)} %`).join(' / ')}`);
+    }
+    now.replaceChildren(...lines.map((x) => el('div', null, x)));
+    root.querySelector('#lab-ctl-fill').style.width = o && o.order_s ? `${Math.min(100, 100 * o.elapsed_s / o.order_s)}%` : '0';
+    root.querySelector('#lab-ctl-order').textContent = o
+      ? `Order ${o.n}: ${fmt(o.elapsed_s, 1)} of ${fmt(o.order_s, 1)} s${o.pushes ? ` · ${o.pushes} push${o.pushes > 1 ? 'es' : ''}, the last ${fmt(Math.hypot(...o.push_xy), 2)} m/s, ${fmt(o.push_s, 1)} s ago` : ''}`
+      : alien ? '' : 'WATCH plays the training\'s random orders here. You can also drive: the keys and the gamepad move these sticks.';
+  }
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function drawPad(sticks, labels, o) {
+    const svg = root.querySelector('#lab-ctl-pad'), R = 42, at = [[95, 82], [245, 82]];
+    const mk = (tag, attrs, text) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; return e; };
+    const ink = css('--ink'), mut = css('--muted'), acc = css('--accent'), out = [];
+    out.push(mk('path', { d: 'M70 14 H270 C318 14 334 60 334 112 C334 150 306 164 284 144 L262 132 H78 L56 144 C34 164 6 150 6 112 C6 60 22 14 70 14 Z', fill: css('--bg'), stroke: css('--line'), 'stroke-width': 2 }));
+    sticks.forEach(([x, y], i) => {
+      const [cx, cy] = at[i], px = cx - y * R * 0.62, py = cy - x * R * 0.62, live = Math.hypot(x, y) >= 0.05;
+      out.push(mk('circle', { cx, cy, r: R, fill: 'none', stroke: mut, 'stroke-width': 1.5 }));
+      for (const [dx, dy, hit] of [[0, -1, x > 0.15], [0, 1, x < -0.15], [-1, 0, y > 0.15], [1, 0, y < -0.15]]) { // an arrow lights up on the side it is pushed to
+        const ax = cx + dx * (R - 7), ay = cy + dy * (R - 7);
+        out.push(mk('path', { d: `M${ax + dx * 5} ${ay + dy * 5} L${ax - dy * 5 - dx * 3} ${ay - dx * 5 - dy * 3} L${ax + dy * 5 - dx * 3} ${ay + dx * 5 - dy * 3} Z`, fill: hit ? acc : mut, opacity: hit ? 1 : 0.35 }));
+      }
+      if (live) out.push(mk('line', { x1: cx, y1: cy, x2: px, y2: py, stroke: acc, 'stroke-width': 5, 'stroke-linecap': 'round' }));
+      out.push(mk('circle', { cx: px, cy: py, r: 15, fill: live ? acc : css('--panel') || css('--bg'), stroke: ink, 'stroke-width': 1.5 }));
+      out.push(mk('text', { x: cx, y: cy + R + 13, 'text-anchor': 'middle', 'font-size': 11, fill: mut }, labels[i]));
+    });
+    if (o && o.push_xy && o.push_s != null && o.push_s < 1) { // a push: where it sends the robot
+      const [vx, vy] = o.push_xy, n = Math.hypot(vx, vy) || 1, dx = -vy / n, dy = -vx / n, cx = 170, cy = 82;
+      out.push(mk('path', { d: `M${cx - dx * 18} ${cy - dy * 18} L${cx + dx * 12} ${cy + dy * 12} M${cx + dx * 18} ${cy + dy * 18} l${-dx * 9 - dy * 6} ${-dy * 9 + dx * 6} M${cx + dx * 18} ${cy + dy * 18} l${-dx * 9 + dy * 6} ${-dy * 9 - dx * 6}`, stroke: '#ff5a5a', 'stroke-width': 4, 'stroke-linecap': 'round', fill: 'none', opacity: 1 - o.push_s }));
+      out.push(mk('text', { x: cx, y: 46, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#ff5a5a' }, 'push'));
+    }
+    svg.replaceChildren(...out);
   }
 
   // ---------- neuron order: by the body, as stored, or by live activity ----------
@@ -1633,7 +1762,7 @@
     call('policy_info', { name }).catch(() => null).then((info) => {
       if (name !== L.name) return;
       L.rewSeries = ((info && info.metrics && info.metrics.series) || []).filter((p) => Object.keys(p).some((k) => k.startsWith('rew_')));
-      drawRewTrain(); renderRewardLegend([]);
+      drawRewTrain(); noteTerms(trainTerms());
     });
   }
 
@@ -1643,6 +1772,7 @@
   function drawRewTrain(at) {
     const cv = root.querySelector('#lab-rewtrain'), sub = root.querySelector('#lab-rt-sub'), read = root.querySelector('#lab-rt-read');
     if (!L.open || !cv.clientWidth) return;
+    read.hidden = (L.rewSeries || []).length >= 2;
     const ser = L.rewSeries || [], g = chartGeom(cv), { ctx } = g;
     ctx.clearRect(0, 0, g.w, g.h);
     sub.textContent = ser.length ? `— how each term evolved in the run that made ${Lineage.title(L.name)}, average of all its robots` : '';
@@ -1671,13 +1801,14 @@
     ctx.textAlign = 'start';
     const p = at == null ? ser[ser.length - 1] : ser.reduce((b, q) => (Math.abs(X(q.iteration) - at) < Math.abs(X(b.iteration) - at) ? q : b));
     if (at != null) { ctx.strokeStyle = css('--accent2'); ctx.beginPath(); ctx.moveTo(X(p.iteration), ga.y0); ctx.lineTo(X(p.iteration), ga.y1); ctx.stroke(); }
-    const top = lines.map((l) => [l.t, l.get(p)]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 7);
-    read.textContent = `Iteration ${p.iteration}${at == null ? ' (last)' : ''}: ${top.map(([t, v]) => `${t} ${fmt(v, 2)}`).join(' · ')}${lines.length > 7 ? ' …' : ''}`;
+    else endLabels(ga, lines.map((l) => ({ t: l.t, v: l.get(p) })), ys, ga.x1);
+    read.textContent = '';
+    return [p.iteration, lines.map((l) => [l.t, l.get(p)])];
   }
   {
     const cv = root.querySelector('#lab-rewtrain');
-    cv.addEventListener('mousemove', (e) => drawRewTrain(e.clientX - cv.getBoundingClientRect().left));
-    cv.addEventListener('mouseleave', () => drawRewTrain());
+    cv.addEventListener('mousemove', (e) => { const at = drawRewTrain(e.clientX - cv.getBoundingClientRect().left); chartTip(e, at ? `iteration ${at[0]}` : '', at && at[1]); });
+    cv.addEventListener('mouseleave', () => { drawRewTrain(); chartTip(); });
   }
 
   // ---------- wiring ----------

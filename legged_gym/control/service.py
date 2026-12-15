@@ -384,6 +384,8 @@ class ControlService:
             # Antagonist walk family: the point/magnitude the policy is asked
             # and the commanded vs actual velocity (see MjlabWalkTargetAdapter).
             s["walk_target"] = self.adapter.walk_target
+        if hasattr(self.adapter, "controls"):
+            s["controls"] = self.adapter.controls  # the sticks as held now, and the random orders moving them
         if hasattr(self.adapter, "random_events"):
             s["random_events"] = self.adapter.random_events
         if hasattr(self.adapter, "episode_timeout_s"):
@@ -1006,6 +1008,7 @@ class ControlService:
         fn = getattr(self.adapter, "set_sticks", None)
         if fn is None:
             raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
+        self._hand_on_controls(*left, *right)
         fn(left, right)
         return {"ok": True}
 
@@ -1027,9 +1030,47 @@ class ControlService:
         if fn is None:
             raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
         fn(bool(on), z_max, bool(near_hands), z_min, bool(reach_only), bool(far_only))
-        if not on and self._scene is not None and self._scene.get("kind") != "investigation":
-            self._scene = None  # its stimulus was taken away: nothing plays any more
+        if not on:
+            self._end_training_scene()
+        elif hasattr(self.adapter, "set_random_orders"):
+            self.adapter.set_random_orders(None)
         return {"ok": True}
+
+    def set_random_orders(self, on: bool, stage: Optional[str] = None, pushes: bool = False) -> dict:
+        """Walking lessons: the orders a training draws, played on the live robot one after the
+        other (its ranges, its shares, its lengths), so the controls move by themselves. ``stage``:
+        whose orders (default: the active policy's); ``pushes``: with its random pushes too.
+        Status: controls.orders. Touching the controls ends it."""
+        fn = getattr(self.adapter, "set_random_orders", None)
+        if fn is None or not hasattr(self.adapter, "controls"):
+            raise NotImplementedError(f"{type(self.adapter).__name__} has no controls to move")
+        if not on:
+            fn(None)
+            self._end_training_scene()
+            return {"ok": True}
+        stage = (self.supervisor.active.stage or "") if stage is None else stage
+        cfg = self._stage_cfg(self.task_name, stage)
+        if hasattr(self.adapter, "set_random_points"):
+            self.adapter.set_random_points(False)
+        fn(next(iter(cfg.commands.values())), stage, cfg.events.get("push_robot") if pushes else None)
+        return {"ok": True}
+
+    def _end_training_scene(self) -> None:
+        if self._scene is not None and self._scene.get("kind") != "investigation":
+            self._scene = None  # its stimulus was taken away: nothing plays any more
+
+    def _hand_on_controls(self, *values) -> None:
+        """A person moved a control: the random orders let go of it."""
+        if any(values) and ((getattr(self.adapter, "controls", None) or {}).get("orders")):
+            self.adapter.set_random_orders(None)
+            self._end_training_scene()
+
+    def _stage_cfg(self, task: str, stage: str):
+        cache = self.__dict__.setdefault("_stage_cfgs", {})
+        if (task, stage) not in cache:
+            from mjlab_tasks import stage_env_cfg
+            cache[(task, stage)] = stage_env_cfg(task, stage)
+        return cache[(task, stage)]
 
     def set_tutor_view(self, on: bool, period_s: float = 1.5, hold_s: float = 1.0) -> dict:
         """Antagonist family: the expert tutor (point_correct.py) on the live robot, as it trains: at the
@@ -1093,6 +1134,7 @@ class ControlService:
             )
         if grip is not None and getattr(self.adapter, "grip", None) is None:
             raise NotImplementedError(f"{type(self.adapter).__name__} does not support a grip command")
+        self._hand_on_controls(vx, vy, yaw)
         extra = {"grip": grip} if grip is not None else {}
         if supports_height:
             set_command_fn(vx, vy, yaw, height=height, **extra)
@@ -1176,6 +1218,7 @@ class ControlService:
     SCENE_METHODS = frozenset({
         "set_random_points", "set_order_fit", "set_hand_point", "set_point_height", "set_sticks",
         "set_stick_zone", "set_command", "set_random_events", "set_episode_timeout", "set_tutor_view",
+        "set_random_orders",
     })
     """What an experiment's watch steps may call: stimulus setters only, never a switch or a stop."""
 
@@ -1236,22 +1279,26 @@ class ControlService:
                 self._run_scene_steps(steps)
         if hasattr(self.adapter, "set_random_points"):
             self.adapter.set_random_points(False)
+        if hasattr(self.adapter, "set_random_orders"):
+            self.adapter.set_random_orders(None)
         return {"ok": True, "scene": None}
 
     # ---- a training's background run (TRAIN) and the policy catalogue (local / published) ----
 
     def training_rewards(self, experiment_id: str) -> dict:
         """What a training pays and charges for: the reward terms and weights of the stage it
-        trains (not of the one the robot is in now), and whether its recipe takes other weights."""
+        trains (not of the one the robot is in now), and whether its recipe takes other weights.
+        "orders": what it asks of the robot, in lines (training_orders)."""
         from legged_gym.control.neuro_lab import NeuroLab
         exp = self._experiment(experiment_id)
         cache = self.__dict__.setdefault("_training_rewards", {})
         family, stage = exp.get("family"), (exp.get("stages") or [""])[0]
         if (family, stage) not in cache:
-            from mjlab_tasks import stage_env_cfg
-            cache[(family, stage)] = NeuroLab.describe_rewards(stage_env_cfg(family, stage).rewards.items())
-        recipe = exp.get("train") or {}
-        return {"experiment": experiment_id, "stage": stage, "terms": cache[(family, stage)], "recipe": bool(recipe),
+            from legged_gym.control.training_orders import describe
+            cfg = self._stage_cfg(family, stage)
+            cache[(family, stage)] = (NeuroLab.describe_rewards(cfg.rewards.items()), describe(cfg))
+        recipe, (terms, orders) = exp.get("train") or {}, cache[(family, stage)]
+        return {"experiment": experiment_id, "stage": stage, "terms": terms, "orders": orders, "recipe": bool(recipe),
                 "editable": any("{rewards}" in str(a) for a in recipe.get("argv") or [])}
 
     def start_experiment_training(self, experiment_id: str, base: Optional[str] = None,
