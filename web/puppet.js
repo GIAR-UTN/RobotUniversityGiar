@@ -11,7 +11,7 @@ window.Puppet = (() => {
   const PARTS = ['command', 'imu', 'left_hand', 'left_arm', 'left_leg', 'trunk', 'right_leg', 'right_arm', 'right_hand', 'other'];
   const COLORS = { command: '#cfd8e3', imu: '#efe28a', left_hand: '#4f9dff', left_arm: '#4fd1c1', left_leg: '#7fcf4a', trunk: '#e8b03a',
     right_leg: '#c77dff', right_arm: '#ff5d8f', right_hand: '#ff7a3d', other: '#8e9aa6' };
-  const TRACK = 2.7, LABEL = 84, CORNER = 5;
+  const TOUCH = '#ffee33', TRACK = 2.7, LABEL = 100, LEAD = 14, GAP = 11, CORNER = 5;
   const FINGER = { thumb: 0.67, index: 0.745, middle: 0.81, ring: 0.875, pinky: 0.935, little: 0.935 };
   const clean = (s) => String(s).replace(/ (ant)?agonist$/, '').replace(/_joint$/, '');
 
@@ -25,7 +25,7 @@ window.Puppet = (() => {
     const f = /(thumb|index|middle|ring|pinky|little)/.exec(name);
     if (side && f) {
       const d = FINGER[f[1]], th = f[1] === 'thumb';
-      if (/touch|tactile|pressure|force/.test(name)) return at(`${s}hand`, d + (th ? 0.024 : 0.014), 0.74, `${f[1]} touch`);
+      if (/touch|tactile|pressure|force/.test(name)) return { ...at(`${s}hand`, d + 0.014, th ? 0.68 : 0.74, `${f[1]} pressure`), tip: side * d };
       if (/metacarpal|abd|rot/.test(name)) return at(`${s}hand`, d - 0.022, 0.4, `${f[1]} base`);
       if (/distal|tip/.test(name)) return at(`${s}hand`, d, 0.64, `${f[1]} tip`);
       return at(`${s}hand`, d - (th ? 0 : 0.012), 0.52, f[1]);
@@ -86,7 +86,7 @@ window.Puppet = (() => {
     list.sort((a, b) => PARTS.indexOf(a.part) - PARTS.indexOf(b.part) || a.d - b.d);
     const tone = {};
     const span = (key) => { let at = 0; for (const e of list) { e[`${key}At`] = at; at += e[key].length; } return at; };
-    list.forEach((e) => { const i = tone[e.part] = (tone[e.part] ?? -1) + 1; e.color = lighten(COLORS[e.part], [0, 0.28, 0.52][i % 3]); });
+    list.forEach((e) => { const i = tone[e.part] = (tone[e.part] ?? -1) + 1; e.color = e.tip != null ? TOUCH : lighten(COLORS[e.part], [0, 0.28, 0.52][i % 3]); });
     const inOrder = list.flatMap((e) => e.rows), outOrder = list.flatMap((e) => e.outs);
     if (span('rows') !== nIn || span('outs') !== nOut || new Set(inOrder).size !== nIn) return null; // not this network
     return { list, nIn, nOut, inOrder, outOrder, withIn: list.filter((e) => e.rows.length), withOut: list.filter((e) => e.outs.length) };
@@ -102,25 +102,36 @@ window.Puppet = (() => {
     return { bus: m.list.length * TRACK + 22, left: m.withIn.length * TRACK + LABEL + 14, right: m.withOut.length * TRACK + LABEL + 14 };
   }
 
+  // Every part keeps its name, however few neurons it has: names are pushed apart to GAP px and a
+  // short lead joins each with its neurons.
+  function spread(want, top, bot) {
+    const gap = Math.min(GAP, (bot - top) / want.length), y = want.slice();
+    for (let i = 0; i < y.length; i++) y[i] = Math.max(y[i], i ? y[i - 1] + gap : top + gap / 2);
+    for (let i = y.length - 1; i >= 0; i--) y[i] = Math.min(y[i], i < y.length - 1 ? y[i + 1] - gap : bot - gap / 2);
+    return y;
+  }
+
   // Pixel geometry. g: {w, h: puppet's height, xIn, xOut, top, bot: the columns'}
   function layout(m, g) {
     const cx = g.w / 2, hw = (g.w / 2) * 0.985;
     const X = (d) => cx + d * hw, Y = (y) => 6 + y * (g.h - 10);
     const busTop = g.h + 6, N = m.list.length, H = g.bot - g.top;
     const wires = [];
+    const mid = (key, n) => (e) => g.top + (e[`${key}At`] + e[key].length / 2) / n * H;
+    const inLab = spread(m.withIn.map(mid('rows', m.nIn)), g.top, g.bot), outLab = spread(m.withOut.map(mid('outs', m.nOut)), g.top, g.bot);
     let kIn = 0, kOut = 0;
     m.list.forEach((e, k) => {
       const x = X(e.d), y = Y(e.y), ry = busTop + (N - 1 - k) * TRACK; // the first block = the innermost track
       const w = { e, x, y, ry, color: e.color };
       if (e.rows.length) {
         const c = g.top + (e.rowsAt + e.rows.length / 2) / m.nIn * H;
-        w.inY = c; w.inH = e.rows.length / m.nIn * H; w.inX = g.xIn - LABEL - ++kIn * TRACK;
-        w.in = chamfer([[x, y], [x, ry], [w.inX, ry], [w.inX, c], [g.xIn, c]]);
+        w.inY = c; w.inH = e.rows.length / m.nIn * H; w.inLab = inLab[kIn]; w.inX = g.xIn - LABEL - ++kIn * TRACK;
+        w.in = chamfer([[x, y], [x, ry], [w.inX, ry], [w.inX, w.inLab], [g.xIn - LEAD, w.inLab], [g.xIn - 3, c]]);
       }
       if (e.outs.length) {
         const c = g.top + (e.outsAt + e.outs.length / 2) / m.nOut * H;
-        w.outY = c; w.outH = e.outs.length / m.nOut * H; w.outX = g.xOut + LABEL + ++kOut * TRACK;
-        w.out = chamfer([[x, y], [x, ry], [w.outX, ry], [w.outX, c], [g.xOut, c]]);
+        w.outY = c; w.outH = e.outs.length / m.nOut * H; w.outLab = outLab[kOut]; w.outX = g.xOut + LABEL + ++kOut * TRACK;
+        w.out = chamfer([[x, y], [x, ry], [w.outX, ry], [w.outX, w.outLab], [g.xOut + LEAD, w.outLab], [g.xOut + 3, c]]);
       }
       wires.push(w);
     });
@@ -186,6 +197,11 @@ window.Puppet = (() => {
   function draw(ctx, lay, values, focus, ink) {
     const { wires, g } = lay;
     body(ctx, lay, ink);
+    if (g.h > 150 && wires.some((w) => w.e.tip != null)) {
+      ctx.font = '600 10px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = TOUCH;
+      for (const s of [-1, 1]) ctx.fillText('■ fingertip pressure', lay.X(s * 0.8), lay.Y(0.33));
+      ctx.textAlign = 'start';
+    }
     const on = (w) => !focus || focus === w.e.id;
     ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
     for (const pass of focus ? [false, true] : [true]) for (const w of wires) {
@@ -201,17 +217,16 @@ window.Puppet = (() => {
       ctx.fillStyle = w.color;
       if (w.in && w.out) { ctx.beginPath(); ctx.arc(w.x, w.ry, 2, 0, 2 * Math.PI); ctx.fill(); } // a real junction
       // the bracket of its neurons on each column, and its name on the wire
-      if (w.in) { ctx.fillRect(g.xIn - 3, w.inY - w.inH / 2 + 0.5, 3, Math.max(1, w.inH - 1)); name(ctx, w.e.label, g.xIn - 10, w.inY, 'right', w.inH, w.color, ink, focus === w.e.id); }
-      if (w.out) { ctx.fillRect(g.xOut, w.outY - w.outH / 2 + 0.5, 3, Math.max(1, w.outH - 1)); name(ctx, w.e.label, g.xOut + 10, w.outY, 'left', w.outH, w.color, ink, focus === w.e.id); }
+      if (w.in) { ctx.fillRect(g.xIn - 3, w.inY - w.inH / 2 + 0.5, 3, Math.max(1, w.inH - 1)); name(ctx, w.e.label, g.xIn - LEAD - 2, w.inLab, 'right', w.color, ink, focus === w.e.id); }
+      if (w.out) { ctx.fillRect(g.xOut, w.outY - w.outH / 2 + 0.5, 3, Math.max(1, w.outH - 1)); name(ctx, w.e.label, g.xOut + LEAD + 2, w.outLab, 'left', w.color, ink, focus === w.e.id); }
       pad(ctx, w, v, ink, lay);
     }
     ctx.globalAlpha = 1;
   }
-  function name(ctx, text, x, y, align, room, color, ink, force) {
-    if (room < 8 && !force) return;
+  function name(ctx, text, x, y, align, color, ink, force) {
     ctx.font = `${force ? '700 11' : '9.5'}px -apple-system, sans-serif`;
     const t = text.length > 15 ? `${text.slice(0, 14)}…` : text, tw = ctx.measureText(t).width;
-    ctx.fillStyle = ink.bg; ctx.fillRect(align === 'right' ? x - tw - 3 : x - 3, y - 5.5, tw + 6, 11);
+    ctx.fillStyle = ink.bg; ctx.fillRect(align === 'right' ? x - tw - 3 : x - 3, y - 5, tw + 6, 10);
     ctx.fillStyle = force ? ink.ink : color; ctx.textAlign = align; ctx.fillText(t, x, y + 3.5); ctx.textAlign = 'start';
   }
   function pad(ctx, w, v, ink, lay) {
@@ -223,6 +238,14 @@ window.Puppet = (() => {
       ctx.fillStyle = ink.bg; ctx.fill(); ctx.save(); ctx.globalAlpha *= 0.15 + 0.5 * (v.in || 0); ctx.fillStyle = w.color; ctx.fill(); ctx.restore();
       ctx.strokeStyle = w.color; ctx.lineWidth = 1.3; ctx.stroke();
       ctx.fillStyle = ink.ink; ctx.textAlign = 'center'; ctx.fillText(e.chip ? 'IMU' : e.label, x, y + 3.5); ctx.textAlign = 'start';
+      return;
+    }
+    if (e.tip != null) { // pressure: the pad of the fingertip itself, filled as it presses
+      const tw = Math.max(13, 17 * u), th = Math.max(8, 13 * u), tx = lay.X(e.tip);
+      ctx.beginPath(); ctx.roundRect(tx - tw / 2, y - th / 2, tw, th, 3);
+      ctx.fillStyle = ink.bg; ctx.fill();
+      ctx.save(); ctx.globalAlpha *= Math.min(1, 0.12 + (v.in || 0)); ctx.fillStyle = w.color; ctx.fill(); ctx.restore();
+      ctx.strokeStyle = w.color; ctx.lineWidth = 1.8; ctx.stroke();
       return;
     }
     // A joint: filled by what the network orders it (orange one way, teal the other). A touch
@@ -260,8 +283,8 @@ window.Puppet = (() => {
     const g = lay.g;
     if (y >= g.top && y <= g.bot) {
       for (const w of lay.wires) {
-        if (w.in && x > g.xIn - LABEL && x < g.xIn && Math.abs(y - w.inY) <= w.inH / 2) return w.e;
-        if (w.out && x < g.xOut + LABEL && x > g.xOut && Math.abs(y - w.outY) <= w.outH / 2) return w.e;
+        if (w.in && x > g.xIn - LABEL && x < g.xIn && Math.abs(y - w.inLab) <= GAP / 2) return w.e;
+        if (w.out && x < g.xOut + LABEL && x > g.xOut && Math.abs(y - w.outLab) <= GAP / 2) return w.e;
       }
     }
     d = 2.5;

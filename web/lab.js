@@ -874,7 +874,7 @@
   }
 
   // The canvas: the puppet (its height is the reader's, by the grip), the wiring, the network.
-  const NET_H = 600, PUP_MIN = 70, PUP_MAX = 620;
+  const NET_H = 680, PUP_MIN = 70, PUP_MAX = 620;
   const puppetOn = () => byBody() && L.pupH >= PUP_MIN;
   function sizeNet() {
     const cv = root.querySelector('#lab-net-canvas'), grip = root.querySelector('#lab-pup-grip');
