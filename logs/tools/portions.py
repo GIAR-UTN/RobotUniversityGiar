@@ -91,6 +91,7 @@ def install(ckpt, run_log, base_name, top, ev):
     json.dump({"task": "Rugiar-G1Edu-Antagonist", "stage": "point_volume", "simulator": "mjlab",
                "category": "g1edu-mjlab-antagonist", "base_policy": base_name,
                "trained_via": f"local RL, stage point_volume, points 0-{top} m, from {base_name} ({ckpt})",
+               "reward_scales": dict(re.findall(r"--reward_scale (\S+) (\S+)", a.extra)),  # weights other than the stage's
                "gate": {x: y for x, y in ev.items() if x != "cases"}}, open(f"{p}/meta.json", "w"), indent=1)
     subprocess.run([PY, "logs/tools/curves.py", p, run_log], env=ENV, check=False)
     hands = os.path.abspath("../RobotUniversityGiar-hands/policies/" + name)
