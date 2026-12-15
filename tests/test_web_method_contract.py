@@ -27,3 +27,11 @@ def test_experiment_scenes_call_known_methods():
 def test_docs_page_loads_lazily():
     html = (ROOT / "web" / "index.html").read_text()
     assert 'src="/docs/index.html"' not in html.replace('data-src="/docs/index.html"', "")
+
+
+def test_every_panel_can_fold():
+    """web/fold.js gives the button to a panel whose title comes first: none may lack it."""
+    html = (ROOT / "web" / "index.html").read_text()
+    assert html.index("/fold.js") < html.index("/app.js")
+    for tag, body in re.findall(r'<section class="((?:panel-section|lab-sec)[^>]*)>\s*(.{0,60})', html, re.S):
+        assert re.match(r'<div class="section-head"|<h3|<div [^>]*data-fold-head|<button[^>]*id="lab-layers"', body), tag

@@ -587,8 +587,22 @@
   #lab-joint-can{width:90px; height:120px; flex:none; background:var(--bg); border:1px solid var(--line); border-radius:8px;}
   .lab-rewtrain{display:block; width:100%; height:230px;}
   #lab-rt-read{min-height:2.6em;}
-  .lab-fold{float:right; margin-left:.8rem;}
-  #lab-sec-net.small .lab-toolbar, #lab-sec-net.small .lab-caption, #lab-sec-net.small h3 .lab-muted{display:none;}
+  .lab-fold{float:right; margin:0 2.4rem 0 .8rem;}
+  /* every panel folds with the same button, top right (fold.js) */
+  .foldable{position:relative;}
+  .fold-btn{width:26px; height:26px; flex:none; display:grid; place-items:center; padding:0; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); font:400 13px/1 sans-serif; cursor:pointer;}
+  .fold-btn:hover, .fold-btn:focus-visible{border-color:var(--accent2); color:var(--accent2);}
+  .section-head > .fold-btn{order:9;}
+  .fold-head:not(.section-head){padding-right:2.4rem;}
+  .fold-head:not(.section-head) > .fold-btn{position:absolute; top:.6rem; right:.7rem;}
+  #lab-sec-top .fold-btn, #status-block .fold-btn, #controller-pick .fold-btn{top:0; right:0;}
+  .folded > :not(.fold-head):not(.lab-pop){display:none !important;}
+  #status-block > .fold-head, #controller-pick > .fold-head{min-height:26px; display:flex; align-items:center; margin:0 0 .3rem;}
+  #lab-sec-cmd .section-head h2{margin:0;}
+  .folded > .fold-head{margin-bottom:0;}
+  .folded.lab-sec{padding-bottom:.8rem; height:auto;}
+  .folded .lab-brain-btns, .folded .lab-brain-facts{display:none;}
+  #lab-sec-net.small .lab-caption, #lab-sec-net.small h3 .lab-muted{display:none;}
   .lab-h2{font-size:1.05rem; margin:1.6rem 0 .6rem;}
   .lab-rew-table tr[data-t]{cursor:pointer;}
   .lab-rew-table tr[data-t]:hover td{background:color-mix(in srgb, var(--ink) 6%, transparent);}
@@ -1326,12 +1340,12 @@
       <button type="button" role="tab" data-tab="train">Training</button>
     </div>
   <div id="panel" tabindex="0">
-    <div id="status-block">
-      <h2>Status</h2>
+    <div id="status-block" data-foldable>
+      <h2 data-fold-head>Status</h2>
       <div id="active-label"><span id="conn-dot"></span>—</div>
     </div>
-    <div id="controller-pick" role="radiogroup" aria-label="Who controls the robot">
-      <div class="controller-title">Who controls the robot</div>
+    <div id="controller-pick" data-foldable role="radiogroup" aria-label="Who controls the robot">
+      <div class="controller-title" data-fold-head>Who controls the robot</div>
       <div class="controller-opts">
         <button type="button" class="controller-opt" data-ctrl="page" role="radio">
           <span class="controller-big">&#127918; This page</span>
@@ -1894,8 +1908,8 @@
   </div>
 
   <!-- 2. The training: what will be done to a policy. -->
-  <div class="lab-top">
-    <div class="lab-row">
+  <div class="lab-top" id="lab-sec-top" data-foldable data-fold-name="Training">
+    <div class="lab-row" data-fold-head>
       <label class="lab-field">Training <select id="lab-training"></select></label>
       <button type="button" id="lab-explain" class="lab-btn" title="What this training is, its rules and its reward terms">ⓘ Explanation</button>
     </div>
@@ -1915,8 +1929,8 @@
   </div>
 
   <!-- 3. The policy it is done to: one neural network, its place in the family tree, its brain. -->
-  <section class="lab-sec" id="lab-sec-brain">
-    <div class="lab-brain-head">
+  <section class="lab-sec" id="lab-sec-brain" data-fold-name="Selected policy">
+    <div class="lab-brain-head" data-fold-head>
       <div class="lab-brain-id">
         <div class="lab-kicker">Selected policy</div>
         <h2 id="lab-brain-name">—</h2>
@@ -1934,7 +1948,6 @@
   </section>
 
   <section class="lab-sec" id="lab-sec-net">
-    <button type="button" id="lab-net-fold" class="lab-btn lab-fold" aria-controls="lab-net-canvas"></button>
     <h3>Its brain, live <span class="lab-muted">— each joint's wire goes left to its sensors and right to its muscles; hover to follow one, click to keep it lit</span></h3>
     <div id="lab-summary" class="lab-summary"><span id="lab-net-sum"></span> · <span id="lab-check">—</span></div>
     <div class="lab-toolbar">
@@ -1946,6 +1959,7 @@
         </select></label>
       <button type="button" id="lab-resort" class="lab-btn-small" title="Sort again by the activity of the current window">re-sort</button>
       <label class="lab-chip">messages per layer <input type="range" id="lab-topk" min="5" max="200" value="40"> <span id="lab-topk-v">40</span></label>
+      <button type="button" id="lab-net-fold" class="lab-btn-small" aria-controls="lab-net-canvas"></button>
       <span id="lab-net-instant" class="lab-muted"></span>
     </div>
     <div class="lab-net-wrap">
@@ -2004,6 +2018,7 @@
   </section>
 
   <section class="lab-sec" id="lab-sec-joint" hidden>
+    <h3>The joint</h3>
     <div class="lab-joint">
       <canvas id="lab-joint-can" width="90" height="120"></canvas>
       <div>
@@ -2020,6 +2035,7 @@
   <!-- Orchestration: the order of things in this training, its scene and its command map. -->
   <h2 class="lab-h2" id="lab-orch">Orchestration <span class="lab-muted">— what is asked of the robot in this training, where and for how long</span></h2>
   <section class="lab-sec lab-fixed" id="lab-sec-exp">
+    <h3>The lesson</h3>
     <div id="lab-exp-training">
       <div id="lab-tr-card" class="lab-tr-card" hidden></div>
       <h3 id="lab-tr-title">—</h3>
@@ -2159,6 +2175,7 @@
 
 <footer id="footer">connecting&hellip;</footer>
 
+<script src="/fold.js"></script>
 <script src="/app.js"></script>
 <script src="/lineage.js"></script>
 <script src="/puppet.js"></script>

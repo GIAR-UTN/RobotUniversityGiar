@@ -16,7 +16,7 @@ General first, particular last. A new training changes only the last block.
 | 1 | Run banner | yes | Whether something is training now, how far along |
 | 2 | Training | yes | The lesson, WATCH (its scene), TRAIN (a new child of the selected policy) |
 | 3 | Selected policy | yes | The brain being taught, and the tree of its family |
-| 4 | Its brain, live | yes | The body puppet wired to the network. Folds to a small version |
+| 4 | Its brain, live | yes | The body puppet wired to the network. "small" leaves only the layers |
 | 5 | Rewards now | yes | One chart, live. No list of its own: the lines carry their names, hovering gives the numbers. Folded with it: every neuron over time, one line each, to look for neurons that follow the rhythm of a stimulus |
 | 6 | Rewards along its training | yes | The same terms and colours over the iterations of the run that made the policy |
 | 7 | Rewards for the training | yes (terms differ) | **The only list of rewards.** Click a reward: show or hide it in both charts; double click: only that one. Next to it, whether the next run trains with it and its weight, sent with TRAIN |
@@ -33,6 +33,9 @@ they come back.
 2. Changing the lesson, or leaving the tab, stops whatever is playing.
 3. One list of rewards (block 7) chooses for every chart. The charts share units (per second, weight included) and colours.
 4. Anything that only one lesson needs goes in block 8.
+5. Every panel folds to its title line with the button at its top right, here and in Operation
+   (`web/fold.js`, remembered per panel in the browser). A new panel gets it by having its title
+   first; do not write another fold button.
 
 ## Adding a training
 

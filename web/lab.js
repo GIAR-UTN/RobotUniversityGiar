@@ -440,6 +440,7 @@
     const i0 = lowerBound(a), i1 = lowerBound(b + 1e-9);
     const fr = L.frames.slice(Math.max(0, i0 - 1), Math.min(L.frames.length, i1 + 1));
     updateScales(fr);
+    if (!L.strip[0].canvas.clientWidth) return; // folded: the scales above still serve the network
     L.perf.charts = {};
     for (const c of L.strip) {
       const tc = performance.now();
@@ -896,7 +897,7 @@
   // animated every frame.
   function drawNet(now) {
     const cv = root.querySelector('#lab-net-canvas');
-    if (!cv || !L.info) return;
+    if (!cv || !L.info || !cv.clientWidth) return; // folded: nothing to draw on
     if (!L.info.available) { // e.g. an ONNX-only policy: say so instead of leaving the last network drawn
       puppet();
       const { ctx, w } = chartGeom(cv);
@@ -1884,7 +1885,7 @@
     // Two folds, remembered: the network small (its layers only), and every neuron over time.
     const net = root.querySelector('#lab-net-fold'), lay = root.querySelector('#lab-layers');
     const say = () => {
-      net.textContent = L.netSmall ? '▸ Full size' : '▾ Make it small'; net.setAttribute('aria-expanded', String(!L.netSmall));
+      net.textContent = L.netSmall ? 'full size' : 'small'; net.setAttribute('aria-expanded', String(!L.netSmall));
       lay.textContent = `${L.layersOn ? '▾ Hide' : '▸ Show'} every neuron over time`; lay.setAttribute('aria-expanded', String(!!L.layersOn));
       root.querySelector('#lab-sec-net').classList.toggle('small', !!L.netSmall);
     };
