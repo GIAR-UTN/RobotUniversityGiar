@@ -300,5 +300,5 @@ window.Puppet = (() => {
     return best && best.e;
   }
 
-  return { build, room, layout, draw, pulses, hit };
+  return { COLORS, build, room, layout, draw, pulses, hit };
 })();

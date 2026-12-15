@@ -64,7 +64,7 @@
   // half the screen with two tabs. Operation = the controls (#panel). Training = this lab. The
   // Training tab always shows the policy that is driving; picking another one switches to it, and
   // every chart keeps its place so the two can be compared.
-  const LS_TAB = 'giar.side.tab.v1', LS_SPLIT = 'giar.side.width.v1', LS_TREE = 'giar.lab.tree.v1', LS_TRAINING = 'giar.lab.training.v1', LS_PUPPET = 'giar.lab.puppet.v1', LS_REWARDS = 'giar.lab.rewards.v1';
+  const LS_TAB = 'giar.side.tab.v1', LS_SPLIT = 'giar.side.width.v1', LS_TREE = 'giar.lab.tree.v1', LS_TRAINING = 'giar.lab.training.v1', LS_PUPPET = 'giar.lab.puppet.v1', LS_REWARDS = 'giar.lab.rewards.v1', LS_LAYERS = 'giar.lab.layers.v1', LS_NET = 'giar.lab.net.v1';
   const mainEl = document.querySelector('main');
   const panelEl = document.getElementById('panel');
   const split = document.getElementById('side-split');
@@ -272,12 +272,14 @@
   }
 
   // ---------- 2. time strip ----------
+  function layerHeight(i, n) { return i === 0 ? 130 : (i === n - 1 ? 100 : 110); }
   function buildStrip() {
     const wrap = root.querySelector('#lab-strip-charts');
     wrap.innerHTML = '';
-    const charts = [
-      { id: 'rew', title: 'Rewards per term', unit: 'per second', h: 230 },
-    ];
+    const charts = [], sizes = (L.info && L.info.sizes) || [];
+    // Every neuron over time, under the network it belongs to: folded until asked for.
+    if (L.layersOn) sizes.forEach((n, i) => charts.push({ id: `L${i}`, layer: i, title: layerName(i, sizes.length), unit: `${n} neurons`, h: layerHeight(i, sizes.length) }));
+    charts.push({ id: 'rew', title: 'Rewards per term', unit: 'per second', h: 230 });
     charts.push({ id: 'axis', title: '', unit: '', h: 26 });
     L.strip = charts;
     L.heights = L.heights || {};
@@ -435,7 +437,7 @@
       L.perf.charts[c.id + '_geom'] = Math.round(performance.now() - tc);
       if (c.id === 'axis') { drawAxis(g, a, b); continue; }
       drawFrameChrome(g, c, a, b);
-      if (c.id === 'rew') drawRewards(g, fr, a, b);
+      if (c.id === 'rew') drawRewards(g, fr, a, b); else drawLayer(g, c, fr, a, b);
       L.perf.charts[c.id] = Math.round(performance.now() - tc);
     }
     // a policy change inside the window: a dashed line across every chart, named on the rewards
@@ -609,6 +611,90 @@
     return null;
   }
 
+  // One line per neuron over time, in the order the network above has them: a neuron that follows
+  // a stimulus shows its rhythm here.
+  function drawLayer(g, c, fr, a, b) {
+    const { ctx } = g;
+    const li = c.layer;
+    const n = L.info.sizes[li];
+    const valid = fr.filter((f) => f.L && f.L[li] && f.L[li].q.length === n);
+    const pw = Math.max(1, Math.floor(g.x1 - g.x0));
+    if (!valid.length) {
+      ctx.fillStyle = css('--muted');
+      ctx.font = '11px -apple-system, sans-serif';
+      ctx.fillText(L.info.available ? 'no activations in this window' : (L.info.reason || 'no readable layers'), g.x0 + 8, (g.y0 + g.y1) / 2);
+      return;
+    }
+    const rowScale = L.rowScale[li], scale = L[`scale${li}`] || 1; // updateScales: the network's own
+    const cols = Math.min(pw, Math.max(1, Math.round((b - a) / L.dt)));
+    const img = new ImageData(cols, n);
+    const order = netOrder(li, n);
+    for (let x = 0; x < cols; x++) {
+      const t = a + (x + 0.5) / cols * (b - a);
+      // nearest frame
+      let idx = 0, lo = 0, hi = valid.length - 1;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (valid[m].t < t) lo = m + 1; else hi = m; }
+      idx = lo;
+      if (idx > 0 && Math.abs(valid[idx - 1].t - t) < Math.abs(valid[idx].t - t)) idx--;
+      const f = valid[idx];
+      if (Math.abs(f.t - t) > Math.max(2 * L.dt, (b - a) / cols)) continue; // a gap: leave it blank
+      const { q, s } = f.L[li];
+      for (let r = 0; r < n; r++) {
+        const j = order ? order[r] : r;
+        const value = q[j] / 127 * s;
+        const [R, G, B] = divergingRGB(rowScale ? value / rowScale[j] : value / scale);
+        const p = (r * cols + x) * 4;
+        img.data[p] = R; img.data[p + 1] = G; img.data[p + 2] = B; img.data[p + 3] = 255;
+      }
+    }
+    const off = document.createElement('canvas');
+    off.width = cols; off.height = n;
+    off.getContext('2d').putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(off, g.x0 + 1, g.y0 + 1, g.x1 - g.x0 - 2, g.y1 - g.y0 - 2);
+    // what the rows are, at the left edge: body parts, or the checkpoint's own groups of sensors
+    if (byBody() && (li === 0 || li === L.info.sizes.length - 1)) drawBodyBands(ctx, li ? 'outs' : 'rows', n, g);
+    else if (li === 0 && L.info.arch && L.info.arch.inputs && !order) drawTermBands(ctx, n, g);
+    // colour legend (right margin)
+    const lx = g.x1 + 6, ly0 = g.y0 + 4, ly1 = g.y1 - 4;
+    for (let y = ly0; y < ly1; y++) { const v = 1 - 2 * (y - ly0) / (ly1 - ly0); const [R, G, B] = divergingRGB(v); ctx.fillStyle = `rgb(${R},${G},${B})`; ctx.fillRect(lx, y, 8, 1); }
+    ctx.fillStyle = css('--muted');
+    ctx.font = '10px -apple-system, sans-serif';
+    const top = rowScale ? '+max' : `+${fmt(scale, 2)}`;
+    const bot = rowScale ? '−max' : `−${fmt(scale, 2)}`;
+    ctx.fillText(top, lx + 11, ly0 + 7);
+    ctx.fillText('0', lx + 11, (ly0 + ly1) / 2 + 3);
+    ctx.fillText(bot, lx + 11, ly1);
+  }
+
+  function drawTermBands(ctx, n, g) {
+    const inputs = L.info.arch.inputs;
+    ctx.font = '9px -apple-system, sans-serif';
+    inputs.forEach((t, i) => {
+      const y = g.y0 + t.offset / n * (g.y1 - g.y0);
+      const h = t.total / n * (g.y1 - g.y0);
+      ctx.fillStyle = i % 2 ? 'rgba(127,127,127,.35)' : 'rgba(127,127,127,.15)';
+      ctx.fillRect(g.x0 - 6, y, 5, h);
+      if (h > 9) { ctx.fillStyle = css('--muted'); ctx.textAlign = 'right'; ctx.fillText(t.name, g.x0 - 9, y + Math.min(h, 18) - 3); ctx.textAlign = 'start'; }
+    });
+  }
+
+  function drawBodyBands(ctx, key, n, g) {
+    const parts = [];
+    for (const e of L.pup.list) {
+      if (!e[key].length) continue;
+      const last = parts[parts.length - 1];
+      if (last && last.part === e.part) last.n += e[key].length; else parts.push({ part: e.part, at: e[`${key}At`], n: e[key].length });
+    }
+    ctx.font = '9px -apple-system, sans-serif'; ctx.textAlign = 'right';
+    for (const q of parts) {
+      const y = g.y0 + q.at / n * (g.y1 - g.y0), h = q.n / n * (g.y1 - g.y0);
+      ctx.fillStyle = Puppet.COLORS[q.part]; ctx.fillRect(g.x0 - 6, y + 0.5, 5, Math.max(1, h - 1));
+      if (h > 8) ctx.fillText(q.part.replace('_', ' '), g.x0 - 9, y + h / 2 + 3);
+    }
+    ctx.textAlign = 'start';
+  }
+
   // The colour scales of the live network and the puppet, from the window on screen: one per row
   // for the sensors (each on its own range), one per layer for the rest.
   function updateScales(fr) {
@@ -742,12 +828,13 @@
 
   // The canvas: the puppet (its height is the reader's, by the grip), the wiring, the network.
   const NET_H = 680, PUP_MIN = 70, PUP_MAX = 620;
-  const puppetOn = () => byBody() && L.pupH >= PUP_MIN;
+  const puppetOn = () => byBody() && L.pupH >= PUP_MIN && !L.netSmall;
+  const NET_SMALL = 170;
   function sizeNet() {
     const cv = root.querySelector('#lab-net-canvas'), grip = root.querySelector('#lab-pup-grip');
-    const on = L.order === 'body' && L.pup && L.pupH >= PUP_MIN;
-    cv.style.height = `${NET_H + (on ? L.pupH + Puppet.room(L.pup).bus : 0)}px`;
-    grip.hidden = !(L.order === 'body' && L.pup);
+    const on = L.order === 'body' && L.pup && L.pupH >= PUP_MIN && !L.netSmall;
+    cv.style.height = `${(L.netSmall ? NET_SMALL : NET_H) + (on ? L.pupH + Puppet.room(L.pup).bus : 0)}px`;
+    grip.hidden = L.netSmall || !(L.order === 'body' && L.pup);
     grip.style.top = `${on ? L.pupH : 0}px`;
     grip.textContent = on ? '· · · drag: size of the puppet · · ·' : '▾ show the puppet';
     L.netDirty = true;
@@ -1662,6 +1749,19 @@
   bindNetHover();
   bindNetClick();
   bindPuppetGrip();
+  {
+    // Two folds, remembered: the network small (its layers only), and every neuron over time.
+    const net = root.querySelector('#lab-net-fold'), lay = root.querySelector('#lab-layers');
+    const say = () => {
+      net.textContent = L.netSmall ? '▸ Full size' : '▾ Make it small'; net.setAttribute('aria-expanded', String(!L.netSmall));
+      lay.textContent = `${L.layersOn ? '▾ Hide' : '▸ Show'} every neuron over time`; lay.setAttribute('aria-expanded', String(!!L.layersOn));
+      root.querySelector('#lab-sec-net').classList.toggle('small', !!L.netSmall);
+    };
+    L.netSmall = lsGet(LS_NET) === 'small'; L.layersOn = lsGet(LS_LAYERS) === '1';
+    say(); sizeNet();
+    net.onclick = () => { L.netSmall = !L.netSmall; lsSet(LS_NET, L.netSmall ? 'small' : 'full'); say(); sizeNet(); };
+    lay.onclick = () => { L.layersOn = !L.layersOn; lsSet(LS_LAYERS, L.layersOn ? '1' : '0'); say(); buildStrip(); };
+  }
   root.querySelector('#lab-rew-reset').onclick = () => { const all = rewStore(); delete all[(curTraining() || {}).id]; lsSet(LS_REWARDS, JSON.stringify(all)); renderRewardTable(); renderTrain(); };
   {
     const w = lsGet(LS_SPLIT);

@@ -16,14 +16,14 @@ General first, particular last. A new training changes only the last block.
 | 1 | Run banner | yes | Whether something is training now, how far along |
 | 2 | Training | yes | The lesson, WATCH (its scene), TRAIN (a new child of the selected policy) |
 | 3 | Selected policy | yes | The brain being taught, and the tree of its family |
-| 4 | Its brain, live | yes | The body puppet wired to the network |
-| 5 | Rewards now | yes | One chart with every reward term of the robot on screen; the chooser below it |
+| 4 | Its brain, live | yes | The body puppet wired to the network. Folds to a small version |
+| 5 | Rewards now | yes | One chart with every reward term of the robot on screen; the chooser below it. Folded with it: every neuron over time, one line each, to look for neurons that follow the rhythm of a stimulus |
 | 6 | Rewards along its training | yes | The same terms, colours and chooser over the iterations of the run that made the policy |
 | 7 | Rewards for the training | yes (terms differ) | Which terms count and how much in the next run; sent with TRAIN |
 | 8 | Orchestration | **no** | The lesson's card, and how its orders are drawn: the ellipse of points for the hands, a joystick for a velocity command |
 
-Not on this page, on purpose: layers over time, weight histograms, module maps. They did
-not help anybody decide how to train. Limb shaking and pinching (`experiments/limb-shaking`,
+Not on this page, on purpose: weight histograms and module maps. They did not
+help anybody decide how to train. Limb shaking and pinching (`experiments/limb-shaking`,
 `experiments/hand-pinch`) keep their files and server code, and will be redesigned before
 they come back.
 

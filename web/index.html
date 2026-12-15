@@ -587,6 +587,8 @@
   #lab-joint-can{width:90px; height:120px; flex:none; background:var(--bg); border:1px solid var(--line); border-radius:8px;}
   .lab-rewtrain{display:block; width:100%; height:230px;}
   #lab-rt-read{min-height:2.6em;}
+  .lab-fold{float:right; margin-left:.8rem;}
+  #lab-sec-net.small .lab-toolbar, #lab-sec-net.small .lab-caption, #lab-sec-net.small h3 .lab-muted{display:none;}
   .lab-h2{font-size:1.05rem; margin:1.6rem 0 .6rem;}
   .lab-rew-table .grp td{font-weight:700; border-top:none; padding-top:.8rem;}
   .lab-rew-table tr.off td:not(:first-child){opacity:.45;}
@@ -1916,6 +1918,7 @@
   </section>
 
   <section class="lab-sec" id="lab-sec-net">
+    <button type="button" id="lab-net-fold" class="lab-btn lab-fold" aria-controls="lab-net-canvas"></button>
     <h3>Its brain, live <span class="lab-muted">— each joint's wire goes left to its sensors and right to its muscles; hover to follow one, click to keep it lit</span></h3>
     <div id="lab-summary" class="lab-summary"><span id="lab-net-sum"></span> · <span id="lab-check">—</span></div>
     <div class="lab-toolbar">
@@ -1939,6 +1942,7 @@
 
   <!-- Live with live (José, 2026-12-15): the charts of now sit right under the network of now. -->
   <section class="lab-sec" id="lab-sec-strip">
+    <button type="button" id="lab-layers" class="lab-btn lab-fold" aria-controls="lab-strip-charts" title="One line per neuron, every layer, on the same time axis as the rewards"></button>
     <h3>Rewards now <span class="lab-muted">— every term of the robot above, live</span></h3>
     <div class="lab-toolbar">
       <button type="button" id="lab-live" class="lab-btn">❚❚ Pause charts</button>
