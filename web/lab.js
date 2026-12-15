@@ -286,8 +286,8 @@
     const wrap = root.querySelector('#lab-strip-charts');
     wrap.innerHTML = '';
     const charts = [
-      { id: 'stim', title: 'Stimulus', unit: 'N', h: 70 },
       { id: 'rew', title: 'Rewards per term', unit: 'per step', h: 170 },
+      { id: 'stim', title: 'Stimulus', unit: 'N', h: 70 },
     ];
     const sizes = (L.info && L.info.sizes) || [];
     sizes.forEach((n, i) => charts.push({ id: `L${i}`, layer: i, title: layerName(i, sizes.length), unit: `${n} neurons`, h: layerHeight(i, sizes.length) }));

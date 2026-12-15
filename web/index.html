@@ -1948,6 +1948,35 @@
       <div id="lab-pup-grip" class="lab-pup-grip" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Size of the puppet" hidden></div>
       <div id="lab-net-tip" class="lab-tip" hidden></div>
     </div>
+    <div id="lab-net-note" class="lab-muted lab-caption"></div>
+    <div class="lab-muted lab-caption">Colour: teal negative · black zero · orange positive. Lines: orange excites, teal inhibits; thickness = |weight × activation| relative to the strongest of that layer pair. Hover a neuron for its name.</div>
+  </section>
+
+  <!-- Live with live (José, 2026-12-15): the charts of now sit right under the network of now. -->
+  <section class="lab-sec" id="lab-sec-strip">
+    <h3>Real time <span class="lab-muted">— one time axis for every chart; a dashed line marks a policy change</span></h3>
+    <div class="lab-toolbar">
+      <button type="button" id="lab-live" class="lab-btn">❚❚ Pause charts</button>
+      <span class="lab-seg" title="Per instance: time starts at 0 with each order, trial or episode (what one training env lives through) and the charts clear when the next one begins. Rolling: the last seconds.">
+        <button type="button" class="lab-btn-small on" data-xmode="pulse">per instance</button>
+        <button type="button" class="lab-btn-small" data-xmode="roll">rolling</button>
+      </span>
+      <button type="button" id="lab-reset" class="lab-btn" title="Back to the live window">Reset</button>
+      <span class="lab-seg">window
+        <button type="button" class="lab-btn-small" data-span="10">10 s</button>
+        <button type="button" class="lab-btn-small on" data-span="20">20 s</button>
+        <button type="button" class="lab-btn-small" data-span="60">60 s</button>
+      </span>
+      <button type="button" id="lab-clear-cursor" class="lab-btn-small">Clear cursor</button>
+      <span id="lab-window" class="lab-muted"></span>
+    </div>
+    <div id="lab-cursor-read" class="lab-readout"></div>
+    <div id="lab-pulse-head" class="lab-pulse-head"></div>
+    <div id="lab-rew-legend" class="lab-legend"></div>
+    <div id="lab-strip-charts" class="lab-strip"></div>
+  </section>
+
+  <section class="lab-sec" id="lab-sec-joint">
     <div class="lab-joint">
       <canvas id="lab-joint-can" width="90" height="120"></canvas>
       <div>
@@ -1956,8 +1985,6 @@
         <button type="button" id="lab-joint-clear" class="lab-btn-small">Clear joint</button>
       </div>
     </div>
-    <div id="lab-net-note" class="lab-muted lab-caption"></div>
-    <div class="lab-muted lab-caption">Colour: teal negative · black zero · orange positive. Lines: orange excites, teal inhibits; thickness = |weight × activation| relative to the strongest of that layer pair. Hover a neuron for its name.</div>
   </section>
 
   <section class="lab-sec lab-fixed" id="lab-sec-exp">
@@ -1993,7 +2020,7 @@
   </section>
 
   <!-- The command map (zones, sticks, points) belongs to the trainings, so it lives here,
-       between the training box and the real-time charts (moved out of Operation, 2026-12-12). -->
+       after the live network and its charts (moved out of Operation, 2026-12-12). -->
   <div id="lab-sec-cmd">
     <section class="panel-section" data-section="command">
       <div class="section-head">
@@ -2097,28 +2124,6 @@
     </section>
   </div>
 
-  <section class="lab-sec" id="lab-sec-strip">
-    <h3>Real time <span class="lab-muted">— one time axis for every chart; a dashed line marks a policy change</span></h3>
-    <div class="lab-toolbar">
-      <button type="button" id="lab-live" class="lab-btn">❚❚ Pause charts</button>
-      <span class="lab-seg" title="Per instance: time starts at 0 with each order, trial or episode (what one training env lives through) and the charts clear when the next one begins. Rolling: the last seconds.">
-        <button type="button" class="lab-btn-small on" data-xmode="pulse">per instance</button>
-        <button type="button" class="lab-btn-small" data-xmode="roll">rolling</button>
-      </span>
-      <button type="button" id="lab-reset" class="lab-btn" title="Back to the live window">Reset</button>
-      <span class="lab-seg">window
-        <button type="button" class="lab-btn-small" data-span="10">10 s</button>
-        <button type="button" class="lab-btn-small on" data-span="20">20 s</button>
-        <button type="button" class="lab-btn-small" data-span="60">60 s</button>
-      </span>
-      <button type="button" id="lab-clear-cursor" class="lab-btn-small">Clear cursor</button>
-      <span id="lab-window" class="lab-muted"></span>
-    </div>
-    <div id="lab-cursor-read" class="lab-readout"></div>
-    <div id="lab-pulse-head" class="lab-pulse-head"></div>
-    <div id="lab-strip-charts" class="lab-strip"></div>
-    <div id="lab-rew-legend" class="lab-legend"></div>
-  </section>
 
   <section class="lab-sec lab-fixed-modules" id="lab-sec-mod">
     <h3>Modules <span class="lab-muted">— limb shaking: which neurons answer to which body part, ordered and clustered by activity in time</span></h3>
