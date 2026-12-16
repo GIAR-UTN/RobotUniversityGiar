@@ -149,6 +149,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--point_z_min', type=float, default=None,
                         help="stage point_volume: lowest point height (m); also drops the stage's share of "
                              "floor points (José, 2026-12-11: forget the floor for a while, it cannot even reach it)")
+    parser.add_argument('--point_mix', type=float, nargs=3, default=None, metavar=('STAND', 'NEAR', 'APPROACH'),
+                        help="--stage point_volume: shares of the orders with no point, a point already in "
+                             "reach, a fixed point in the blue it walks up to (the rest: far points held)")
     parser.add_argument('--point_z_new', type=float, default=None,
                         help="stage point_volume with --point_z_max: the last portion's top; 40 %% of the "
                              "points go between it and --point_z_max, the slice that is new")
@@ -191,6 +194,16 @@ def build_parser() -> argparse.ArgumentParser:
                              "motion_body_ang_vel, action_rate_l2, joint_limit, self_collisions). "
                              "Positive rewards, negative penalizes; setting exactly 0.0 makes "
                              "RewardManager skip the term entirely (its chart series stays, at 0)")
+    parser.add_argument('--hand_pull', type=float, nargs=2, default=None, metavar=('NEWTONS', 'ITERS'),
+                        help="stages walk_point/point_volume: an external spring pulls each palm towards its "
+                             "point (José, 2026-12-13: 'agarrarle la mano y decirle: es aquí'), up to NEWTONS per "
+                             "hand, only within reach (hand_share), fading linearly to 0 over ITERS iterations so "
+                             "the policy has to take over. The rewards for touching are felt while it pulls")
+    parser.add_argument('--noise_std', type=float, default=None,
+                        help="with --from_checkpoint: raise every action's exploration std to at least this "
+                             "(raw muscle units; the checkpoints sit at 0.01-0.12 and never move with "
+                             "entropy_coef 0). José, 2026-12-13: an 'electroshock' of noise so the policy takes "
+                             "big jumps; std stays learnable and settles back on its own")
     parser.add_argument('--entropy_coef', type=float, default=None,
                         help="PPO's exploration-noise bonus weight (default: the task's own "
                              "agent_cfg.algorithm.entropy_coef)")
@@ -273,6 +286,15 @@ def main():
             cmd.rel_new_z, cmd.new_z = 0.4, (max(float(cli.point_z_new), z_min), float(cli.point_z_max))
             print(f"[point_volume] 40 % of them between {cmd.new_z[0]} and {cli.point_z_max} m")
         print(f"[point_volume] points from {z_min} up to {cli.point_z_max} m")
+    if cli.point_mix is not None:
+        if cli.stage != "point_volume":
+            parser.error("--point_mix only applies to --stage point_volume")
+        if sum(cli.point_mix) > 1.0 or min(cli.point_mix) < 0.0:
+            parser.error("--point_mix shares must be >= 0 and add up to at most 1")
+        cmd = next(iter(env_cfg.commands.values()))
+        cmd.rel_stand, cmd.rel_near, cmd.rel_approach = (float(x) for x in cli.point_mix)
+        print(f"[point_volume] orders: {cmd.rel_stand:.0%} none, {cmd.rel_near:.0%} in reach, "
+              f"{cmd.rel_approach:.0%} walk up to a fixed point, the rest far points held")
     if cli.order_fit is not None or cli.rel_order_fit is not None:
         cmd = next(iter(env_cfg.commands.values()))
         if not getattr(cmd, "walk_point", False):
@@ -438,7 +460,40 @@ def main():
         _clamped["obs"] += bad.sum()
         return _torch.nan_to_num(t, nan=0.0, posinf=0.0, neginf=0.0).clamp(-OBS_CLAMP, OBS_CLAMP)
 
+    _pull = {"ids": None}
+
+    def _apply_hand_pull():
+        """--hand_pull: F = min(N, N x d / 0.15) towards the point, minus damping, per palm."""
+        n0, span = cli.hand_pull
+        try:  # `state` is only bound after the critic warm-up starts logging
+            it = state.get("iteration", 0) or 0
+        except NameError:
+            it = 0
+        strength = n0 * max(0.0, 1.0 - it / max(span, 1.0))
+        u = env.unwrapped
+        robot = u.scene["robot"]
+        if _pull["ids"] is None:
+            from mjlab_tasks.antagonist import mdp as _amdp
+            from mjlab_tasks.antagonist.target_command import PALM_BODIES
+            _pull["ids"], _ = robot.find_bodies(PALM_BODIES, preserve_order=True)
+            _pull["cmd"] = u.command_manager.get_term(_amdp.COMMAND)
+        ids, cmd = _pull["ids"], _pull["cmd"]
+        f = _torch.zeros(u.num_envs, len(ids), 3, device=u.device)
+        if strength > 0.0:
+            to = cmd.aim_w() - cmd.reach_pos_w()                      # [N, 2, 3]
+            d = to.norm(dim=-1, keepdim=True).clamp(min=1e-6)
+            share = cmd.hand_share().unsqueeze(-1)                     # 0 far (the legs' business) .. 1 near
+            vel = robot.data.body_link_lin_vel_w[:, ids]
+            f = share * (strength * (d / 0.15).clamp(max=1.0) * to / d - 0.1 * strength * vel)
+        robot.write_external_wrench_to_sim(f, _torch.zeros_like(f), body_ids=ids)
+        try:
+            state["hand_pull_n"] = strength
+        except NameError:
+            pass
+
     def _safe_step(actions):
+        if cli.hand_pull is not None:
+            _apply_hand_pull()
         obs, rew, dones, extras = _orig_step(actions)
         rew = _torch.nan_to_num(rew, nan=0.0, posinf=0.0, neginf=0.0)
         hit = rew.abs() > REWARD_CLAMP
@@ -482,6 +537,21 @@ def main():
         for g in runner.alg.optimizer.param_groups:
             g["lr"] = lr
 
+    if cli.noise_std is not None:
+        import torch as _t
+        _dist = runner.alg.actor.distribution
+        _p = getattr(_dist, "std_param", None)
+        if _p is None:
+            _p = getattr(_dist, "log_std_param")
+            with _t.no_grad():
+                _p.clamp_(min=float(_t.log(_t.tensor(cli.noise_std))))
+            _now = _p.detach().exp()
+        else:
+            with _t.no_grad():
+                _p.clamp_(min=cli.noise_std)
+            _now = _p.detach()
+        print(f"  [noise_std] exploration std raised to >= {cli.noise_std} "
+              f"(now mean {_now.mean():.3f}, min {_now.min():.3f})")
     if cli.learning_rate is not None:
         set_lr(cli.learning_rate)
         print(f"  learning rate set to {cli.learning_rate:.2e}")
