@@ -675,6 +675,7 @@
   .lab-chip{display:inline-flex; align-items:center; gap:.3rem; font-size:.8rem; white-space:nowrap;}
   .lab-swatch{display:inline-block; width:10px; height:10px; border-radius:2px;}
   .lab-net-wrap{position:relative;}
+  #lab-wires{display:block; width:100%; height:250px;}
   #lab-net-canvas{display:block; width:100%; height:520px; background:var(--bg); border:1px solid var(--line); border-radius:8px;}
   .lab-tip{position:absolute; background:var(--bg-raised); border:1px solid var(--line); border-radius:6px; padding:.25rem .5rem; font-size:.8rem; pointer-events:none; white-space:pre; z-index:4; box-shadow:0 4px 12px rgba(0,0,0,.25);}
   .lab-pup-grip{position:absolute; left:1px; right:1px; height:13px; margin-top:-5px; line-height:13px; text-align:center; font-size:10px; color:var(--muted); background:var(--bg-raised); border-top:1px solid var(--line); border-bottom:1px solid var(--line); cursor:ns-resize; touch-action:none; user-select:none;}
@@ -1955,7 +1956,7 @@
   </section>
 
   <section class="lab-sec" id="lab-sec-net">
-    <h3>Its brain, live <span class="lab-muted">— each joint's wire goes left to its sensors and right to its muscles; hover to follow one, click to keep it lit</span></h3>
+    <h3>Its brain, live <span class="lab-muted">— each joint's wire goes left to its sensors and right to its muscles; click a part of the robot, or one line</span></h3>
     <div id="lab-summary" class="lab-summary"><span id="lab-net-sum"></span> · <span id="lab-check">—</span></div>
     <div class="lab-toolbar">
       <label class="lab-chip">order
@@ -1966,6 +1967,10 @@
         </select></label>
       <button type="button" id="lab-resort" class="lab-btn-small" title="Sort again by the activity of the current window">re-sort</button>
       <label class="lab-chip">messages per layer <input type="range" id="lab-topk" min="5" max="200" value="40"> <span id="lab-topk-v">40</span></label>
+      <span class="lab-seg" title="Line intensity: each line shines with what it carries now. Particles: dots that travel along the lines.">show
+        <button type="button" class="lab-btn-small" data-netmode="intensity">line intensity</button>
+        <button type="button" class="lab-btn-small" data-netmode="particles">particles</button>
+      </span>
       <button type="button" id="lab-net-fold" class="lab-btn-small" aria-controls="lab-net-canvas"></button>
       <span id="lab-net-instant" class="lab-muted"></span>
     </div>
@@ -1974,7 +1979,16 @@
       <div id="lab-pup-grip" class="lab-pup-grip" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Size of the puppet" hidden></div>
       <div id="lab-net-tip" class="lab-tip" hidden></div>
     </div>
-    <div class="lab-muted lab-caption">Colour: teal negative · black zero · orange positive. Lines: orange excites, teal inhibits; thickness = |weight × activation| relative to the strongest of that layer pair. Hover a neuron for its name.</div>
+    <div class="lab-muted lab-caption">Colour: teal negative · black zero · orange positive. Lines: orange excites, teal inhibits; thickness = |weight × activation| relative to the strongest of that layer pair. In line intensity, full light = the largest of the last seconds. Hover a neuron for its name.</div>
+  </section>
+
+  <section class="lab-sec" id="lab-sec-wires">
+    <h3>Picked lines over time <span id="lab-wires-sub" class="lab-muted"></span> <button type="button" id="lab-wires-clear" class="lab-btn-small" hidden>Clear</button></h3>
+    <div id="lab-wires-wrap" class="lab-strip">
+      <canvas id="lab-wires"></canvas>
+      <div class="lab-cursor" hidden><div class="lab-cursor-grip"></div></div>
+      <div class="lab-select" hidden></div>
+    </div>
   </section>
 
   <!-- Live with live (José, 2026-12-15): the charts of now sit right under the network of now. -->

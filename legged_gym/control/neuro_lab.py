@@ -138,6 +138,14 @@ def _q8(vec: np.ndarray) -> tuple:
     return base64.b64encode(q.tobytes()).decode(), scale
 
 
+def _q16(vec: np.ndarray) -> tuple:
+    """The same in 16 bits: (base64 int16, scale, 16). For the sensors and the orders, drawn over
+    time: one scale holds accelerations (10) and joint angles (0.1), and 8 bits made steps of those."""
+    scale = float(np.max(np.abs(vec))) if vec.size else 0.0
+    q = np.round(vec / (scale or 1.0) * 32767.0).astype("<i2")
+    return base64.b64encode(q.tobytes()).decode(), scale, 16
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48] or "experiment"
 
@@ -637,7 +645,8 @@ class NeuroLab:
                 continue
             enc = None
             if fr["layers"] is not None:
-                enc = [_q8(x) for x in fr["layers"]]
+                ends = (0, len(fr["layers"]) - 1)
+                enc = [_q16(x) if i in ends else _q8(x) for i, x in enumerate(fr["layers"])]
             out.append({**{k: v for k, v in fr.items() if k != "layers"}, "layers": enc})
             if len(out) >= MAX_FRAMES_PER_POLL:
                 break

@@ -35,3 +35,28 @@ def test_every_panel_can_fold():
     assert html.index("/fold.js") < html.index("/app.js")
     for tag, body in re.findall(r'<section class="((?:panel-section|lab-sec)[^>]*)>\s*(.{0,60})', html, re.S):
         assert re.match(r'<div class="section-head"|<h3|<div [^>]*data-fold-head|<button[^>]*id="lab-layers"', body), tag
+
+
+def test_a_hands_sensors_are_the_light_version_of_its_colour():
+    """José, 2026-12-15: left hand blue, right hand orange, and their pressure sensors the same, lighter."""
+    puppet = (ROOT / "web/puppet.js").read_text()
+    assert "lighten(COLORS[e.part], e.tip != null ? SENSOR" in puppet
+    assert "TOUCH" not in puppet
+
+
+def test_picked_lines_sit_between_the_network_and_the_rewards():
+    page = (ROOT / "web/index.html").read_text()
+    at = [page.index(f'id="{i}"') for i in ("lab-sec-net", "lab-sec-wires", "lab-sec-strip")]
+    assert at == sorted(at)
+
+
+def test_the_ends_of_the_network_travel_in_16_bits():
+    import base64
+
+    import numpy as np
+
+    from legged_gym.control.neuro_lab import _q16
+    x = np.array([9.81, 0.1, -0.02, 0.0], np.float32)
+    b64, scale, bits = _q16(x)
+    back = np.frombuffer(base64.b64decode(b64), "<i2") / 32767 * scale
+    assert bits == 16 and np.allclose(back, x, atol=1e-3)

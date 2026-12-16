@@ -11,7 +11,8 @@ window.Puppet = (() => {
   const PARTS = ['command', 'imu', 'left_hand', 'left_arm', 'left_leg', 'trunk', 'right_leg', 'right_arm', 'right_hand', 'other'];
   const COLORS = { command: '#cfd8e3', imu: '#efe28a', left_hand: '#4f9dff', left_arm: '#4fd1c1', left_leg: '#7fcf4a', trunk: '#e8b03a',
     right_leg: '#c77dff', right_arm: '#ff5d8f', right_hand: '#ff7a3d', other: '#8e9aa6' };
-  const TOUCH = '#ffee33', TRACK = 2.7, LABEL = 100, LEAD = 14, GAP = 11, CORNER = 5;
+  const SENSOR = 0.45; // a pressure sensor: its hand's colour, light
+  const TRACK = 2.7, LABEL = 100, LEAD = 14, GAP = 11, CORNER = 5;
   const FINGER = { thumb: 0.67, index: 0.745, middle: 0.81, ring: 0.875, pinky: 0.935, little: 0.935 };
   const clean = (s) => String(s).replace(/ (ant)?agonist$/, '').replace(/_joint$/, '');
 
@@ -86,7 +87,7 @@ window.Puppet = (() => {
     list.sort((a, b) => PARTS.indexOf(a.part) - PARTS.indexOf(b.part) || a.d - b.d);
     const tone = {};
     const span = (key) => { let at = 0; for (const e of list) { e[`${key}At`] = at; at += e[key].length; } return at; };
-    list.forEach((e) => { const i = tone[e.part] = (tone[e.part] ?? -1) + 1; e.color = e.tip != null ? TOUCH : lighten(COLORS[e.part], [0, 0.28, 0.52][i % 3]); });
+    list.forEach((e) => { const i = tone[e.part] = (tone[e.part] ?? -1) + 1; e.color = lighten(COLORS[e.part], e.tip != null ? SENSOR : /_hand$/.test(e.part) ? 0 : [0, 0.28, 0.52][i % 3]); });
     const inOrder = list.flatMap((e) => e.rows), outOrder = list.flatMap((e) => e.outs);
     if (span('rows') !== nIn || span('outs') !== nOut || new Set(inOrder).size !== nIn) return null; // not this network
     return { list, nIn, nOut, inOrder, outOrder, withIn: list.filter((e) => e.rows.length), withOut: list.filter((e) => e.outs.length) };
@@ -161,6 +162,14 @@ window.Puppet = (() => {
   }
   function trace(ctx, path) { ctx.beginPath(); path.p.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); }
 
+  // The limbs, in puppet units, with their width: what body() paints and what a click finds.
+  const LIMBS = {
+    leg: [[[[0.09, 0.56], [0.165, 0.75], [0.222, 0.9]], 24], [[[0.222, 0.94], [0.275, 0.95]], 17]],
+    arm: [[[[0.28, 0.27], [0.45, 0.31], [0.6, 0.31]], 24]],
+    hand: ['thumb', 'index', 'middle', 'ring', 'pinky'].map((f) => [[[FINGER[f], 0.36], [FINGER[f], f === 'thumb' ? 0.7 : 0.76]], f === 'thumb' ? 20 : 17]),
+  };
+  const PALM = [0.64, 0.2, 0.965, 0.44];
+  const TORSO = [[-0.25, 0.21], [0.25, 0.21], [0.09, 0.43], [0.12, 0.6], [-0.12, 0.6], [-0.09, 0.43]];
   function body(ctx, lay, ink) {
     const { X, Y, g } = lay, u = g.h / 280;
     const limb = (pts, width, color) => {
@@ -179,46 +188,71 @@ window.Puppet = (() => {
     };
     for (const s of [-1, 1]) {
       const n = s < 0 ? 'left' : 'right', leg = COLORS[`${n}_leg`], arm = COLORS[`${n}_arm`], hand = COLORS[`${n}_hand`];
-      limb([[s * 0.09, 0.56], [s * 0.165, 0.75], [s * 0.222, 0.9]], 24, leg);
-      limb([[s * 0.222, 0.94], [s * 0.275, 0.95]], 17, leg);
-      limb([[s * 0.28, 0.27], [s * 0.45, 0.31], [s * 0.6, 0.31]], 24, arm);
-      for (const f of ['thumb', 'index', 'middle', 'ring', 'pinky']) limb([[s * FINGER[f], 0.36], [s * FINGER[f], f === 'thumb' ? 0.7 : 0.76]], f === 'thumb' ? 20 : 17, hand);
-      shape(hand, () => ctx.roundRect(Math.min(X(s * 0.64), X(s * 0.965)), Y(0.2), Math.abs(X(0.965) - X(0.64)), Y(0.44) - Y(0.2), 14 * u));
+      for (const [k, color] of [['leg', leg], ['arm', arm], ['hand', hand]]) for (const [pts, wide] of LIMBS[k]) limb(pts.map(([d, y]) => [s * d, y]), wide, color);
+      const [p0, q0, p1, q1] = PALM;
+      shape(hand, () => ctx.roundRect(Math.min(X(s * p0), X(s * p1)), Y(q0), Math.abs(X(p1) - X(p0)), Y(q1) - Y(q0), 14 * u));
     }
     limb([[0, 0.16], [0, 0.24]], 20, COLORS.trunk);
-    shape(COLORS.trunk, () => { ctx.moveTo(X(-0.25), Y(0.21)); ctx.lineTo(X(0.25), Y(0.21)); ctx.lineTo(X(0.09), Y(0.43)); ctx.lineTo(X(0.12), Y(0.6)); ctx.lineTo(X(-0.12), Y(0.6)); ctx.lineTo(X(-0.09), Y(0.43)); ctx.closePath(); });
+    shape(COLORS.trunk, () => { TORSO.forEach(([d, y], i) => (i ? ctx.lineTo(X(d), Y(y)) : ctx.moveTo(X(d), Y(y)))); ctx.closePath(); });
     shape(COLORS.trunk, () => ctx.ellipse(X(0), Y(0.1), 27 * u, Y(0.18) - Y(0.1), 0, 0, 2 * Math.PI));
     ctx.fillStyle = ink.muted; ctx.font = `600 ${Math.max(9, Math.min(12, 11 * u))}px -apple-system, sans-serif`; ctx.textAlign = 'center';
     if (g.h > 150) { ctx.fillText('LEFT HAND', X(-0.8), Y(0.14)); ctx.fillText('RIGHT HAND', X(0.8), Y(0.14)); }
     ctx.textAlign = 'start';
   }
 
-  // values: e.id -> {in: 0..1, out: -1..1 | null}; focus: e.id lit while the rest fades.
-  function draw(ctx, lay, values, focus, ink) {
-    const { wires, g } = lay;
+  // A line is one direction of one wire: `${e.id}:in` (its sensors to the network) or
+  // `${e.id}:out` (the network's orders to its muscles). `lit` is the Set of lines picked, or null:
+  // then all are equal.
+  const keysOf = (e) => [...(e.rows.length ? [`${e.id}:in`] : []), ...(e.outs.length ? [`${e.id}:out`] : [])];
+  const eachLine = (lay, fn) => lay.wires.forEach((w, i) => { if (w.in) fn(`${w.e.id}:in`, w.in, w, i, false); if (w.out) fn(`${w.e.id}:out`, w.out, w, i, true); });
+
+  // Under everything that moves: the body and the wires at rest.
+  function under(ctx, lay, lit, dim, ink) {
+    const { g } = lay;
     body(ctx, lay, ink);
-    if (g.h > 150 && wires.some((w) => w.e.tip != null)) {
-      ctx.font = '600 10px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = TOUCH;
-      for (const s of [-1, 1]) ctx.fillText('■ fingertip pressure', lay.X(s * 0.8), lay.Y(0.33));
+    if (g.h > 150 && lay.wires.some((w) => w.e.tip != null)) {
+      ctx.font = '600 10px -apple-system, sans-serif'; ctx.textAlign = 'center';
+      for (const s of [-1, 1]) { ctx.fillStyle = lighten(COLORS[s < 0 ? 'left_hand' : 'right_hand'], SENSOR); ctx.fillText('■ fingertip pressure', lay.X(s * 0.8), lay.Y(0.33)); }
       ctx.textAlign = 'start';
     }
-    const on = (w) => !focus || focus === w.e.id;
     ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
-    for (const pass of focus ? [false, true] : [true]) for (const w of wires) {
-      if (on(w) !== pass) continue;
-      ctx.strokeStyle = w.color; ctx.lineWidth = focus && pass ? 2.4 : 1.15;
-      ctx.globalAlpha = pass ? (focus ? 1 : 0.72) : 0.1;
-      if (w.in) trace(ctx, w.in);
-      if (w.out) trace(ctx, w.out);
-    }
+    for (const pass of lit ? [false, true] : [true]) eachLine(lay, (key, path, w) => {
+      if ((!lit || lit.has(key)) !== pass) return;
+      ctx.strokeStyle = w.color; ctx.lineWidth = lit && pass && !dim ? 2.4 : 1.15;
+      ctx.globalAlpha = dim ? (pass ? (lit ? 0.22 : 0.1) : 0.05) : pass ? (lit ? 1 : 0.72) : 0.1;
+      trace(ctx, path);
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  // "Line intensity": each line as bright as what it carries now. level(key) -> 0..1
+  function glow(ctx, lay, lit, level) {
+    ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+    eachLine(lay, (key, path, w) => {
+      if (lit && !lit.has(key)) return;
+      const a = level(key);
+      if (a < 0.02) return;
+      ctx.strokeStyle = w.color;
+      if (a > 0.25) { ctx.globalAlpha = 0.22 * a; ctx.lineWidth = lit ? 7 : 4; trace(ctx, path); }
+      ctx.globalAlpha = a; ctx.lineWidth = (lit ? 1.4 : 1) + 1.2 * a; trace(ctx, path);
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  // Over the wires: junctions, the brackets on the columns, names and pads.
+  // values: e.id -> {in: 0..1, out: -1..1 | null}
+  function over(ctx, lay, values, lit, ink) {
+    const { wires, g } = lay;
+    const on = (key) => !lit || lit.has(key);
     for (const w of wires) {
-      const v = values[w.e.id] || {}, lit = on(w);
-      ctx.globalAlpha = lit ? 1 : 0.25;
-      ctx.fillStyle = w.color;
+      const v = values[w.e.id] || {}, inOn = w.in && on(`${w.e.id}:in`), outOn = w.out && on(`${w.e.id}:out`);
+      const al = (yes) => { ctx.globalAlpha = yes ? 1 : 0.25; ctx.fillStyle = w.color; };
+      al(inOn || outOn);
       if (w.in && w.out) { ctx.beginPath(); ctx.arc(w.x, w.ry, 2, 0, 2 * Math.PI); ctx.fill(); } // a real junction
       // the bracket of its neurons on each column, and its name on the wire
-      if (w.in) { ctx.fillRect(g.xIn - 3, w.inY - w.inH / 2 + 0.5, 3, Math.max(1, w.inH - 1)); name(ctx, w.e.label, g.xIn - LEAD - 2, w.inLab, 'right', w.color, ink, focus === w.e.id); }
-      if (w.out) { ctx.fillRect(g.xOut, w.outY - w.outH / 2 + 0.5, 3, Math.max(1, w.outH - 1)); name(ctx, w.e.label, g.xOut + LEAD + 2, w.outLab, 'left', w.color, ink, focus === w.e.id); }
+      if (w.in) { al(inOn); ctx.fillRect(g.xIn - 3, w.inY - w.inH / 2 + 0.5, 3, Math.max(1, w.inH - 1)); name(ctx, w.e.label, g.xIn - LEAD - 2, w.inLab, 'right', w.color, ink, lit && inOn); }
+      if (w.out) { al(outOn); ctx.fillRect(g.xOut, w.outY - w.outH / 2 + 0.5, 3, Math.max(1, w.outH - 1)); name(ctx, w.e.label, g.xOut + LEAD + 2, w.outLab, 'left', w.color, ink, lit && outOn); }
+      al(inOn || outOn);
       pad(ctx, w, v, ink, lay);
     }
     ctx.globalAlpha = 1;
@@ -254,51 +288,76 @@ window.Puppet = (() => {
     ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI);
     ctx.fillStyle = ink.bg; ctx.fill();
     const a = sensor ? v.in || 0 : Math.abs(v.out || 0);
-    ctx.save(); ctx.globalAlpha *= Math.min(1, 0.1 + a); ctx.fillStyle = sensor ? '#ffe66b' : (v.out || 0) >= 0 ? '#ff7a3d' : '#4fd1c1'; ctx.fill(); ctx.restore();
+    ctx.save(); ctx.globalAlpha *= Math.min(1, 0.1 + a); ctx.fillStyle = sensor ? w.color : (v.out || 0) >= 0 ? '#ff7a3d' : '#4fd1c1'; ctx.fill(); ctx.restore();
     ctx.strokeStyle = w.color; ctx.lineWidth = 1.6; ctx.stroke();
   }
 
-  // What travels: sensor signals down to the input, orders back from the output to the joint.
-  function pulses(ctx, lay, values, focus, now) {
+  // "Particles", what travels: sensor signals down to the input, orders back from the output to the joint.
+  function pulses(ctx, lay, values, lit, now) {
     ctx.fillStyle = '#ffffff';
-    lay.wires.forEach((w, i) => {
-      if (focus && focus !== w.e.id) return;
-      const v = values[w.e.id] || {};
-      for (const [path, a, back] of [[w.in, v.in || 0, false], [w.out, Math.abs(v.out || 0), true]]) {
-        if (!path || (a < 0.2 && !focus)) continue;
-        const s = (now * 0.16 + i * 97) % path.total;
-        const [x, y] = along(path, back ? path.total - s : s);
-        ctx.globalAlpha = 0.35 + 0.6 * Math.min(1, a);
-        ctx.beginPath(); ctx.arc(x, y, 1.1 + 1.2 * Math.min(1, a), 0, 2 * Math.PI); ctx.fill();
-      }
+    eachLine(lay, (key, path, w, i, back) => {
+      if (lit && !lit.has(key)) return;
+      const v = values[w.e.id] || {}, a = back ? Math.abs(v.out || 0) : v.in || 0;
+      if (a < 0.2 && !lit) return;
+      const s = (now * 0.16 + i * 97) % path.total;
+      const [x, y] = along(path, back ? path.total - s : s);
+      ctx.globalAlpha = 0.35 + 0.6 * Math.min(1, a);
+      ctx.beginPath(); ctx.arc(x, y, 1.1 + 1.2 * Math.min(1, a), 0, 2 * Math.PI); ctx.fill();
     });
     ctx.globalAlpha = 1;
   }
 
-  // The entity under the mouse: a pad, a neuron's label or bracket, or any stretch of its wire.
-  function hit(lay, x, y) {
-    let best = null, d = 9;
-    for (const w of lay.wires) { const q = Math.hypot(w.x - x, w.y - y) - (w.e.box ? 16 : 0); if (q < d) { d = q; best = w; } }
-    if (best) return best.e;
-    const g = lay.g;
-    if (y >= g.top && y <= g.bot) {
-      for (const w of lay.wires) {
-        if (w.in && x > g.xIn - LABEL && x < g.xIn && Math.abs(y - w.inLab) <= GAP / 2) return w.e;
-        if (w.out && x < g.xOut + LABEL && x > g.xOut && Math.abs(y - w.outLab) <= GAP / 2) return w.e;
-      }
+  function segDist(x, y, [ax, ay], [bx, by]) {
+    const L2 = (bx - ax) ** 2 + (by - ay) ** 2 || 1;
+    const f = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L2));
+    return Math.hypot(ax + f * (bx - ax) - x, ay + f * (by - ay) - y);
+  }
+  // The part of the body painted under a point.
+  function partAt(lay, x, y) {
+    const { X, Y, g } = lay, u = g.h / 280;
+    if (y > g.h) return null;
+    const s = x < X(0) ? -1 : 1, side = s < 0 ? 'left' : 'right', q = [s * (x - X(0)) + X(0), y];
+    if (q[0] >= X(PALM[0]) && q[0] <= X(PALM[2]) && y >= Y(PALM[1]) && y <= Y(PALM[3])) return `${side}_hand`;
+    for (const k of ['hand', 'arm', 'leg']) for (const [pts, wide] of LIMBS[k]) for (let i = 1; i < pts.length; i++) {
+      if (segDist(q[0], y, [X(pts[i - 1][0]), Y(pts[i - 1][1])], [X(pts[i][0]), Y(pts[i][1])]) <= wide * u / 2 + 2) return `${side}_${k}`;
     }
-    d = 2.5;
-    for (const w of lay.wires) for (const path of [w.in, w.out]) {
-      if (!path) continue;
-      for (let i = 1; i < path.p.length; i++) {
-        const [ax, ay] = path.p[i - 1], [bx, by] = path.p[i], L2 = (bx - ax) ** 2 + (by - ay) ** 2 || 1;
-        const f = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L2));
-        const q = Math.hypot(ax + f * (bx - ax) - x, ay + f * (by - ay) - y);
-        if (q < d) { d = q; best = w; }
-      }
+    let inside = Math.hypot((x - X(0)) / (27 * u), (y - Y(0.1)) / (Y(0.18) - Y(0.1))) <= 1;
+    for (let i = 0, j = TORSO.length - 1; i < TORSO.length; j = i++) {
+      const [ax, ay] = [X(TORSO[i][0]), Y(TORSO[i][1])], [bx, by] = [X(TORSO[j][0]), Y(TORSO[j][1])];
+      if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
     }
-    return best && best.e;
+    return inside ? 'trunk' : null;
   }
 
-  return { COLORS, build, room, layout, draw, pulses, hit };
+  // What is under the mouse: {keys: its lines, title, e: the one wire it is about, if one}.
+  // A part of the body, its dots included, is all its input lines; a stretch of wire or its name
+  // is that line alone.
+  function hit(lay, x, y) {
+    const g = lay.g, one = (e, dir) => ({ e, keys: dir ? [`${e.id}:${dir}`] : keysOf(e), title: e.label });
+    const all = (part, only) => {
+      const keys = lay.wires.filter((w) => w.in && w.e.part === part && (!only || w.e.tip != null)).map((w) => `${w.e.id}:in`);
+      return keys.length ? { e: null, keys, title: `${part.replace('_', ' ')}${only ? ', fingertip pressure' : ''}` } : null;
+    };
+    let best = null, d = 9;
+    for (const w of lay.wires) { const q = Math.hypot((w.e.tip != null ? lay.X(w.e.tip) : w.x) - x, w.y - y) - (w.e.box ? 16 : 0); if (q < d) { d = q; best = w; } }
+    if (best) return best.e.box || best.e.chip ? one(best.e) : all(best.e.part) || one(best.e);
+    if (g.h > 150 && Math.abs(y - lay.Y(0.33) + 3) < 8) for (const s of [-1, 1]) if (Math.abs(x - lay.X(s * 0.8)) < 54) { const h = all(s < 0 ? 'left_hand' : 'right_hand', true); if (h) return h; }
+    if (y >= g.top && y <= g.bot) {
+      for (const w of lay.wires) {
+        if (w.in && x > g.xIn - LABEL && x < g.xIn && Math.abs(y - w.inLab) <= GAP / 2) return one(w.e, 'in');
+        if (w.out && x < g.xOut + LABEL && x > g.xOut && Math.abs(y - w.outLab) <= GAP / 2) return one(w.e, 'out');
+      }
+    }
+    d = 3;
+    let dir = null;
+    for (const w of lay.wires) for (const k of ['in', 'out']) {
+      const path = w[k];
+      if (path) for (let i = 1; i < path.p.length; i++) { const q = segDist(x, y, path.p[i - 1], path.p[i]); if (q < d) { d = q; best = w; dir = k; } }
+    }
+    if (best) return one(best.e, dir);
+    const part = partAt(lay, x, y);
+    return part && all(part);
+  }
+
+  return { COLORS, build, room, layout, under, glow, over, pulses, hit, keysOf };
 })();

@@ -25,7 +25,7 @@
     hiddenTerms: new Set(), termColors: {},
     rowScale: {}, check: null, topK: 40, anim: null, netDirty: true, lastNetKey: '',
     netEdges: [], strip: null, drag: null, perf: {},
-    trainings: null, trId: null, pupH: 300, focus: null, runs: null, order: 'body', orderUser: false,
+    trainings: null, trId: null, pupH: 300, sel: new Set(), selName: '', hover: null, netMode: 'intensity', glow: {}, sigRef: {}, sigSwing: {}, edgeRef: {}, runs: null, order: 'body', orderUser: false,
     actOrder: {}, selJoint: null, jointState: null, rewardTerms: null,
   };
   window.__lab = L; // for debugging from the console: __lab.perf, __lab.frames
@@ -64,7 +64,7 @@
   // half the screen with two tabs. Operation = the controls (#panel). Training = this lab. The
   // Training tab always shows the policy that is driving; picking another one switches to it, and
   // every chart keeps its place so the two can be compared.
-  const LS_TAB = 'giar.side.tab.v1', LS_SPLIT = 'giar.side.width.v1', LS_TREE = 'giar.lab.tree.v1', LS_TRAINING = 'giar.lab.training.v1', LS_PUPPET = 'giar.lab.puppet.v1', LS_REWARDS = 'giar.lab.rewards.v1', LS_LAYERS = 'giar.lab.layers.v1', LS_NET = 'giar.lab.net.v1';
+  const LS_TAB = 'giar.side.tab.v1', LS_SPLIT = 'giar.side.width.v1', LS_TREE = 'giar.lab.tree.v1', LS_TRAINING = 'giar.lab.training.v1', LS_PUPPET = 'giar.lab.puppet.v1', LS_REWARDS = 'giar.lab.rewards.v1', LS_LAYERS = 'giar.lab.layers.v1', LS_NET = 'giar.lab.net.v1', LS_MODE = 'giar.lab.netmode.v1';
   const mainEl = document.querySelector('main');
   const panelEl = document.getElementById('panel');
   const split = document.getElementById('side-split');
@@ -244,7 +244,8 @@
       L.check = r.check;
       if (r.frames.length) {
         for (const f of r.frames) {
-          f.L = f.layers ? f.layers.map(([b, s]) => ({ q: b64i8(b), s })) : null;
+          // 16 bits at the two ends: s is kept so that q / 127 * s is the value in both cases
+          f.L = f.layers ? f.layers.map(([b, s, bits]) => (bits === 16 ? { q: new Int16Array(b64i8(b).buffer), s: s * 127 / 32767, top: s } : { q: b64i8(b), s, top: s })) : null;
           delete f.layers;
           L.frames.push(f);
         }
@@ -443,6 +444,7 @@
     const i0 = lowerBound(a), i1 = lowerBound(b + 1e-9);
     const fr = L.frames.slice(Math.max(0, i0 - 1), Math.min(L.frames.length, i1 + 1));
     updateScales(fr);
+    drawWires(fr, a, b);
     if (!L.strip[0].canvas.clientWidth) return; // folded: the scales above still serve the network
     L.perf.charts = {};
     for (const c of L.strip) {
@@ -609,8 +611,8 @@
     tip.innerHTML = '';
     tip.appendChild(el('div', 'lab-muted', head));
     const top = vals.sort((p, q) => Math.abs(q[1]) - Math.abs(p[1]));
-    for (const [t, v] of top.slice(0, 12)) {
-      const d = el('div'), sw = el('span', 'lab-swatch'); sw.style.background = lineColor(t);
+    for (const [t, v, color] of top.slice(0, 12)) {
+      const d = el('div'), sw = el('span', 'lab-swatch'); sw.style.background = color || lineColor(t);
       d.append(sw, document.createTextNode(t), el('b', null, fmt(v, 3))); tip.appendChild(d);
     }
     if (top.length > 12) tip.appendChild(el('div', 'lab-muted', `and ${top.length - 12} smaller`));
@@ -630,7 +632,7 @@
   // In the live network, "by the body" also orders the output (Puppet): see netOrder.
   const byBody = () => L.order === 'body' && !!puppet();
   function puppet() {
-    if (L.pupInfo !== L.info) { L.pupInfo = L.info; L.pup = L.info && L.info.available ? Puppet.build(L.info) : null; sizeNet(); }
+    if (L.pupInfo !== L.info) { L.pupInfo = L.info; L.pup = L.info && L.info.available ? Puppet.build(L.info) : null; keepSelection(); sizeNet(); }
     return L.pup;
   }
   function netOrder(li, n) {
@@ -741,7 +743,7 @@
         L.rowScale[li] = mx;
         return;
       }
-      const ss = valid.map((f) => f.L[li].s).sort((x, y) => x - y);
+      const ss = valid.map((f) => f.L[li].top).sort((x, y) => x - y);
       L[`scale${li}`] = ss[Math.floor(ss.length * 0.5)] || 1;
       L.rowScale[li] = null;
     });
@@ -749,7 +751,7 @@
 
   // ---- cursor, zoom ----
   function tAtX(x) {
-    const cv = L.strip[0].canvas;
+    const cv = L.strip[0].canvas.clientWidth ? L.strip[0].canvas : root.querySelector('#lab-wires');
     const [a, b] = stripWindow();
     const w = cv.clientWidth;
     return a + (x - ML) / (w - MR - ML) * (b - a);
@@ -759,6 +761,7 @@
     const wrap = root.querySelector('#lab-strip-charts');
     const cur = wrap.querySelector('.lab-cursor');
     const read = root.querySelector('#lab-cursor-read');
+    placeWireCursor();
     if (L.cursorT == null) { cur.hidden = true; read.textContent = 'Click the chart: cursor · drag across it: see that portion · double-click: reset · ✛ bottom right: drag down for height, sideways to zoom in time'; return; }
     const [a, b] = stripWindow();
     const w = L.strip[0].canvas.clientWidth;
@@ -783,15 +786,15 @@
 
   function bindStripMouse(wrap, cursor, sel) {
     const xIn = (e) => e.clientX - wrap.getBoundingClientRect().left;
-    cursor.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); L.drag = { kind: 'cursor' }; });
+    cursor.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); L.drag = { kind: 'cursor', wrap }; });
     wrap.addEventListener('mousedown', (e) => {
       const x = xIn(e);
       if (x < ML) return;
       e.preventDefault();
-      L.drag = { kind: 'maybe', x0: x };
+      L.drag = { kind: 'maybe', x0: x, wrap };
     });
     window.addEventListener('mousemove', (e) => {
-      if (!L.drag || !L.open) return;
+      if (!L.drag || !L.open || L.drag.wrap !== wrap) return;
       const x = xIn(e);
       if (L.drag.kind === 'cursor') { L.cursorT = tAtX(x); L.netDirty = true; placeCursor(); return; }
       if (Math.abs(x - L.drag.x0) > 5) {
@@ -803,7 +806,7 @@
     });
     wrap.addEventListener('dblclick', (e) => { if (xIn(e) >= ML) resetZoom(); });
     window.addEventListener('mouseup', (e) => {
-      if (!L.drag) return;
+      if (!L.drag || L.drag.wrap !== wrap) return;
       const d = L.drag;
       L.drag = null;
       sel.hidden = true;
@@ -828,18 +831,27 @@
     return out;
   }
 
+  // The strongest messages (weight x activation) of each pair of layers. With lines picked: from the
+  // first layer only those that leave the picked sensors, into the last only those that make the
+  // picked orders, and the rest stays as a faint background (off).
   function computeEdges(f) {
     const edges = [];
     if (!L.weights) return edges;
+    const ents = L.pup ? L.pup.list : [], picked = (dir, rows) => new Set(ents.filter((e) => L.sel.has(`${e.id}:${dir}`)).flatMap((e) => e[rows]));
+    const inRows = picked('in', 'rows'), outRows = picked('out', 'outs'), last = L.weights.length - 1;
     for (let l = 0; l < L.weights.length; l++) {
       const { out, in: nin, w } = L.weights[l];
       const a = act(f, l);
       if (a.length !== nin) continue;
+      const from = l === 0 && inRows.size ? inRows : null, to = l === last && outRows.size ? outRows : null;
+      const is = from ? [...from] : null, ni = is ? is.length : nin;
       const K = L.topK;
       const best = []; let minAbs = 0, minIdx = -1;
       for (let j = 0; j < out; j++) {
+        if (to && !to.has(j)) continue;
         const row = j * nin;
-        for (let i = 0; i < nin; i++) {
+        for (let n = 0; n < ni; n++) {
+          const i = is ? is[n] : n;
           const v = w[row + i] * a[i];
           const av = v < 0 ? -v : v;
           if (best.length < K) {
@@ -852,10 +864,194 @@
           }
         }
       }
-      const mx = Math.max(1e-9, ...best.map((e) => e.av));
-      for (const e of best) { e.rel = e.av / mx; edges.push(e); }
+      const mx = Math.max(1e-9, ...best.map((e) => e.av)), off = L.sel.size > 0 && !from && !to;
+      // Intensity is in time too: against the strongest of the last seconds, not of this instant.
+      const ref = L.edgeRef[l] = Math.max(mx, (L.edgeRef[l] || 0) * 0.99), floor = best.length < K ? 0 : minAbs;
+      for (const e of best) {
+        e.rel = e.av / mx; e.lum = Math.max(0, (e.av - floor) / Math.max(1e-9, ref - floor)); e.off = off;
+        e.key = `m:${l}:${e.i}:${e.j}`;
+        if (!L.sel.has(e.key)) edges.push(e);
+      }
+    }
+    for (const key of L.sel) { // a message picked is always drawn, strong or not
+      const m = messageOf(key);
+      if (!m) continue;
+      const v = mainValue(key, f), rel = lightOf(key, f);
+      edges.push({ ...m, v, av: Math.abs(v), rel, lum: rel, off: false, key, picked: true });
     }
     return edges;
+  }
+
+  // ---------- lines: what each wire carries ----------
+  // Keys: Puppet's `${id}:in` / `${id}:out`, and `m:layer:from:to` for a message between neurons.
+  function messageOf(key) {
+    const m = /^m:(\d+):(\d+):(\d+)$/.exec(key);
+    return m && { l: +m[1], i: +m[2], j: +m[3] };
+  }
+  const entityOf = (key) => (L.pup ? L.pup.list.find((e) => e.id === key.replace(/:(in|out)$/, '')) : null) || null;
+  const valueAt = (f, li, j) => f.L[li].q[j] / 127 * f.L[li].s;
+  const newest = (t) => t.rows[t.rows.length - 1]; // the history's last frame: now
+  // The one quantity that stands for a line, its brightness and its lane: a joint's angle, a
+  // sensor's pressure, an order (agonist minus antagonist), and for a sensor of several axes the
+  // size of its first reading (an IMU: how fast it turns).
+  function lineSpec(key) {
+    if (!L.specs || L.specsOf !== L.pup) { L.specs = {}; L.specsOf = L.pup; }
+    if (L.specs[key]) return L.specs[key];
+    const m = messageOf(key), e = m ? null : entityOf(key), n = L.info.sizes.length;
+    let s = null;
+    if (m) {
+      const w = L.weights && L.weights[m.l];
+      if (!w) return null;
+      const k = w.w[m.j * w.in + m.i];
+      s = { color: k >= 0 ? '#ff7a3d' : '#4fd1c1', label: `${layerName(m.l, n)} ${m.i} → ${layerName(m.l + 1, n)} ${m.j}`, group: key, what: 'message', main: (f) => k * valueAt(f, m.l, m.i) };
+      s.parts = [{ label: 'message (weight × activation)', group: key, get: s.main }, { label: 'the neuron it leaves', group: `${key}a`, get: (f) => valueAt(f, m.l, m.i) }];
+    } else if (e && key.endsWith(':out')) {
+      const two = e.outs.length === 2, get = (j) => (f) => valueAt(f, n - 1, j);
+      s = { color: e.color, label: `${sided(e)} order`, group: 'out', what: two ? 'agonist − antagonist' : 'order',
+        main: two ? (f) => valueAt(f, n - 1, e.outs[0]) - valueAt(f, n - 1, e.outs[1]) : get(e.outs[0]) };
+      s.parts = e.outs.map((j, k) => ({ label: two ? `order now: ${k ? 'antagonist' : 'agonist'}` : `order ${j}`, group: 'out', get: get(j) }));
+    } else if (e) {
+      const first = e.terms.find((t) => /angle|pos/.test(t.name)) || e.terms[0], same = e.terms.filter((t) => t.name === first.name).map(newest);
+      s = { color: e.color, label: sided(e), group: first.name, what: first.name.replace(/_/g, ' '),
+        main: same.length === 1 ? (f) => valueAt(f, 0, same[0]) : (f) => Math.hypot(...same.map((r) => valueAt(f, 0, r))) };
+      s.parts = e.terms.map((t) => ({ label: /actions/.test(t.name) ? `last order: ${/antagonist/.test(t.label) ? 'antagonist' : /agonist/.test(t.label) ? 'agonist' : t.label}` : same.length > 1 ? `${t.name.replace(/_/g, ' ')} ${t.label}` : t.name === 'joint_angles' ? 'joint angle (rad)' : t.name.replace(/_/g, ' '),
+        group: t.name, get: (f) => valueAt(f, 0, newest(t)) }));
+    }
+    if (s) L.specs[key] = s;
+    return s;
+  }
+  const sided = (e) => { const s = /^(left|right)_/.exec(e.part); return s && !e.label.startsWith(s[1]) ? `${s[1]} ${e.label}` : e.label; };
+  const mainValue = (key, f) => { const s = lineSpec(key); return s && f && f.L ? s.main(f) : 0; };
+  const allLines = () => (L.pup ? L.pup.list.flatMap(Puppet.keysOf) : []);
+  // Full brightness of a line: its largest of the last 10 s, and never less than a quarter of the
+  // largest of its kind, so that a joint standing still does not shine with its own noise.
+  function refreshRefs() {
+    const end = L.frames.length && L.frames[L.frames.length - 1].t, kind = {}, own = {}, swing = {};
+    const fr = L.frames.slice(lowerBound(end - 10)).filter((f, i) => f.L && i % 2 === 0);
+    if (!fr.length) return;
+    for (const key of [...allLines(), ...[...L.sel].filter(messageOf)]) {
+      const s = lineSpec(key);
+      if (!s) continue;
+      let m = 0, lo = Infinity, hi = 0;
+      for (const f of fr) { const v = Math.abs(s.main(f)); m = Math.max(m, v); if (f.t > end - 3) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+      own[key] = m; kind[s.group] = Math.max(kind[s.group] || 0, m);
+      L.sigSwing[key] = { lo, hi }; swing[s.group] = Math.max(swing[s.group] || 1e-6, hi - lo);
+    }
+    for (const key in own) { const q = L.sigSwing[key]; q.much = Math.min(1, (q.hi - q.lo) / (0.2 * swing[lineSpec(key).group])); }
+    for (const key in own) L.sigRef[key] = Math.max(own[key], 0.25 * kind[lineSpec(key).group], 1e-6);
+  }
+  const refOf = (key) => L.sigRef[key] || Infinity;
+  // 0..1: how large the value is, and within that where it is in its swing of the last 3 s: a finger
+  // that oscillates around a bent position blinks too, instead of shining all the time.
+  function lightOf(key, f) {
+    const v = Math.abs(mainValue(key, f)), q = L.sigSwing[key], a = Math.min(1, v / refOf(key));
+    if (!q || !(q.hi > q.lo)) return a;
+    return a * (1 - 0.8 * q.much * (1 - Math.max(0, Math.min(1, (v - q.lo) / (q.hi - q.lo)))));
+  }
+
+  // ---------- picking lines ----------
+  const validKey = (k) => { const e = entityOf(k); return !!e && Puppet.keysOf(e).includes(k); };
+  function keepSelection() { // another policy: the same wires stay picked, its neurons are others
+    L.sel = new Set([...L.sel].filter(validKey)); L.glow = {}; L.sigRef = {}; L.sigSwing = {}; L.edgeRef = {}; L.hover = null;
+    if (!L.sel.size) L.selName = '';
+  }
+  // The lines lit now: the picked ones and what the mouse is on. null: none, all are equal.
+  function litLines() {
+    if (!L.sel.size && !L.hover) return null;
+    return L.hover ? new Set([...L.sel, ...L.hover.keys]) : L.sel;
+  }
+  function pickLines(h, add) {
+    const had = h.keys.every((k) => L.sel.has(k));
+    if (add) { h.keys.forEach((k) => (had ? L.sel.delete(k) : L.sel.add(k))); L.selName = ''; }
+    else { const same = had && L.sel.size === h.keys.length; L.sel = new Set(same ? [] : h.keys); L.selName = same ? '' : h.title; }
+    afterPick();
+  }
+  function afterPick() {
+    L.edgeRef = {}; L.netDirty = true; refreshRefs();
+    const ents = new Set([...L.sel].map(entityOf)), e = ents.size === 1 ? [...ents][0] : null;
+    const joint = e && e.joint != null ? e.joint : null;
+    if (joint !== L.selJoint) setJoint(joint);
+    drawStrip();
+  }
+
+  // The picked lines over time, one lane each, on the rewards' time axis. One wire alone opens into
+  // everything it carries. Lanes of the same kind share the height of their scale (each around its
+  // own middle), so a joint that moves more looks like it.
+  const MAX_LANES = 24;
+  function wireLanes() {
+    const keys = [...L.sel].filter(lineSpec), ents = new Set(keys.map((k) => entityOf(k) || k));
+    if (ents.size === 1) return keys.flatMap((k) => { const s = lineSpec(k); return s.parts.map((p) => ({ ...p, color: s.color })); });
+    return keys.map((k) => { const s = lineSpec(k); return { label: s.label, group: s.group, get: s.main, color: s.color }; });
+  }
+  function drawWires(fr, a, b) {
+    const cv = root.querySelector('#lab-wires'), sub = root.querySelector('#lab-wires-sub');
+    const n = L.sel.size, all = n && L.info && L.info.available ? wireLanes() : [], lanes = all.slice(0, MAX_LANES);
+    const one = n && new Set([...L.sel].map((k) => entityOf(k) || k)).size === 1 ? lineSpec([...L.sel][0]) : null;
+    sub.textContent = !n ? '— none picked'
+      : `— ${one ? one.label : `${L.selName ? `${L.selName}: ` : ''}${n} lines, ${[...new Set([...L.sel].map((k) => (lineSpec(k) || {}).what))].join(' / ')}`}${all.length > lanes.length ? ` (the first ${lanes.length} drawn)` : ''}`;
+    root.querySelector('#lab-wires-clear').hidden = !n;
+    if (!cv.clientWidth) return; // folded
+    const g = chartGeom(cv), { ctx } = g;
+    g.y1 = g.h - 24;
+    drawFrameChrome(g, {}, a, b);
+    L.wireLanes = lanes;
+    ctx.font = '11px -apple-system, sans-serif'; ctx.fillStyle = css('--muted'); ctx.textAlign = 'center';
+    for (const t of niceTicks(a, b)) ctx.fillText(`${+(t - (L.origin || 0)).toFixed(2)}`, xOf(g, a, b, t), g.h - 8);
+    ctx.textAlign = 'start'; ctx.fillText('time (s)', 8, g.h - 8);
+    const ok = fr.filter((f) => f.L && f.L.length === (L.info && L.info.sizes ? L.info.sizes.length : 0) && f.L[0].q.length === L.info.sizes[0]);
+    if (!n || !ok.length) {
+      ctx.font = '13px -apple-system, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(!n ? 'Click a line of the network, or a part of the robot, to see it here over time'
+        : (curStatus() || {}).paused ? 'The robot is stopped: PLAY ROBOT to see its signals' : 'waiting for activations…', (g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2);
+      ctx.textAlign = 'start';
+      return;
+    }
+    const H = (g.y1 - g.y0) / lanes.length, span = {};
+    for (const l of lanes) {
+      l.v = ok.map(l.get); l.lo = Math.min(...l.v); l.hi = Math.max(...l.v);
+      span[l.group] = Math.max(span[l.group] || 1e-3, l.hi - l.lo);
+    }
+    lanes.forEach((l, i) => {
+      const y0 = g.y0 + i * H, y1 = y0 + H, mid = (l.lo + l.hi) / 2, half = span[l.group] / 2 * 1.15;
+      const y = (v) => (y0 + y1) / 2 - (v - mid) / half * (H / 2 - 1);
+      if (i) { ctx.strokeStyle = css('--line'); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(g.x0, y0); ctx.lineTo(g.x1, y0); ctx.stroke(); }
+      if (Math.abs(mid) < half) { ctx.strokeStyle = css('--muted'); ctx.globalAlpha = 0.5; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(g.x0, y(0)); ctx.lineTo(g.x1, y(0)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+      ctx.strokeStyle = l.color; ctx.lineWidth = H > 30 ? 1.8 : 1.3;
+      ctx.save(); ctx.beginPath(); ctx.rect(g.x0, g.y0, g.x1 - g.x0, g.y1 - g.y0); ctx.clip();
+      ctx.beginPath(); ok.forEach((f, k) => { const x = xOf(g, a, b, f.t); if (k && !f.reset && f.t - ok[k - 1].t < 3 * L.dt) ctx.lineTo(x, y(l.v[k])); else ctx.moveTo(x, y(l.v[k])); });
+      ctx.stroke(); ctx.restore();
+      ctx.lineWidth = 1;
+      const px = Math.max(8, Math.min(12, H - 1)), my = (y0 + y1) / 2 + px * 0.35;
+      ctx.font = `${px}px -apple-system, sans-serif`; ctx.fillStyle = l.color;
+      ctx.fillText(l.label, 8, my, ML - 14);
+      ctx.fillStyle = css('--muted');
+      if (H > 40) { ctx.font = '10px -apple-system, sans-serif'; ctx.fillText(fmt(mid + half / 1.15, 2), g.x1 + 6, y0 + 11); ctx.fillText(fmt(mid - half / 1.15, 2), g.x1 + 6, y1 - 4); }
+      ctx.font = `600 ${Math.min(11, px)}px -apple-system, sans-serif`; ctx.fillStyle = css('--ink');
+      ctx.fillText(fmt(l.v[l.v.length - 1], 2), g.x1 + 6, my);
+    });
+  }
+  function placeWireCursor() {
+    const cv = root.querySelector('#lab-wires'), cur = root.querySelector('#lab-wires-wrap .lab-cursor'), w = cv.clientWidth;
+    if (L.cursorT == null || !w) { cur.hidden = true; return; }
+    const [a, b] = stripWindow(), x = ML + (L.cursorT - a) / (b - a) * (w - MR - ML);
+    cur.hidden = x < ML || x > w - MR; cur.style.left = `${x}px`;
+  }
+  function bindWires() {
+    const wrap = root.querySelector('#lab-wires-wrap'), cv = root.querySelector('#lab-wires');
+    bindStripMouse(wrap, wrap.querySelector('.lab-cursor'), wrap.querySelector('.lab-select'));
+    cv.addEventListener('mousemove', (e) => {
+      const [a, b] = stripWindow(), x = e.clientX - cv.getBoundingClientRect().left;
+      const f = x < ML || x > cv.clientWidth - MR || !L.sel.size ? null : frameAt(a + (x - ML) / (cv.clientWidth - MR - ML) * (b - a));
+      chartTip(e, f ? `${fmt(f.t - (L.origin || 0), 2)} s` : '', f && f.L && (L.wireLanes || []).map((l) => [l.label, l.get(f), l.color]));
+    });
+    cv.addEventListener('mouseleave', () => chartTip());
+    root.querySelector('#lab-wires-clear').onclick = () => { L.sel = new Set(); L.selName = ''; afterPick(); };
+    root.querySelectorAll('[data-netmode]').forEach((b) => { b.onclick = () => setNetMode(b.dataset.netmode); });
+    setNetMode(lsGet(LS_MODE) === 'particles' ? 'particles' : 'intensity');
+  }
+  function setNetMode(m) {
+    L.netMode = m; L.netDirty = true; lsSet(LS_MODE, m);
+    root.querySelectorAll('[data-netmode]').forEach((b) => { b.classList.toggle('on', b.dataset.netmode === m); b.setAttribute('aria-pressed', String(b.dataset.netmode === m)); });
   }
 
   // The canvas: the puppet (its height is the reader's, by the grip), the wiring, the network.
@@ -915,10 +1111,12 @@
     const { ctx, w, h } = g;
     puppet();
     const f = netInstant();
-    const key = `${f ? f.k : 'none'}|${L.order}|${L.selJoint}|${L.topK}|${L.focus}|${L.pupH}|${w}x${h}|${!!L.weights}`;
+    const lit = litLines(), paused = (curStatus() || {}).paused, still = paused || L.cursorT != null;
+    const key = `${f ? f.k : 'none'}|${L.order}|${L.selJoint}|${L.topK}|${lit ? [...lit].join() : ''}|${L.netMode}|${L.pupH}|${w}x${h}|${!!L.weights}`;
     if (L.netDirty || key !== L.lastNetKey || !L.netStatic) {
-      if (f) L.netEdges = computeEdges(f);
-      L.netStatic = renderNetStatic(cv, f);
+      if (f && now - (L.refsAt || -1e9) > 500) { L.refsAt = now; refreshRefs(); }
+      L.netEdges = f ? computeEdges(f) : [];
+      renderNetStatic(cv, f, lit);
       L.lastNetKey = key;
       L.netDirty = false;
       const note = root.querySelector('#lab-net-instant');
@@ -926,14 +1124,36 @@
     }
     ctx.clearRect(0, 0, w, h);
     ctx.drawImage(L.netStatic, 0, 0, w, h);
-    const lay = L.netLay;
-    for (const e of L.netEdges) {
-      const x1 = lay.colX[e.l] + 7, y1 = lay.pos(e.l, e.i), x2 = lay.colX[e.l + 1] - 7, y2 = lay.pos(e.l + 1, e.j);
-      const ph = ((now / 900) + (e.i * 0.137 + e.j * 0.071)) % 1;
-      ctx.fillStyle = e.v >= 0 ? '#ffb17a' : '#9be7ff';
-      ctx.beginPath(); ctx.arc(x1 + (x2 - x1) * ph, y1 + (y2 - y1) * ph, 1.4 + 1.8 * e.rel, 0, 2 * Math.PI); ctx.fill();
+    const lay = L.netLay, ends = (e) => [lay.colX[e.l] + 7, lay.pos(e.l, e.i), lay.colX[e.l + 1] - 7, lay.pos(e.l + 1, e.j)];
+    if (L.netMode === 'particles') {
+      for (const e of L.netEdges) {
+        if (e.off) continue;
+        const [x1, y1, x2, y2] = ends(e), ph = ((now / 900) + (e.i * 0.137 + e.j * 0.071)) % 1;
+        ctx.fillStyle = e.v >= 0 ? '#ffb17a' : '#9be7ff';
+        ctx.beginPath(); ctx.arc(x1 + (x2 - x1) * ph, y1 + (y2 - y1) * ph, 1.4 + 1.8 * e.rel, 0, 2 * Math.PI); ctx.fill();
+      }
+    } else {
+      // Every line eases to its brightness: a sine is seen as a soft blink, not as steps.
+      const k = still ? 1 : 1 - Math.exp(-Math.min(200, now - (L.glowAt || now)) / 90), m = L.glow;
+      L.glowAt = now;
+      for (const id in m) m[id].to = 0;
+      for (const e of L.netEdges) { const q = m[e.key] = m[e.key] || { at: 0 }; q.e = e; q.to = e.off ? 0.12 * e.lum : e.lum; }
+      for (const id in m) {
+        const q = m[id];
+        q.at += (q.to - q.at) * k;
+        if (q.at < 0.01 && !q.to) { delete m[id]; continue; }
+        const [x1, y1, x2, y2] = ends(q.e), floor = q.e.picked ? 0.25 : 0;
+        ctx.strokeStyle = q.e.v >= 0 ? '#ff7a3d' : '#4fd1c1'; ctx.globalAlpha = floor + (1 - floor) * q.at; ctx.lineWidth = (q.e.picked ? 1.6 : 0.5) + 2.2 * q.at;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      if (lay.pup && f) {
+        const c = L.wireGlow = L.wireGlow || {};
+        Puppet.glow(ctx, lay.pup, lit, (id) => { const to = lightOf(id, f); return (c[id] = (c[id] || 0) + (to - (c[id] || 0)) * k); });
+      }
     }
-    if (lay.pup && f) Puppet.pulses(ctx, lay.pup, L.pupVals || {}, focusId(), now);
+    ctx.drawImage(L.netTop, 0, 0, w, h);
+    if (lay.pup && f && L.netMode === 'particles') Puppet.pulses(ctx, lay.pup, L.pupVals || {}, lit, now);
   }
 
   // How much each part of the body is saying (0..1 of its range lately) and being told (-1..1:
@@ -942,7 +1162,7 @@
     const out = {};
     if (!f || !L.pup) return out;
     const last = L.info.sizes.length - 1, x = act(f, 0), y = act(f, last), rs = L.rowScale[0];
-    const ys = Math.max(1e-6, L[`scale${last}`] || f.L[last].s || 1);
+    const ys = Math.max(1e-6, L[`scale${last}`] || f.L[last].top || 1);
     for (const e of L.pup.list) {
       let a = 0;
       for (const t of e.terms) { const r0 = t.rows[t.rows.length - 1]; a = Math.max(a, Math.abs(x[r0]) / ((rs && rs[r0]) || 1)); }
@@ -951,42 +1171,50 @@
     }
     return out;
   }
-  const focusId = () => L.focus || (L.selJoint != null && L.pup && (L.pup.list.find((e) => e.joint === L.selJoint) || {}).id) || null;
 
-  function renderNetStatic(cv, f) {
-    const dpr = window.devicePixelRatio || 1;
+  // Two pictures, what goes under the moving lines and what goes over them.
+  function netSheet(name, w, h) {
+    const dpr = window.devicePixelRatio || 1, W = Math.round(w * dpr), H = Math.round(h * dpr);
+    const c = L[name] = L[name] || document.createElement('canvas');
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const ctx = c.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+    return ctx;
+  }
+  function renderNetStatic(cv, f, lit) {
     const w = cv.clientWidth, h = cv.clientHeight;
-    const off = document.createElement('canvas');
-    off.width = Math.round(w * dpr); off.height = Math.round(h * dpr);
-    const ctx = off.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    let ctx = netSheet('netStatic', w, h);
+    const top = netSheet('netTop', w, h);
     const lay = L.netLay = netLayout(cv);
     const sizes = L.info.sizes;
     if (lay.pup) {
+      const ink = { bg: css('--bg'), body: css('--bg-raised'), ink: css('--ink'), muted: css('--muted') };
       L.pupVals = puppetValues(f);
-      Puppet.draw(ctx, lay.pup, L.pupVals, focusId(), { bg: css('--bg'), body: css('--bg-raised'), ink: css('--ink'), muted: css('--muted') });
+      Puppet.under(ctx, lay.pup, lit, L.netMode === 'intensity', ink);
+      Puppet.over(top, lay.pup, L.pupVals, lit, ink);
     }
     ctx.font = '600 12px -apple-system, sans-serif';
     ctx.fillStyle = css('--ink');
     ctx.textAlign = 'center';
     sizes.forEach((n, li) => ctx.fillText(`${layerName(li, sizes.length)} · ${n}`, lay.colX[li], lay.top - 12));
     ctx.textAlign = 'start';
-    for (const e of L.netEdges) {
+    if (L.netMode === 'particles') for (const e of L.netEdges) {
       const x1 = lay.colX[e.l] + 7, y1 = lay.pos(e.l, e.i), x2 = lay.colX[e.l + 1] - 7, y2 = lay.pos(e.l + 1, e.j);
-      ctx.strokeStyle = e.v >= 0 ? `rgba(255,122,61,${0.25 + 0.65 * e.rel})` : `rgba(79,209,193,${0.25 + 0.65 * e.rel})`;
+      ctx.strokeStyle = e.v >= 0 ? `rgba(255,122,61,${e.off ? 0.06 : 0.25 + 0.65 * e.rel})` : `rgba(79,209,193,${e.off ? 0.06 : 0.25 + 0.65 * e.rel})`;
       ctx.lineWidth = 0.4 + 2.6 * e.rel;
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     }
     if (!f) {
       ctx.fillStyle = css('--muted');
       ctx.font = '12px -apple-system, sans-serif';
-      ctx.fillText('waiting for activations… (the lab records while this page is open)', lay.colX[0] + 20, (lay.top + lay.bot) / 2);
-      return off;
+      ctx.fillText((curStatus() || {}).paused ? 'The robot is stopped: PLAY ROBOT to see its neurons' : 'waiting for activations… (the lab records while this page is open)', lay.colX[0] + 20, (lay.top + lay.bot) / 2);
+      return;
     }
+    ctx = top;
     sizes.forEach((n, li) => {
       const a = act(f, li);
       const rs = li === 0 ? L.rowScale[0] : null;
-      const sc = li === 0 ? 1 : (L[`scale${li}`] || f.L[li].s || 1);
+      const sc = li === 0 ? 1 : (L[`scale${li}`] || f.L[li].top || 1);
       const hh = Math.max(1, (lay.bot - lay.top) / n);
       for (let j = 0; j < n; j++) {
         const v = rs ? a[j] / (rs[j] || 1) : a[j] / sc;
@@ -1021,7 +1249,6 @@
       }
       ctx.textAlign = 'start';
     }
-    return off;
   }
 
   function animate(now) {
@@ -1040,11 +1267,12 @@
       const r = cv.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
       const lay = netLayout(cv);
-      const e0 = lay.pup && Puppet.hit(lay.pup, x, y);
-      if (L.focus !== (e0 ? e0.id : null)) { L.focus = e0 ? e0.id : null; L.netDirty = true; }
-      cv.style.cursor = e0 && e0.joint != null ? 'pointer' : 'default';
-      if (e0) {
-        tip.textContent = entityText(e0);
+      const h0 = lineAt(lay, x, y);
+      if ((L.hover && L.hover.keys.join()) !== (h0 ? h0.keys.join() : null)) { L.hover = h0; L.netDirty = true; }
+      cv.style.cursor = h0 || neuronAt(lay, x, y) ? 'pointer' : 'default';
+      if (h0) {
+        tip.textContent = h0.e ? entityText(h0) : h0.message ? `${h0.title}\nClick: this message over time, below`
+          : `${h0.title} · ${h0.keys.length} input lines\nClick: pick them all · Shift+click: add to the picked ones`;
         tip.hidden = false;
         tip.style.left = `${Math.max(0, Math.min(x + 14, r.width - tip.offsetWidth - 4))}px`;
         tip.style.top = `${y + 14}px`;
@@ -1070,39 +1298,61 @@
       tip.style.left = `${Math.min(x + 14, r.width - 260)}px`;
       tip.style.top = `${y + 10}px`;
     });
-    cv.addEventListener('mouseleave', () => { tip.hidden = true; if (L.focus) { L.focus = null; L.netDirty = true; } });
+    cv.addEventListener('mouseleave', () => { tip.hidden = true; if (L.hover) { L.hover = null; L.netDirty = true; } });
   }
   // A part of the body in words: what it senses now and what it is ordered.
-  function entityText(e) {
-    const f = netInstant(), side = /^(left|right)_/.exec(e.part), lines = [`${side && !e.label.startsWith(side[1]) ? `${side[1]} ` : ''}${e.label} · ${e.rows.length} input neurons${e.outs.length ? `, ${e.outs.length} output` : ''}`];
+  function entityText({ e, keys }) {
+    const f = netInstant(), dir = keys.length > 1 ? '' : keys[0].endsWith(':in') ? ', its input line' : ', its orders line', side = /^(left|right)_/.exec(e.part), lines = [`${side && !e.label.startsWith(side[1]) ? `${side[1]} ` : ''}${e.label}${dir} · ${e.rows.length} input neurons${e.outs.length ? `, ${e.outs.length} output` : ''}`];
     if (!f) return lines[0];
     const x = act(f, 0), y = act(f, L.info.sizes.length - 1), by = {};
     for (const t of e.terms) (by[t.name] = by[t.name] || []).push(x[t.rows[t.rows.length - 1]].toFixed(2));
     for (const k in by) lines.push(`${k.replace(/_/g, ' ')}: ${by[k].join(', ')}${/actions/.test(k) ? ' (what it was ordered before)' : ''}`);
     if (e.outs.length === 2) lines.push(`order now: agonist ${y[e.outs[0]].toFixed(2)}, antagonist ${y[e.outs[1]].toFixed(2)}`);
     else if (e.outs.length) lines.push(`order now: ${e.outs.map((j) => y[j].toFixed(2)).join(', ')}`);
-    if (e.joint != null) lines.push('Click: keep it lit');
+    lines.push('Click: this line over time, below · Shift+click: add it');
     return lines.join('\n');
   }
 
-  // A click on an output neuron picks its joint; with two muscles per joint both neurons of
-  // the pair light up and the server draws the can on the robot.
+  // What can be picked under the mouse: a part of the robot, a wire, or a message between neurons.
+  function lineAt(lay, x, y) {
+    const h = lay.pup && Puppet.hit(lay.pup, x, y);
+    if (h) return h;
+    if (y < lay.top || y > lay.bot || lay.colX.some((c) => Math.abs(c - x) < 14)) return null;
+    let best = null, d = 4;
+    for (const e of L.netEdges) {
+      const x1 = lay.colX[e.l] + 7, x2 = lay.colX[e.l + 1] - 7;
+      if (e.off || x < x1 || x > x2) continue;
+      const y1 = lay.pos(e.l, e.i), y2 = lay.pos(e.l + 1, e.j), slope = (y2 - y1) / (x2 - x1);
+      const q = Math.abs(y1 + (x - x1) * slope - y) / Math.hypot(1, slope);
+      if (q < d) { d = q; best = e; }
+    }
+    const n = L.info.sizes.length;
+    return best && { e: null, message: true, keys: [best.key], title: `${layerName(best.l, n)} ${best.i} → ${layerName(best.l + 1, n)} ${best.j}` };
+  }
+  // A neuron of the two ends, as {li, j}: they belong to a wire.
+  function neuronAt(lay, x, y) {
+    const last = L.info.sizes.length - 1;
+    const li = [0, last].find((i) => Math.abs(lay.colX[i] - x) <= 14);
+    if (li == null || y < lay.top || y > lay.bot) return null;
+    const n = L.info.sizes[li], rr = Math.min(n - 1, Math.max(0, Math.floor((y - lay.top) / (lay.bot - lay.top) * n)));
+    const order = netOrder(li, n);
+    return { li, j: order ? order[rr] : rr };
+  }
+  // A click picks: the lines it lights and draws below. On an output neuron, its joint; with two
+  // muscles per joint both neurons light up and the server draws the can on the robot.
   function bindNetClick() {
     const cv = root.querySelector('#lab-net-canvas');
     cv.addEventListener('click', (e) => {
       if (!L.info || !L.info.available) return;
       const r = cv.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
-      const lay = netLayout(cv);
-      const e0 = lay.pup && Puppet.hit(lay.pup, x, y);
-      if (e0) { if (e0.joint != null) selectJoint(e0.joint === L.selJoint ? null : e0.joint); return; }
-      const last = L.info.sizes.length - 1;
-      if (Math.abs(lay.colX[last] - x) > 14 || y < lay.top || y > lay.bot) return;
-      const n = L.info.sizes[last];
-      const rr = Math.min(n - 1, Math.max(0, Math.floor((y - lay.top) / (lay.bot - lay.top) * n)));
-      const order = netOrder(last, n), j = order ? order[rr] : rr;
-      const joint = L.info.antagonist ? Math.floor(j / 2) : j;
-      selectJoint(joint === L.selJoint ? null : joint);
+      const lay = netLayout(cv), h = lineAt(lay, x, y);
+      if (h) { root.querySelector('#lab-net-tip').hidden = true; pickLines(h, e.shiftKey); return; }
+      const at = neuronAt(lay, x, y);
+      if (!at) return;
+      const ent = L.pup && L.pup.list.find((p) => (at.li ? p.outs : p.rows).includes(at.j));
+      if (ent) pickLines({ keys: [`${ent.id}:${at.li ? 'out' : 'in'}`], title: sided(ent) }, e.shiftKey);
+      else if (at.li) { const j = L.info.antagonist ? Math.floor(at.j / 2) : at.j; selectJoint(j === L.selJoint ? null : j); }
     });
   }
   function bindPuppetGrip() {
@@ -1694,6 +1944,11 @@
 
   // ---------- one joint, picked in the network ----------
   function selectJoint(j) {
+    const e = j != null && L.pup && L.pup.list.find((p) => p.joint === j);
+    L.sel = new Set(e ? Puppet.keysOf(e) : []); L.selName = e ? sided(e) : ''; L.edgeRef = {};
+    setJoint(j); drawStrip();
+  }
+  function setJoint(j) {
     L.selJoint = j;
     L.netDirty = true;
     call('lab_select_joint', { joint: j }).then((r) => { L.jointState = j == null ? null : r; drawJointCan(); }).catch(() => {});
@@ -1887,6 +2142,7 @@
   window.addEventListener('resize', () => { if (L.open) { placeGrips(); drawStrip(); drawRewTrain(); L.netDirty = true; } });
   bindNetHover();
   bindNetClick();
+  bindWires();
   bindPuppetGrip();
   {
     // Two folds, remembered: the network small (its layers only), and every neuron over time.
