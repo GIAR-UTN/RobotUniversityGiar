@@ -25,6 +25,18 @@
         "R1": {"label": "Open right hand", "detail": "Tap: the right hand opens and stays open.", "keys": "E"}
       }
     },
+    "antagonist": {
+      "title": "Antagonist: one stick per hand",
+      "real": "sim_only",
+      "real_note": "Each stick puts that hand's point on the figure around the robot, and the robot turns, walks or reaches to it. No runner for the real robot yet.",
+      "controls": {
+        "left_stick": {"label": "Left hand's point", "detail": "Where the left hand should go: up = ahead, left = left. Released = no order for that hand.", "keys": "W A S D"},
+        "right_stick_x": {"label": "Right hand's point, sideways", "detail": "Left/right on the figure.", "keys": "← →"},
+        "right_stick_y": {"label": "Right hand's point, ahead", "detail": "Up/down = ahead/behind on the figure.", "keys": "↑ ↓"},
+        "L1": {"label": "Points lower", "detail": "Both points 5 cm lower.", "keys": "Q"},
+        "R1": {"label": "Points higher", "detail": "Both points 5 cm higher.", "keys": "E"}
+      }
+    },
     "velocity_height": {
       "title": "Velocity + height (Javier's agile LEAPP policy)",
       "real": "wired",
@@ -78,7 +90,7 @@
 
   "by_policy": {},
   "by_task": {
-    "Rugiar-G1Edu-Hands": "g1edu_hands",
+    "Rugiar-G1Edu-Antagonist": "antagonist", "Rugiar-G1Edu-Hands": "g1edu_hands",
     "Rugiar-G1Edu-Velocity-Height": "velocity_height",
     "Rugiar-G1Edu-Velocity-DWAQ": "velocity_dwaq",
     "Rugiar-G1Edu-Velocity": "velocity_29dof",

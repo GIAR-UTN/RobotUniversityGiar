@@ -90,7 +90,7 @@ def install(ckpt, run_log, base_name, top, ev):
     shutil.copy(ckpt, f"{p}/train_checkpoint.pt")
     subprocess.run([PY, "logs/tools/export.py", p, "point_volume"], env=ENV, check=True, stdout=subprocess.DEVNULL)
     json.dump({"task": "Rugiar-G1Edu-Antagonist", "stage": "point_volume", "simulator": "mjlab",
-               "category": "g1edu-mjlab-antagonist", "base_policy": base_name,
+               "category": "g1edu-mjlab-antagonist", "created_at": time.time(), "base_policy": base_name,
                "trained_via": f"local RL, stage point_volume, points 0-{top} m, from {base_name} ({ckpt})",
                "reward_scales": dict(re.findall(r"--reward_scale (\S+) (\S+)", a.extra)),  # weights other than the stage's
                "gate": {x: y for x, y in ev.items() if x != "cases"}}, open(f"{p}/meta.json", "w"), indent=1)

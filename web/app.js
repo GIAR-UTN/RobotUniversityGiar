@@ -2430,7 +2430,7 @@ function applyTwoSticks(status) {
     })));
     const size = (lv) => `${Math.round(f.reach[0] * lv * 100)} × ${Math.round(f.reach[1] * lv * 100)} cm`;
     $('#figure-sizes').textContent = `From the robot's centre, ahead × sideways. Red (torso): up to ${size(f.inner)}. `
-      + `Green (hands reach): up to ${size(1)}. Blue, far (lejano): the robot goes there, faster the farther out, up to ${size(f.outer)}.`;
+      + `Green (hands reach): up to ${size(1)}. Blue, far: the robot goes there, faster the farther out, up to ${size(f.outer)}.`;
   }
   if (wt.point_z != null) $('#sticks-z').textContent = `${Math.round(wt.point_z * 100)} cm`;
   drawIso(wt);
@@ -2440,7 +2440,7 @@ function applyTwoSticks(status) {
   const t = wt.turn_deg;
   $('#sticks-turn').textContent = t == null ? 'this policy does not turn'
     : t === 0 ? 'none' : `${Math.abs(t)}° to the ${t > 0 ? 'left' : 'right'}`;
-  const zones = { far: 'far (lejano)', reach: 'within reach', torso: 'torso' };
+  const zones = { far: 'far', reach: 'within reach', torso: 'torso' };
   wt.hands.forEach((p, h) => {
     const dot = $(`.sticks-dot.${HANDS[h]}`);
     const line = $(`.sticks-line.${HANDS[h]}`);
@@ -3178,7 +3178,7 @@ function applyFamilyProfile(task) {
   });
   let order = null;
   try { order = JSON.parse(localStorage.getItem(familyOrderKey(task)) || 'null'); } catch { order = null; }
-  if (!order && prof && !currentScenario) order = [...prof.drive, ...prof.below];
+  if (!order && prof && (currentScenario || 'default') === 'default') order = [...prof.drive, ...prof.below];
   if (!order) return;
   order.forEach((name) => {
     const sec = panel.querySelector(`.panel-section[data-section="${name}"]`);
