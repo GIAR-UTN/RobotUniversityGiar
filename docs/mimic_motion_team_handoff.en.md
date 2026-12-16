@@ -292,7 +292,7 @@ rugiar drive mjlab --task Rugiar-G1-Mimic --motion_file <npz>
 rugiar drive mjlab --headless          # scripted smoke test, no viewer
 ```
 
-Control web on `:9017`, raw viser viewer on `:9006` by default. The launcher
+Control web on `:9017`, raw viser viewer on `:9021` by default. The launcher
 stops whatever is already on the control port first — one session per port,
 never start a second one alongside.
 

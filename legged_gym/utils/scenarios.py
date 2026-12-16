@@ -235,8 +235,14 @@ SCENARIOS: dict = {
         ready_button_visible=True,
         ready_button_armed_by_default=True,
     ),
-    # Moving tiles: the antagonist "stand_tiles" training floor (see the
-    # g1edu-antagonist branch, mjlab_tasks/moving_tiles.py, symlinked here).
+    # Moving tiles (José, 2026-12-06): an 11x11 field of 0.35 m tiles whose
+    # heights change twice per training iteration, the floor of the antagonist
+    # "stand_tiles" stage. mjlab only: the tiles are mocap bodies driven by
+    # events, built by mjlab_tasks/moving_tiles.py::add_moving_tiles() (the
+    # SAME function the training stage calls) from
+    # legged_gym/control/mjlab_scenarios.py, not static props -- so the
+    # Genesis drivers show an empty arena for it. Options override the
+    # training defaults (e.g. max_height=0.05 to raise the bar).
     "moving_tiles": Scenario(
         name="moving_tiles",
         spawn_props=lambda opts: [],

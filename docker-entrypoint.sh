@@ -26,7 +26,7 @@ fi
 #   CONTROL_PORT=<int>     (default: 9017 — registered in `las ports ls` as
 #                           "GIAR docker-compose control"; keep the registry
 #                           in sync if you change this)
-#   VISER_PORT=<int>       (default: 9006 — "GIAR docker-compose viser" in
+#   VISER_PORT=<int>       (default: 9021 — "GIAR docker-compose viser" in
 #                           `las ports ls`)
 #   HEADLESS=1|0           (default: 0)
 #   SPEED=<float>          (default: 0.35)
@@ -63,7 +63,7 @@ fi
 if [ -n "$VISER_PORT" ]; then
     ARGS+=("--viser_port" "$VISER_PORT")
 else
-    ARGS+=("--viser_port" "9006")
+    ARGS+=("--viser_port" "9021")
 fi
 
 if [ "$HEADLESS" = "1" ] || [ "$HEADLESS" = "true" ]; then

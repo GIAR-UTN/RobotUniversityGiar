@@ -44,13 +44,13 @@ python -m rugiar_mcp.server
 ```
 
 Env vars (`rugiar_mcp/.env` or exported directly) — **`CONTROL_PORT` must
-match the target driver's own `--control_port`**, not necessarily the 9013
-default:
+match the target driver's own `--control_port`**, not necessarily the 9017
+default (the same default `rugiar drive` uses; a `--real` session on 9013 needs `CONTROL_PORT=9013`):
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `CONTROL_HOST` | `localhost` | host of the running `rugiar_driver.py`'s ControlServer |
-| `CONTROL_PORT` | `9013` | its `--control_port` |
+| `CONTROL_PORT` | `9017` | its `--control_port` |
 | `CONTROL_TOKEN` | `""` | must match the driver's `--token` if it set one |
 | `MCP_TRANSPORT` | `stdio` | `stdio` (local subprocess client) or `streamable-http` (remote clients, e.g. Hermes) |
 | `MCP_PORT` | `9014` | port for `streamable-http`/`sse` — **claim it via `las ports claim` before treating it as permanent**, same port hygiene as any other server in this repo |

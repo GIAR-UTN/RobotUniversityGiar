@@ -396,8 +396,8 @@ cp .env.sample .env
 
 # 3. build y run — funciona en amd64 y arm64/Apple Silicon
 docker compose up --build
-# abrí http://localhost:9006       (visor 3D viser)
-# y      http://localhost:9013      (control web unificado)
+# abrí http://localhost:9021       (visor 3D viser)
+# y      http://localhost:9017      (control web unificado)
 ```
 
 Requiere Docker Desktop instalado (Mac, Windows) o Docker Engine (Linux). Con GPU NVIDIA

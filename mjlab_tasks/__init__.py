@@ -13,7 +13,7 @@ is literally named `src`, which is part of why it isn't pip-installable
 """
 from . import tracking  # noqa: F401
 from . import velocity  # noqa: F401
-from . import antagonist  # noqa: F401  (symlink to the g1edu-antagonist worktree until the branches merge)
+from . import antagonist  # noqa: F401
 
 
 def stage_env_cfg(task: str, stage: str = ""):

@@ -120,9 +120,9 @@ export SIMULATOR=genesis
 python legged_gym/scripts/rugiar_driver.py \
     --policy <policy_a>:policies/<policy_a>/checkpoint.pt \
     --policy <policy_b>:policies/<policy_b>/checkpoint.pt \
-    --active <policy_a> --control_port 9013
-# open http://localhost:9013 — switch policies, pause/restart, E-STOP,
-# drive velocity commands live; :9006 is the raw 3D view (printed at startup)
+    --active <policy_a> --control_port 9017
+# open http://localhost:9017 — switch policies, pause/restart, E-STOP,
+# drive velocity commands live; :9021 is the raw 3D view (printed at startup)
 ```
 
 ### Connecting to a real robot
@@ -188,13 +188,13 @@ python -m rugiar_mcp.server
 ```
 
 Env vars (`rugiar_mcp/.env` or exported directly) — **`CONTROL_PORT` must
-match the target driver's own `--control_port`**, not necessarily the 9013
-default:
+match the target driver's own `--control_port`**, not necessarily the 9017
+default (the same default `rugiar drive` uses; a `--real` session on 9013 needs `CONTROL_PORT=9013`):
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `CONTROL_HOST` | `localhost` | host of the running `rugiar_driver.py`'s ControlServer |
-| `CONTROL_PORT` | `9013` | its `--control_port` |
+| `CONTROL_PORT` | `9017` | its `--control_port` |
 | `CONTROL_TOKEN` | `""` | must match the driver's `--token` if it set one |
 | `MCP_TRANSPORT` | `stdio` | `stdio` (local subprocess client) or `streamable-http` (remote clients, e.g. Hermes) |
 | `MCP_PORT` | `9014` | port for `streamable-http`/`sse` — **claim it via `las ports claim` before treating it as permanent**, same port hygiene as any other server in this repo |
@@ -222,7 +222,7 @@ For `streamable-http`, point a client at `http://<host>:<MCP_PORT>/mcp`
 web — no policy switching, just watch one policy):
 ```bash
 python legged_gym/scripts/play.py --task=g1 --load_run=<run> --ckpt=<N> \
-    --viewer=viser --viser_port=9006
+    --viewer=viser --viser_port=9021
 ```
 See "How to know if a checkpoint actually walks" below — this is the single
 most important habit in this whole skill: a good reward curve is not
@@ -962,7 +962,7 @@ rugiar train --task g1 --name retrain --from_policy retrain \
   has its raw training run under `logs/<task>/<run>/` (not yet cleaned up):
   ```bash
   python legged_gym/scripts/play.py --task=g1 --load_run=<run> --ckpt=<N> \
-      --viewer=viser --viser_port=9006
+      --viewer=viser --viser_port=9021
   ```
   `<run>` is the `Aug09_...` -style directory name under `logs/g1/` (the raw
   checkpoint's source; a policy's `meta.json` doesn't store this path directly —
