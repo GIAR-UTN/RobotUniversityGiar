@@ -716,6 +716,8 @@ def main():
                     or service.motion_switch_requested is not None:
                 os.environ["RUGIAR_STOPPED"] = "1"
                 return
+            if supervisor.pending_name is not None:
+                safety.tick(adapter.get_state())  # another policy picked while stopped: its gate decides, as always
             if time.monotonic() - published >= 0.5:
                 drain_finished_training(training, supervisor, _load_trained_policy)
                 control_server.publish_status(service.status())

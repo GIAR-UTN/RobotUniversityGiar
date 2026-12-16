@@ -60,3 +60,12 @@ def test_the_ends_of_the_network_travel_in_16_bits():
     b64, scale, bits = _q16(x)
     back = np.frombuffer(base64.b64decode(b64), "<i2") / 32767 * scale
     assert bits == 16 and np.allclose(back, x, atol=1e-3)
+
+
+def test_training_only_looks_and_operation_drives():
+    """José, 2026-12-16: the options beside the ellipse are the experiment's; WATCH shows it, nothing to set."""
+    page = (ROOT / "web/index.html").read_text()
+    lab = page[page.index('id="lab-sec-top"'):]
+    for option in ("random-points", "order-a", "stick-zone", "sticks-clear", "chk-local-control", "speed-limit-slider"):
+        assert page.count(f'id="{option}"') == 1 and f'id="{option}"' not in lab, option
+    assert 'id="lab-ctl-map"' in lab

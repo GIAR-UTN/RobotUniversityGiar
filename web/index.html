@@ -582,8 +582,9 @@
   .lab-pulse-head{font-weight:600; margin:.2rem 0 .35rem; min-height:1.2em;}
   .lab-grip{position:absolute; width:20px; height:20px; line-height:18px; text-align:center; font-size:15px; border-radius:50%; border:1px solid var(--line); background:var(--panel, var(--bg)); color:var(--muted); cursor:move; z-index:3; opacity:.75;}
   .lab-grip:hover{opacity:1; color:var(--accent); border-color:var(--accent);}
-  #lab-sec-cmd > .panel-section{margin:0 0 .9rem;}
-  #lab-sec-cmd .drag-handle, #lab-sec-cmd .move-btns{display:none;}
+  #lab-ctl-live[hidden], #lab-ctl-asks[hidden], #lab-ctl-map[hidden]{display:none;}
+  #lab-ctl-map{grid-column:1 / -1;}
+  #lab-ctl-map #sticks-view{display:grid; grid-template-columns:1fr 1fr; gap:1.2rem; align-items:center;}
   .lab-fixed h3{margin-bottom:.3rem;}
   .lab-rules{margin:.4rem 0; padding-left:1.1rem; font-size:.84rem;}
   .lab-rules li{margin:.15rem 0;}
@@ -603,7 +604,6 @@
   #lab-sec-top .fold-btn, #status-block .fold-btn, #controller-pick .fold-btn{top:0; right:0;}
   .folded > :not(.fold-head):not(.lab-pop){display:none !important;}
   #status-block > .fold-head, #controller-pick > .fold-head{min-height:26px; display:flex; align-items:center; margin:0 0 .3rem;}
-  #lab-sec-cmd .section-head h2{margin:0;}
   .folded > .fold-head{margin-bottom:0;}
   .folded.lab-sec{padding-bottom:.8rem; height:auto;}
   .folded .lab-brain-btns, .folded .lab-brain-facts{display:none;}
@@ -1448,6 +1448,109 @@
       </div>
     </section>
 
+    <section class="panel-section" data-section="command">
+      <div class="section-head">
+        <span class="drag-handle" aria-label="Reorder" title="Drag to reorder">&#10088;&#8942;&#8942;&#10089;</span>
+        <h2>Command</h2>
+        <button class="help-btn" aria-label="Help" aria-expanded="false">?</button>
+        <div class="help-popover" role="dialog" hidden>
+          <p>Drag any indicator, use W/A/S/D and all four arrow keys (&#8593;/&#8595; are aliases for W/S), or the mouse-look pad to set the velocity command. +X forward, +Y left, +Yaw turns left.</p>
+          <p>Building your own controller (gamepad, custom hardware)? This panel sends the exact same WebSocket calls a home-made joystick would — see <a href="/docs/index.html#control-protocol" target="_blank" rel="noopener">Talking to the robot: the control protocol</a> in the Docs tab.</p>
+        </div>
+      </div>
+      <div class="section-body">
+        <!-- Antagonist family: two sticks, one per hand, instead of the velocity HUDs. -->
+        <div id="two-sticks" hidden>
+          <div id="sticks-view">
+          <svg id="sticks-map" viewBox="-135 -102 270 204" role="img" aria-label="The two hand points in the figure around the robot, seen from above">
+            <g id="sticks-bands"></g>
+            <path d="M0 -9 L6 6 L0 2 L-6 6 Z" class="sticks-robot"/>
+            <line class="sticks-line left"/><line class="sticks-line right"/>
+            <circle class="sticks-dot left" r="5"/><circle class="sticks-dot right" r="5"/>
+          </svg>
+          <svg id="sticks-iso" viewBox="-92 -92 184 124" role="img" aria-label="The cylinder of points over the ellipse, seen from behind and above: each hand's point at its height">
+            <g id="iso-floor"></g><g id="iso-walls"></g>
+            <line id="iso-body" x1="0" y1="0" x2="0" y2="0" class="iso-body"/>
+            <g id="iso-points"></g>
+          </svg>
+          </div>
+          <p class="sticks-key"><label><input type="checkbox" id="random-points"> Random points in the cylinder</label>
+            up to <input type="number" id="random-zmax" value="1.0" min="0" max="1.2" step="0.1" style="width:4em"> m high
+            <label title="As the baby run trains: each point a few cm from its hand, mostly above, 3 s each"><input type="checkbox" id="random-near"> near the hands</label>
+            <span id="random-info" class="field-hint"></span></p>
+          <p class="sticks-key" title="Each order lasts its settling time, then the next comes, reached or not. Tune it watching the live ticks (Info dock).">Order length:
+            <input type="number" id="order-a" value="1.34" min="0" max="30" step="0.05" style="width:4.5em"> s +
+            <input type="number" id="order-b" value="2.29" min="0" max="30" step="0.1" style="width:4.5em"> s/m &times; distance +
+            <input type="number" id="order-hold" value="1.0" min="0" max="30" step="0.1" style="width:4em"> s hold</p>
+          <p class="sticks-key" id="stick-zone" role="radiogroup" aria-label="Where the sticks put the points">Sticks move in:
+            <label><input type="radio" name="stick-zone" value="far" checked> Blue (walk there)</label>
+            <label><input type="radio" name="stick-zone" value="reach"> Green (point with the hands)</label>
+            <label><input type="radio" name="stick-zone" value="all"> Both</label></p>
+          <p class="sticks-key"><span class="left">&#9679;</span> Left hand: W A S D <span id="sticks-left">released</span></p>
+          <p class="sticks-key"><span class="right">&#9679;</span> Right hand: arrow keys <span id="sticks-right">released</span></p>
+          <p class="sticks-key">Left to turn: <span id="sticks-turn">none</span></p>
+          <p class="sticks-key">Height of the points above the floor: <span id="sticks-z">10 cm</span> &middot; Q lower, E raise (gamepad: L1 / R1; walk_point is trained for 0-20 cm)</p>
+          <p class="sticks-key">A gamepad also works: left stick = left hand, right stick = right hand.</p>
+          <p class="sticks-key">Click on the map to leave a point there: left click = both hands, Shift + click = left hand, right click = right hand. <button type="button" id="sticks-clear">Clear points</button></p>
+          <p class="field-hint" id="figure-sizes"></p>
+        </div>
+        <div class="hud-row">
+          <div class="hud hud-vx" data-axis="vx">
+            <div class="hud-label">Linear X <span class="hud-val" id="val-vx">0.00</span></div>
+            <div class="hud-vert">
+              <span class="hud-end top">&#8593; FWD</span>
+              <div class="hud-track-v">
+                <div class="hud-fill-v"></div>
+                <div class="hud-center-v"></div>
+              </div>
+              <span class="hud-end bot">&#8595; BACK</span>
+            </div>
+          </div>
+          <div class="hud hud-yaw" data-axis="yaw">
+            <div class="hud-label">Yaw <span class="hud-val" id="val-yaw">0.00</span></div>
+            <svg class="hud-dial" viewBox="0 0 100 100" width="96" height="96">
+              <circle cx="50" cy="50" r="42" class="dial-ring"/>
+              <path class="dial-arc" d=""/>
+              <line class="dial-needle" x1="50" y1="50" x2="50" y2="12"/>
+            </svg>
+          </div>
+        </div>
+        <div class="hud hud-vy" data-axis="vy">
+          <div class="hud-label">Linear Y <span class="hud-val" id="val-vy">0.00</span></div>
+          <div class="hud-horiz">
+            <span class="hud-end">&#9664; LEFT</span>
+            <div class="hud-track-h">
+              <div class="hud-fill-h"></div>
+              <div class="hud-center-h"></div>
+            </div>
+            <span class="hud-end">RIGHT &#9654;</span>
+          </div>
+        </div>
+        <div class="field-row" id="height-command-row" hidden>
+          <label for="height-slider">Target height <span class="hud-val" id="val-height">0.72</span> m</label>
+          <input type="range" id="height-slider" min="0.40" max="0.72" step="0.01" value="0.72">
+          <p class="field-hint">Base-height command for height-capable policies (e.g. Rugiar-G1Edu-Velocity-Height). Shown only when the running task's command term has a height channel; sent with every <code>set_command</code> call and clamped server-side to the trained range.</p>
+        </div>
+        <div class="field-row" id="grip-command-row" hidden>
+          <label for="grip-left-slider">Grip left <span class="hud-val" id="val-grip-left">0.00</span> · right <span class="hud-val" id="val-grip-right">0.00</span></label>
+          <input type="range" id="grip-left-slider" min="0" max="1" step="0.05" value="0">
+          <input type="range" id="grip-right-slider" min="0" max="1" step="0.05" value="0">
+          <p class="field-hint">Hand closure for whole-body + hands policies (Rugiar-G1Edu-Hands): 0 = open, 1 = closed, one slider per hand. Shown only when the running task's command term has a grip channel.</p>
+        </div>
+        <div id="look-pad">click + drag to turn <span class="hint-inline">(yaw, same as &#8592;/&#8594;)</span></div>
+        <label class="toggle-row"><input type="checkbox" id="chk-local-control" checked> Keyboard/mouse control on this page</label>
+        <p class="field-hint">Turn off if another client (a gamepad, the MCP server, a home-made controller) is
+          driving this robot from elsewhere — this page's own keys/drag/mouse-look stop sending commands and stop
+          echoing the server's command back into a local decel-to-zero coast, so it won't fight the other client.</p>
+        <div class="field-row" id="speed-limit-row">
+          <label for="speed-limit-slider">Max speed <span class="hud-val" id="speed-limit-val">100%</span></label>
+          <input type="range" id="speed-limit-slider" min="10" max="300" step="5" value="100">
+          <p class="field-hint">Fraction of the trained command envelope every client can reach — enforced server-side, so this caps the HUDs/keyboard here AND any other connected client (a gamepad, a future robot) the same way. 100% is the full trained range (this repo's and Unitree's own default, e.g. &#177;1.0 m/s on G1). Lower it for a more conservative session.</p>
+          <p class="field-hint field-warning" id="speed-limit-warning" hidden>&#9888; Past 100% asks the policy for a velocity it was never trained on — deliberately out-of-distribution. Expect it to behave unpredictably or fall. Sim only: this is never available against real hardware.</p>
+        </div>
+      </div>
+    </section>
+
     <section class="panel-section" data-section="pause-restart">
       <div class="section-head">
         <span class="drag-handle" aria-label="Reorder" title="Drag to reorder">&#10088;&#8942;&#8942;&#10089;</span>
@@ -2068,126 +2171,24 @@
 
   <!-- A lesson driven by controls: the sticks as they are held, moved by the training's own
        random orders (WATCH) or by a person, and what the trainer draws, in words. -->
+  <!-- Looking only: what it is asked is the lesson's (its watch steps), so there is nothing to set
+       here. Driving it by hand is Operation's Command panel. -->
   <section class="lab-sec" id="lab-sec-ctl" hidden>
-    <h3>The control <span class="lab-muted" id="lab-ctl-sub"></span></h3>
+    <h3>What it is asked <span class="lab-muted" id="lab-ctl-sub"></span></h3>
     <div class="lab-ctl">
-      <svg id="lab-ctl-pad" viewBox="0 0 340 170" role="img" aria-label="The two sticks as they are held now"></svg>
-      <div>
+      <div id="lab-ctl-live">
+        <svg id="lab-ctl-pad" viewBox="0 0 340 170" role="img" aria-label="The two sticks as they are held now"></svg>
         <div id="lab-ctl-now" class="lab-ctl-now"></div>
         <div class="lab-ctl-bar" title="This order's time"><i id="lab-ctl-fill"></i></div>
         <div id="lab-ctl-order" class="lab-muted"></div>
+      </div>
+      <div id="lab-ctl-asks">
         <h4>What this training asks</h4>
         <ul id="lab-ctl-rules" class="lab-rules"></ul>
       </div>
+      <div id="lab-ctl-map"></div>
     </div>
   </section>
-
-  <!-- The command map (zones, sticks, points) belongs to the trainings, so it lives here,
-       last: how the orders are staged is each training's own; what is above serves them all. -->
-  <div id="lab-sec-cmd">
-    <section class="panel-section" data-section="command">
-      <div class="section-head">
-        <span class="drag-handle" aria-label="Reorder" title="Drag to reorder">&#10088;&#8942;&#8942;&#10089;</span>
-        <h2>Command</h2>
-        <button class="help-btn" aria-label="Help" aria-expanded="false">?</button>
-        <div class="help-popover" role="dialog" hidden>
-          <p>Drag any indicator, use W/A/S/D and all four arrow keys (&#8593;/&#8595; are aliases for W/S), or the mouse-look pad to set the velocity command. +X forward, +Y left, +Yaw turns left.</p>
-          <p>Building your own controller (gamepad, custom hardware)? This panel sends the exact same WebSocket calls a home-made joystick would — see <a href="/docs/index.html#control-protocol" target="_blank" rel="noopener">Talking to the robot: the control protocol</a> in the Docs tab.</p>
-        </div>
-      </div>
-      <div class="section-body">
-        <!-- Antagonist family: two sticks, one per hand, instead of the velocity HUDs. -->
-        <div id="two-sticks" hidden>
-          <svg id="sticks-map" viewBox="-135 -102 270 204" role="img" aria-label="The two hand points in the figure around the robot, seen from above">
-            <g id="sticks-bands"></g>
-            <path d="M0 -9 L6 6 L0 2 L-6 6 Z" class="sticks-robot"/>
-            <line class="sticks-line left"/><line class="sticks-line right"/>
-            <circle class="sticks-dot left" r="5"/><circle class="sticks-dot right" r="5"/>
-          </svg>
-          <svg id="sticks-iso" viewBox="-92 -92 184 124" role="img" aria-label="The cylinder of points over the ellipse, seen from behind and above: each hand's point at its height">
-            <g id="iso-floor"></g><g id="iso-walls"></g>
-            <line id="iso-body" x1="0" y1="0" x2="0" y2="0" class="iso-body"/>
-            <g id="iso-points"></g>
-          </svg>
-          <p class="sticks-key"><label><input type="checkbox" id="random-points"> Random points in the cylinder</label>
-            up to <input type="number" id="random-zmax" value="1.0" min="0" max="1.2" step="0.1" style="width:4em"> m high
-            <label title="As the baby run trains: each point a few cm from its hand, mostly above, 3 s each"><input type="checkbox" id="random-near"> near the hands</label>
-            <span id="random-info" class="field-hint"></span></p>
-          <p class="sticks-key" title="Each order lasts its settling time, then the next comes, reached or not. Tune it watching the live ticks (Info dock).">Order length:
-            <input type="number" id="order-a" value="1.34" min="0" max="30" step="0.05" style="width:4.5em"> s +
-            <input type="number" id="order-b" value="2.29" min="0" max="30" step="0.1" style="width:4.5em"> s/m &times; distance +
-            <input type="number" id="order-hold" value="1.0" min="0" max="30" step="0.1" style="width:4em"> s hold</p>
-          <p class="sticks-key" id="stick-zone" role="radiogroup" aria-label="Where the sticks put the points">Sticks move in:
-            <label><input type="radio" name="stick-zone" value="far" checked> Blue (walk there)</label>
-            <label><input type="radio" name="stick-zone" value="reach"> Green (point with the hands)</label>
-            <label><input type="radio" name="stick-zone" value="all"> Both</label></p>
-          <p class="sticks-key"><span class="left">&#9679;</span> Left hand: W A S D <span id="sticks-left">released</span></p>
-          <p class="sticks-key"><span class="right">&#9679;</span> Right hand: arrow keys <span id="sticks-right">released</span></p>
-          <p class="sticks-key">Left to turn: <span id="sticks-turn">none</span></p>
-          <p class="sticks-key">Height of the points above the floor: <span id="sticks-z">10 cm</span> &middot; Q lower, E raise (gamepad: L1 / R1; walk_point is trained for 0-20 cm)</p>
-          <p class="sticks-key">A gamepad also works: left stick = left hand, right stick = right hand.</p>
-          <p class="sticks-key">Click on the map to leave a point there: left click = both hands, Shift + click = left hand, right click = right hand. <button type="button" id="sticks-clear">Clear points</button></p>
-          <p class="field-hint" id="figure-sizes"></p>
-        </div>
-        <div class="hud-row">
-          <div class="hud hud-vx" data-axis="vx">
-            <div class="hud-label">Linear X <span class="hud-val" id="val-vx">0.00</span></div>
-            <div class="hud-vert">
-              <span class="hud-end top">&#8593; FWD</span>
-              <div class="hud-track-v">
-                <div class="hud-fill-v"></div>
-                <div class="hud-center-v"></div>
-              </div>
-              <span class="hud-end bot">&#8595; BACK</span>
-            </div>
-          </div>
-          <div class="hud hud-yaw" data-axis="yaw">
-            <div class="hud-label">Yaw <span class="hud-val" id="val-yaw">0.00</span></div>
-            <svg class="hud-dial" viewBox="0 0 100 100" width="96" height="96">
-              <circle cx="50" cy="50" r="42" class="dial-ring"/>
-              <path class="dial-arc" d=""/>
-              <line class="dial-needle" x1="50" y1="50" x2="50" y2="12"/>
-            </svg>
-          </div>
-        </div>
-        <div class="hud hud-vy" data-axis="vy">
-          <div class="hud-label">Linear Y <span class="hud-val" id="val-vy">0.00</span></div>
-          <div class="hud-horiz">
-            <span class="hud-end">&#9664; LEFT</span>
-            <div class="hud-track-h">
-              <div class="hud-fill-h"></div>
-              <div class="hud-center-h"></div>
-            </div>
-            <span class="hud-end">RIGHT &#9654;</span>
-          </div>
-        </div>
-        <div class="field-row" id="height-command-row" hidden>
-          <label for="height-slider">Target height <span class="hud-val" id="val-height">0.72</span> m</label>
-          <input type="range" id="height-slider" min="0.40" max="0.72" step="0.01" value="0.72">
-          <p class="field-hint">Base-height command for height-capable policies (e.g. Rugiar-G1Edu-Velocity-Height). Shown only when the running task's command term has a height channel; sent with every <code>set_command</code> call and clamped server-side to the trained range.</p>
-        </div>
-        <div class="field-row" id="grip-command-row" hidden>
-          <label for="grip-left-slider">Grip left <span class="hud-val" id="val-grip-left">0.00</span> · right <span class="hud-val" id="val-grip-right">0.00</span></label>
-          <input type="range" id="grip-left-slider" min="0" max="1" step="0.05" value="0">
-          <input type="range" id="grip-right-slider" min="0" max="1" step="0.05" value="0">
-          <p class="field-hint">Hand closure for whole-body + hands policies (Rugiar-G1Edu-Hands): 0 = open, 1 = closed, one slider per hand. Shown only when the running task's command term has a grip channel.</p>
-        </div>
-        <div id="look-pad">click + drag to turn <span class="hint-inline">(yaw, same as &#8592;/&#8594;)</span></div>
-        <label class="toggle-row"><input type="checkbox" id="chk-local-control" checked> Keyboard/mouse control on this page</label>
-        <p class="field-hint">Turn off if another client (a gamepad, the MCP server, a home-made controller) is
-          driving this robot from elsewhere — this page's own keys/drag/mouse-look stop sending commands and stop
-          echoing the server's command back into a local decel-to-zero coast, so it won't fight the other client.</p>
-        <div class="field-row" id="speed-limit-row">
-          <label for="speed-limit-slider">Max speed <span class="hud-val" id="speed-limit-val">100%</span></label>
-          <input type="range" id="speed-limit-slider" min="10" max="300" step="5" value="100">
-          <p class="field-hint">Fraction of the trained command envelope every client can reach — enforced server-side, so this caps the HUDs/keyboard here AND any other connected client (a gamepad, a future robot) the same way. 100% is the full trained range (this repo's and Unitree's own default, e.g. &#177;1.0 m/s on G1). Lower it for a more conservative session.</p>
-          <p class="field-hint field-warning" id="speed-limit-warning" hidden>&#9888; Past 100% asks the policy for a velocity it was never trained on — deliberately out-of-distribution. Expect it to behave unpredictably or fall. Sim only: this is never available against real hardware.</p>
-        </div>
-      </div>
-    </section>
-  </div>
-
-
 
 </section>
   </div>

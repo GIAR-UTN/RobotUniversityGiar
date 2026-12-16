@@ -78,7 +78,7 @@
     if (panelEl) panelEl.hidden = t !== 'op';
     root.hidden = t !== 'train';
     lsSet(LS_TAB, t);
-    if (t === 'train') startLab(); else stopLab();
+    if (t === 'train') startLab(); else { stopLab(); placeMap(false); }
   }
 
   function infoShown() { const d = document.getElementById('policy-info-dock'); return d && !d.hidden; }
@@ -1389,13 +1389,17 @@
     b.textContent = on ? '■ STOP' : '▶ WATCH';
     b.title = !spec ? 'This training has no scripted scene yet: drive it with the sticks in the command map below'
       : (spec.note || 'Play this training\'s scene');
+    if (on) b.title = 'End the scene: the robot stays still';
   }
+  const stopAll = () => call('stop_scene').catch(() => {});
+  // STOP of WATCH: the scene ends and the robot stays still, nothing computed. WATCH wakes it.
+  const stopStill = () => call('stop_scene').then(() => call('pause'));
   function toggleWatch() {
     const t = curTraining();
     if (!watchSpec() || !t) return;
     const sc = curScene();
     const on = sc && sc.id === t.id;
-    const req = on ? call('stop_scene') : call('start_scene', { experiment_id: t.id }).then(() => watchNewestCut(true));
+    const req = on ? stopStill() : call('start_scene', { experiment_id: t.id }).then(() => watchNewestCut(true));
     req.catch((e) => note(`WATCH: ${e.message}`));
   }
   // The run being made in this training: its newest cut drives, and the next ones as they come
@@ -1861,16 +1865,25 @@
   }
 
   // ---------- the control: what a joystick lesson feeds the robot ----------
+  // What the lesson asks, while WATCH plays it: the sticks of the walking lessons, the points on the
+  // figure around the robot. Stopped, only the lesson's rules stay.
   function renderControl(st) {
-    const t = curTraining(), sec = root.querySelector('#lab-sec-ctl'), on = !!t && t.orchestration === 'control';
-    sec.hidden = !on;
-    if (!on) return;
-    const rules = (L.rewFor && L.rewFor.experiment === t.id && L.rewFor.orders) || [], ul = root.querySelector('#lab-ctl-rules');
+    const t = curTraining(), sec = root.querySelector('#lab-sec-ctl'), sc = curScene();
+    const sticks = !!t && t.orchestration === 'control', playing = !!(t && sc && sc.id === t.id);
+    const wt = st && st.walk_target, map = playing && !!(wt && wt.hands);
+    sec.hidden = !(sticks || playing);
+    root.querySelector('#lab-ctl-live').hidden = !playing;
+    root.querySelector('#lab-ctl-map').hidden = !map;
+    placeMap(map);
+    if (sec.hidden) return;
+    const rules = (sticks && L.rewFor && L.rewFor.experiment === t.id && L.rewFor.orders) || [], ul = root.querySelector('#lab-ctl-rules');
+    root.querySelector('#lab-ctl-asks').hidden = !rules.length;
     if (ul.dataset.key !== rules.join('|')) { ul.dataset.key = rules.join('|'); ul.replaceChildren(...rules.map((x) => el('li', null, x))); }
-    const c = st && st.controls, alien = !!st && st.current_task !== t.family, o = c && !alien && c.orders;
-    root.querySelector('#lab-ctl-sub').textContent = o ? '— moved by the training\'s random orders' : '— as it is held now';
-    const s = c && !alien ? c.sticks : [[0, 0], [0, 0]], labels = c && !alien ? c.labels : ['', ''];
-    drawPad(s, labels, o);
+    root.querySelector('#lab-ctl-sub').textContent = playing ? '— now' : '— WATCH shows it here, live';
+    if (!playing) return;
+    const c = st.controls, o = c && c.orders, rnd = wt && wt.random;
+    root.querySelector('#lab-ctl-pad').style.display = sticks ? '' : 'none';
+    if (sticks && c) drawPad(c.sticks, c.labels, o);
     const say = ([x, y]) => {
       if (Math.hypot(x, y) < 0.05) return 'released';
       const w = [], big = Math.max(Math.abs(x), Math.abs(y));
@@ -1879,17 +1892,26 @@
       return `${w.join(' and ')} ${Math.round(100 * Math.min(1, Math.hypot(x, y)))} %`;
     };
     const now = root.querySelector('#lab-ctl-now'), lines = [];
-    if (alien) lines.push(`The robot runs ${familyName(st.current_task)}: this lesson is for ${familyName(t.family)}.`);
-    else if (c) {
-      c.sticks.forEach((v, i) => lines.push(`${labels[i]}: ${say(v)}`));
+    if (sticks && c) {
+      c.sticks.forEach((v, i) => lines.push(`${c.labels[i]}: ${say(v)}`));
       if (c.height != null) lines.push(`height: ${fmt(c.height, 2)} m`);
       if (c.grip) lines.push(`hands closed: ${c.grip.map((g) => `${Math.round(100 * g)} %`).join(' / ')}`);
+    } else if (wt && wt.hands) {
+      wt.hands.forEach((p, h) => lines.push(`${h ? 'right' : 'left'} hand: ${p ? `${fmt(Math.hypot(p.x, p.y), 2)} m away, ${Math.round(100 * (p.z || 0))} cm high` : 'no point'}`));
     }
     now.replaceChildren(...lines.map((x) => el('div', null, x)));
-    root.querySelector('#lab-ctl-fill').style.width = o && o.order_s ? `${Math.min(100, 100 * o.elapsed_s / o.order_s)}%` : '0';
+    const at = o ? [o.elapsed_s, o.order_s] : rnd ? [rnd.elapsed_s, rnd.order_s] : null;
+    root.querySelector('#lab-ctl-fill').style.width = at && at[1] ? `${Math.min(100, 100 * at[0] / at[1])}%` : '0';
     root.querySelector('#lab-ctl-order').textContent = o
       ? `Order ${o.n}: ${fmt(o.elapsed_s, 1)} of ${fmt(o.order_s, 1)} s${o.pushes ? ` · ${o.pushes} push${o.pushes > 1 ? 'es' : ''}, the last ${fmt(Math.hypot(...o.push_xy), 2)} m/s, ${fmt(o.push_s, 1)} s ago` : ''}`
-      : alien ? '' : 'WATCH plays the training\'s random orders here. You can also drive: the keys and the gamepad move these sticks.';
+      : rnd ? document.getElementById('random-info').textContent : '';
+  }
+  // One pair of drawings (app.js draws them): here while watching, otherwise in Operation's Command.
+  const mapEl = document.getElementById('sticks-view'), mapHome = mapEl && mapEl.parentElement;
+  function placeMap(here) {
+    if (!mapEl) return;
+    const to = here ? root.querySelector('#lab-ctl-map') : mapHome;
+    if (mapEl.parentElement !== to) to.prepend(mapEl);
   }
   const SVGNS = 'http://www.w3.org/2000/svg';
   function drawPad(sticks, labels, o) {
@@ -2075,7 +2097,6 @@
   }
 
   // ---------- wiring ----------
-  const stopAll = () => call('stop_scene').catch(() => {});
   tabs.forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.tab !== 'train' && L.open) stopAll(); // leaving the trainings: their scene does not follow
     showTab(b.dataset.tab);
@@ -2085,7 +2106,7 @@
   root.querySelector('#lab-training').onchange = (e) => {
     L.trId = e.target.value; L.trChosenAt = performance.now(); L.treeTask = null;
     lsSet(LS_TRAINING, L.trId);
-    stopAll(); // whatever was playing (a scene, the tutor) stops: the robot goes back to idle
+    if (curScene()) stopStill().catch(() => {}); else stopAll(); // what was playing stops, and the robot with it
     renderTraining();
   };
   root.querySelector('#lab-explain').onclick = () => {

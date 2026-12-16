@@ -2393,6 +2393,9 @@ function gamepadSticks() {
   return s.some((h) => h[0] || h[1]) ? s : null;
 }
 
+// In the Training tab the robot is watched, not driven: the orders are the lesson's own.
+const teaching = () => { const lab = $('#lab'); return !!lab && !lab.hidden; };
+
 function sticksFrame(now, dt) {
   if (!localControlEnabled) return;
   const want = [[0, 0], [0, 0]];
@@ -2400,7 +2403,7 @@ function sticksFrame(now, dt) {
     const s = keymap[key]?.stick;
     if (s) want[s[0]][s[1]] += s[2];
   }
-  const pad = gamepadSticks();
+  const pad = teaching() ? null : gamepadSticks();
   if (pad) {
     // The stick's own position, no smoothing on top of the thumb.
     if (pad.some((h, i) => h.some((v, a) => v !== sticks[i][a]))) { sticks = pad; sticksDirty = true; }
@@ -2554,7 +2557,7 @@ $('#stick-zone').addEventListener('change', (ev) => {
 // A click leaves a point fixed in the world (the keys hold one around the robot).
 function mapPoint(ev, hand) {
   ev.preventDefault();
-  if (!twoSticks || !localControlEnabled) return;
+  if (!twoSticks || !localControlEnabled || teaching()) return;
   const svg = $('#sticks-map');
   const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
   send('set_hand_point', { hand, x: -p.y / 100, y: -p.x / 100 });
@@ -2671,8 +2674,7 @@ chkLocalControl.addEventListener('change', () => {
 });
 
 // ---- who controls the robot: the big selector at the top of Operation ----
-// Same switch as the "Keyboard/mouse control on this page" checkbox (now in the Training
-// tab, with the command map): with an agent driving over MCP this page must stay silent.
+// Same switch as the "Keyboard/mouse control on this page" checkbox (in the Command panel): with an agent driving over MCP this page must stay silent.
 function syncControllerPick() {
   document.querySelectorAll('#controller-pick .controller-opt').forEach((b) => {
     b.setAttribute('aria-checked', String((b.dataset.ctrl === 'page') === chkLocalControl.checked));
@@ -2935,8 +2937,9 @@ function isTypingTarget(e) {
 
 document.addEventListener('keydown', (e) => {
   if (!keysArmed || isTypingTarget(e)) return;
-  if (SCROLL_KEYS.has(e.key)) e.preventDefault();
   const binding = keymap[e.key];
+  if (teaching() && (isHeldBinding(binding) || SCROLL_KEYS.has(e.key))) return; // the arrows scroll the page there
+  if (SCROLL_KEYS.has(e.key)) e.preventDefault();
   if (!binding && !policyByKey[e.key]) return;
   e.preventDefault();
   if (isHeldBinding(binding)) {
@@ -3202,7 +3205,14 @@ function applyFamilyProfile(task) {
     const sec = panel.querySelector(`.panel-section[data-section="${name}"]`);
     if (sec) panel.appendChild(sec);
   });
+  placeCommand(order);
   updateMoveButtonStates();
+}
+
+// An order saved while Command lived in the Training tab does not name it: right below Keyboard.
+function placeCommand(order) {
+  const keys = panel.querySelector('.panel-section[data-section="keys"]');
+  if (keys && commandSection && !order.includes('command')) keys.after(commandSection);
 }
 
 function panelOrderKey() {
@@ -3238,6 +3248,7 @@ function restorePanelOrder() {
   const remote = panel.querySelector('.panel-section[data-section="remote"]');
   const keys = panel.querySelector('.panel-section[data-section="keys"]');
   if (remote && keys && !order.includes('remote')) panel.insertBefore(remote, keys);
+  placeCommand(order);
   updateMoveButtonStates();
 }
 

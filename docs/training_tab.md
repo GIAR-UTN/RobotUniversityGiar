@@ -21,7 +21,7 @@ General first, particular last. A new training changes only the last block.
 | 6 | Rewards now | yes | One chart, live. No list of its own: the lines carry their names, hovering gives the numbers. Folded with it: every neuron over time, one line each, to look for neurons that follow the rhythm of a stimulus |
 | 7 | Rewards along its training | yes | The same terms and colours over the iterations of the run that made the policy |
 | 8 | Rewards for the training | yes (terms differ) | **The only list of rewards.** Click a reward: show or hide it in both charts; double click: only that one. Next to it, whether the next run trains with it and its weight, sent with TRAIN |
-| 9 | Orchestration | **no** | The lesson's card, and what it asks of the robot: the control with its sticks moving (walking lessons), the ellipse of points (hands) |
+| 9 | Orchestration | **no** | The lesson's card, and what it asks of the robot, **to look at only**: while WATCH plays, the sticks (walking lessons) and the points on the figure around the robot; stopped, just its rules. Nothing to switch on or tune: that is the lesson's own (`watch.start`). Driving by hand, random points and order lengths are in Operation, panel Command; the driving keys and the gamepad do nothing in this tab |
 
 Not on this page, on purpose: weight histograms and module maps. They did not
 help anybody decide how to train. Limb shaking and pinching (`experiments/limb-shaking`,
@@ -44,7 +44,7 @@ they come back.
      keeps its memory and keeps answering. WATCH and Restart wake it.
    - **STOP TRAINING**, in the run banner (and in its lesson): ends the training and everything it
      launched, whatever lesson is on screen. It does not touch the robot.
-   - **STOP** in WATCH: ends the scene only; the robot stays standing, simulated.
+   - **STOP** in WATCH: ends the scene and leaves the robot still, as STOP ROBOT. WATCH starts it again.
 
 ## The colours and the light of the lines
 
@@ -74,7 +74,7 @@ From a terminal the same run is `rugiar chapter train ID --base POLICY --reward 
 
 WATCH of a walking lesson calls `set_random_orders` (`stage`, `pushes`): the live robot gets orders
 with the ranges, shares and lengths of that stage, and the control moves by itself.
-Somebody touching the controls ends it.
+Somebody driving it from Operation, a gamepad there or the MCP ends it.
 
 A lesson without a recipe of its own uses the default one, `legged_gym/scripts/lesson_train.py`: one
 run from the selected policy, 200 iterations, and the result hangs from it in the tree as
