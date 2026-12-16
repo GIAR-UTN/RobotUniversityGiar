@@ -6,7 +6,7 @@ One mjlab_train.py run on this machine (native MuJoCo on the CPU, the network on
 announced to the web while it runs. There is NO exam: the child is local, says so in its note, and
 replaces nothing. Only a run that ends falling much more than it began is not installed.
 
-  python legged_gym/scripts/lesson_train.py --trainer ../RobotUniversityGiar-antagonist \
+  python legged_gym/scripts/lesson_train.py \
       --task Rugiar-G1Edu-Antagonist --stage walk_far --lesson walk_far --prefix g1edu_antagonist \
       --base policies/<start> --iterations 200 [--reward_scale foot_slip -2 ...any mjlab_train flag]
 """
@@ -26,12 +26,15 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.append(str(REPO))
 os.environ.setdefault("SIMULATOR", "mjlab")  # legged_gym will not import without it
 
+MAC = ["--native_physics", "--native_threads", "5", "--policy_device", "mps"] if sys.platform == "darwin" else []
+"""On a Mac: native MuJoCo on the CPU and the network on the Apple GPU. Elsewhere mjlab_train.py's own defaults."""
+
 FALLS_MORE = 0.7
 """Not installed if its episodes end up shorter than this share of the length they started with."""
 
 
 def live(run: str, **kv) -> None:
-    """Tell the web about the run (same files as the antagonist worktree's logs/tools/live_run.py)."""
+    """Tell the web about the run (same files as logs/tools/live_run.py)."""
     from legged_gym.control.training import LIVE_RUNS_DIR
     LIVE_RUNS_DIR.mkdir(parents=True, exist_ok=True)
     path = LIVE_RUNS_DIR / f"{run}.json"
@@ -55,7 +58,7 @@ def falls_more(series: list) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                  allow_abbrev=False)
-    ap.add_argument("--trainer", default=".", help="worktree whose mjlab_train.py knows the stage")
+    ap.add_argument("--trainer", default=".", help="another checkout to train in, whose mjlab_train.py knows the stage")
     ap.add_argument("--task", required=True)
     ap.add_argument("--stage", default="")
     ap.add_argument("--lesson", required=True, help="names the run and the child")
@@ -75,7 +78,7 @@ def main() -> int:
     run = f"{a.lesson}_s{seed}"
     log, res = out / f"{run}.log", out / f"{run}.json"
     cmd = [sys.executable, "legged_gym/scripts/mjlab_train.py", "--task", a.task, *(["--stage", a.stage] if a.stage else []),
-           "--name", run, "--num_envs", str(a.num_envs), "--native_physics", "--native_threads", "5", "--policy_device", "mps",
+           "--name", run, "--num_envs", str(a.num_envs), *MAC,
            "--max_iterations", str(a.iterations), "--seed", str(seed), "--from_checkpoint", str(base / "train_checkpoint.pt"),
            "--result_path", str(res), *extra]
     print(time.strftime("%H:%M:%S"), "+", " ".join(cmd), flush=True)

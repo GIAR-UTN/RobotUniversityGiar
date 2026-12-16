@@ -21,7 +21,7 @@ General first, particular last. A new training changes only the last block.
 | 6 | Rewards now | yes | One chart, live. No list of its own: the lines carry their names, hovering gives the numbers. Folded with it: every neuron over time, one line each, to look for neurons that follow the rhythm of a stimulus |
 | 7 | Rewards along its training | yes | The same terms and colours over the iterations of the run that made the policy |
 | 8 | Rewards for the training | yes (terms differ) | **The only list of rewards.** Click a reward: show or hide it in both charts; double click: only that one. Next to it, whether the next run trains with it and its weight, sent with TRAIN |
-| 9 | Orchestration | **no** | The lesson's card, and what it asks of the robot, **to look at only**: while WATCH plays, the sticks (walking lessons) and the points on the figure around the robot; stopped, just its rules. Nothing to switch on or tune: that is the lesson's own (`watch.start`). Driving by hand, random points and order lengths are in Operation, panel Command; the driving keys and the gamepad do nothing in this tab |
+| 9 | Orchestration | **no** | The lesson's card, and what it asks of the robot, **to look at only**: while WATCH plays, the sticks (walking lessons) and the points on the figure around the robot; stopped, just its rules. Nothing to switch on or tune: that is the lesson's own (`watch.start`). Driving by hand, random points and order lengths are in Operation, panel Command; the gamepad and the keyboard do nothing in this tab, except P (stop / play) |
 
 Not on this page, on purpose: weight histograms and module maps. They did not
 help anybody decide how to train. Limb shaking and pinching (`experiments/limb-shaking`,
@@ -30,8 +30,10 @@ they come back.
 
 ## Rules
 
-1. Nothing changes by itself: the lesson on screen is the one the reader chose.
-2. Changing the lesson, or leaving the tab, stops whatever is playing.
+1. Nothing changes by itself: the lesson on screen is the one the reader chose. If another page or the
+   MCP plays a different one, a line says so. Only a page that loads opens on what is playing.
+2. Changing the lesson, or leaving the tab, stops whatever is playing, also random points switched on
+   in Operation. E-STOP or a fall takes every pull, push and order off the robot.
 3. One list of rewards (block 8) chooses for every chart. The charts share units (per second, weight included) and colours.
 4. Anything that only one lesson needs goes in block 9.
 5. Every panel folds to its title line with the button at its top right, here and in Operation
@@ -77,6 +79,6 @@ with the ranges, shares and lengths of that stage, and the control moves by itse
 Somebody driving it from Operation, a gamepad there or the MCP ends it.
 
 A lesson without a recipe of its own uses the default one, `legged_gym/scripts/lesson_train.py`: one
-run from the selected policy, 200 iterations, and the result hangs from it in the tree as
+run from the selected policy, 200 iterations (on a Mac, native MuJoCo and the Apple GPU), and the result hangs from it in the tree as
 `<prefix>_<lesson>_t<k>`. It has **no exam**; only a run that ends falling much more than it began is
 not installed. A lesson that matters should get its own exam, as `portions.py` has.

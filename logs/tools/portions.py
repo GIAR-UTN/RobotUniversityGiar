@@ -132,7 +132,7 @@ for top in [t for t in a.tops if a.top_first is None or t >= a.top_first]:
             subprocess.run(["nice", PY, "legged_gym/scripts/mjlab_train.py", "--task", "Rugiar-G1Edu-Antagonist",
                             "--stage", "point_volume", "--point_z_max", str(top), "--point_z_new", str(prev),
                             *(["--point_z_min", str(a.z_min)] if a.z_min > 0 else []), "--name", run, "--num_envs", "512",
-                            "--native_physics", "--native_threads", "5", "--policy_device", "mps",
+                            *(["--native_physics", "--native_threads", "5", "--policy_device", "mps"] if sys.platform == "darwin" else []),
                             *budget, *fit, *a.extra.split(), "--seed", str(seed), "--from_checkpoint", os.path.abspath(train_from),
                             "--entropy_coef", "0", "--critic_warmup", warmup, "--learning_rate", a.lr, "--anchor_coef", a.anchor,
                             "--result_path", os.path.abspath(f"{OUT}/{run}.json")], env=ENV, stdout=fh, stderr=subprocess.STDOUT)

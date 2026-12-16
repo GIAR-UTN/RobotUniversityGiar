@@ -142,12 +142,21 @@ def _q16(vec: np.ndarray) -> tuple:
     """The same in 16 bits: (base64 int16, scale, 16). For the sensors and the orders, drawn over
     time: one scale holds accelerations (10) and joint angles (0.1), and 8 bits made steps of those."""
     scale = float(np.max(np.abs(vec))) if vec.size else 0.0
+    if not math.isfinite(scale):  # NaN is not JSON: the page would drop the whole answer
+        vec, scale = np.zeros(vec.size), 0.0
     q = np.round(vec / (scale or 1.0) * 32767.0).astype("<i2")
     return base64.b64encode(q.tobytes()).decode(), scale, 16
 
 
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48] or "experiment"
+
+
+def _folder_name(name: str) -> str:
+    """A policy or an experiment named by a client, safe to join to a path."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", str(name or "")) or str(name).startswith("."):
+        raise ValueError(f"bad name {name!r}")
+    return str(name)
 
 
 class NeuroLab:
@@ -215,10 +224,13 @@ class NeuroLab:
 
     # ---- the policy's shadow network ----
     def shadow(self, name: str) -> Optional[ShadowMLP]:
-        if name in self._shadow:
-            return self._shadow[name]
+        path = REPO_ROOT / "policies" / _folder_name(name) / "train_checkpoint.pt"
+        at = path.stat().st_mtime if path.is_file() else None
+        if name in self._shadow and self._shadow[name][0] == at:
+            return self._shadow[name][1]
+        while len(self._shadow) >= 8:
+            self._shadow.pop(next(iter(self._shadow)))
         net = None
-        path = REPO_ROOT / "policies" / name / "train_checkpoint.pt"
         if path.is_file():
             try:
                 from legged_gym.control.architecture import _activation
@@ -231,7 +243,7 @@ class NeuroLab:
                 self._shadow_err[name] = str(e)
         else:
             self._shadow_err[name] = "no train_checkpoint.pt (an ONNX-only or imported policy has no readable layers)"
-        self._shadow[name] = net
+        self._shadow[name] = (at, net)
         return net
 
     # ---- per control step ----
@@ -244,6 +256,8 @@ class NeuroLab:
             if self.shake:
                 self.shake = None
                 self._write_forces({})
+            if self._can_handles:  # nobody looks any more: the can does not stay behind in the air
+                self._remove_can()
             return
         dt = self.step_dt()
         t = self.k * dt
@@ -603,20 +617,6 @@ class NeuroLab:
             print(f"[neuro_lab] joint can disabled: {type(e).__name__}: {e}", flush=True)
             self.sel_joint = None
 
-    def reward_terms(self) -> list:
-        """Each reward term of the running task: weight, parameters and the first paragraph of
-        its function's docstring, so the page explains what every curve pays for."""
-        rm = getattr(self.env, "reward_manager", None)
-        if rm is None:
-            return []
-        terms = []
-        for n in list(getattr(rm, "active_terms", []) or []):
-            try:
-                terms.append((n, rm.get_term_cfg(n)))
-            except Exception:  # noqa: BLE001
-                terms.append((n, None))
-        return self.describe_rewards(terms)
-
     @staticmethod
     def describe_rewards(terms) -> list:
         """(name, term config) pairs, of the running task or of a stage about to be trained, as
@@ -733,6 +733,13 @@ class NeuroLab:
             except Exception:  # noqa: BLE001 - not every family has these
                 pass
 
+    def stop_all(self) -> None:
+        """No protocol, no force on the robot."""
+        self.stop_experiment()
+        if self.shake:
+            self.shake = None
+            self._write_forces({})
+
     def stop_experiment(self) -> dict:
         if self.experiment is not None and self.experiment.get("state") == "running":
             self.experiment["state"] = "stopped"
@@ -822,7 +829,7 @@ class NeuroLab:
 def plan_trials(proto: dict) -> list:
     """The trial order and the nominal start of each phase, seconds from the run's start. The same
     seed always gives the same order, so the page can show the schedule before the run."""
-    trials = [(p, a) for p in proto["parts"] for a in proto["axes"]] * max(1, int(proto["repeats"]))
+    trials = [(p, a) for p in proto["parts"] for a in proto["axes"]] * max(1, min(50, int(proto["repeats"])))
     random.Random(proto.get("seed")).shuffle(trials)
     period = proto["rest_s"] + proto["shake_s"] + proto["recover_s"]
     amps = proto.get("amplitudes", {})
@@ -834,7 +841,7 @@ def plan_trials(proto: dict) -> list:
 
 def load_definition(exp_id: str) -> dict:
     """experiments/<id>/experiment.json with its protocol filled in from the defaults."""
-    path = EXPERIMENTS_DIR / exp_id / "experiment.json"
+    path = EXPERIMENTS_DIR / _folder_name(exp_id) / "experiment.json"
     doc = json.loads(path.read_text()) if path.is_file() else dict(DEFAULT_EXPERIMENT, id=exp_id)
     proto = {**DEFAULT_PROTOCOL, **(doc.get("protocol") or {})}
     proto["amplitudes"] = {**DEFAULT_AMPLITUDE, **(proto.get("amplitudes") or {})}
@@ -862,7 +869,7 @@ def list_experiments() -> list:
 
 
 def load_run_result(exp_id: str, run_id: str) -> Optional[dict]:
-    p = EXPERIMENTS_DIR / exp_id / "runs" / f"{run_id}.json"
+    p = EXPERIMENTS_DIR / _folder_name(exp_id) / "runs" / f"{_folder_name(run_id)}.json"
     return json.loads(p.read_text()) if p.is_file() else None
 
 

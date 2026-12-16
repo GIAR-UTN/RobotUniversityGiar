@@ -7,7 +7,7 @@ it to the repository. Unpublishing takes it out of the list and out of the git i
 stay on disk). Commit and push stay explicit steps. Later, Hugging Face is another target of a
 published policy, never of a local one.
 
-The web's Training tab (``ControlService.policy_table`` / ``publish_policy``) and the CLI
+The web's Training tab (``ControlService.policy_lineage`` / ``publish_policy``) and the CLI
 (``rugiar policies``, ``rugiar publish``) both call this module, so they cannot disagree.
 No torch or simulator imports here.
 """
@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Iterable, Optional
@@ -108,27 +110,60 @@ def table(task: Optional[str] = None, stages: Optional[Iterable[str]] = None) ->
         if stages is not None and (m.get("stage") or "") not in stages:
             continue
         rows.append({"name": d.name, "task": m.get("task"), "stage": m.get("stage") or "",
-                     "created": os.path.getmtime(d / "meta.json"),
+                     "created": float(m.get("created_at") or os.path.getmtime(d / "meta.json")),
                      "tier": "published" if d.name in pub else "local", "fitness": fitness(m)})
     rows.sort(key=lambda r: -r["created"])
     return rows
 
 
+def forget(name: str) -> None:
+    """A deleted policy leaves the published list."""
+    names = set(published())
+    if _manifest_path().is_file() and name in names:
+        _write(names - {name})
+
+
+def renamed(old: str, new: str) -> None:
+    """A renamed policy keeps its tier and its children: the list and their meta.json follow."""
+    names = set(published())
+    if _manifest_path().is_file() and old in names:
+        _write((names - {old}) | {new})
+    for p in POLICIES_DIR.glob("*/meta.json"):
+        try:
+            m = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        parents = [q for q in m.get("parents") or [] if isinstance(q, dict) and q.get("name") == old]
+        if m.get("base_policy") != old and not parents:
+            continue
+        if m.get("base_policy") == old:
+            m["base_policy"] = new
+        for q in parents:
+            q["name"] = new
+        p.write_text(json.dumps(m, indent=1))
+
+
 def publish(name: str, on: bool = True, stage_in_git: bool = True) -> dict:
     """Publish (or unpublish, on=False) one policy: the manifest, and its folder in the git index."""
-    if not (POLICIES_DIR / name).is_dir():
+    path = POLICIES_DIR / str(name or "")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", str(name or "")) or str(name).startswith(".") or not path.is_dir():
         raise ValueError(f"no policy folder '{name}'")
+    if on and path.is_symlink():  # git would keep the link, not the network
+        real = path.resolve()
+        path.unlink()
+        shutil.copytree(real, path)
     names = set(published())
     if on:
         names.add(name)
     else:
         names.discard(name)
-    _write(names)
     if stage_in_git:
         folder = f"{POLICIES_DIR.name}/{name}"
         if on:
             _git("add", "--", folder)
         else:
             _git("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", folder)
+    _write(names)  # after git took the folder: the list never names what git refused
+    if stage_in_git:
         _git("add", "--", f"{POLICIES_DIR.name}/{MANIFEST}")
     return {"name": name, "tier": "published" if on else "local"}

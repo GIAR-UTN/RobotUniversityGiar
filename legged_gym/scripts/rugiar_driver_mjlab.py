@@ -235,6 +235,15 @@ def _argv_for_family_switch(cli: argparse.Namespace, new_task: str) -> Optional[
     return argv, env
 
 
+def _stopped_env(env: dict, stopped: bool, argv: list) -> dict:
+    """A relaunch of a stopped robot starts stopped. Only for this driver: the Genesis one does not
+    read it and would hand it on."""
+    env.pop("RUGIAR_STOPPED", None)
+    if stopped and any(str(a).endswith("rugiar_driver_mjlab.py") for a in argv):
+        env["RUGIAR_STOPPED"] = "1"
+    return env
+
+
 def _spawn_or_exec(argv: list, env: dict) -> None:
     """Dispatch a self-relaunch by replacing THIS process IN PLACE with
     os.execve() -- same PID, same session, same process group, so the new
@@ -265,7 +274,7 @@ def _spawn_or_exec(argv: list, env: dict) -> None:
         os._exit(0)  # immediate -- release the port now, no cleanup needed
 
 
-def _relaunch_for_family(cli: argparse.Namespace, new_task: str) -> None:
+def _relaunch_for_family(cli: argparse.Namespace, new_task: str, stopped: bool = False) -> None:
     """Self-relaunch for a different family, mirroring rugiar_driver.py's
     function of the same name (see its docstring for the full why: the new
     process rebinds the same --control_port/--viser_port, and the browser's
@@ -283,7 +292,7 @@ def _relaunch_for_family(cli: argparse.Namespace, new_task: str) -> None:
     print(f"[family switch] relaunching for task {new_task!r}: {' '.join(argv)}")
     sys.stdout.flush()  # the exit paths below skip normal interpreter cleanup, which would
     sys.stderr.flush()  # otherwise silently drop this line when stdout is a redirected file
-    _spawn_or_exec(argv, env)
+    _spawn_or_exec(argv, _stopped_env(env, stopped, argv))
 
 
 def _argv_for_motion_switch(cli: argparse.Namespace, new_motion_file: str) -> list:
@@ -307,18 +316,20 @@ def _argv_for_stage_switch(cli: argparse.Namespace, stage: str, active: str) -> 
     argv = _base_relaunch_argv(cli, script, sys.executable, cli.task)
     if cli.motion_file:
         argv += ["--motion_file", cli.motion_file]
+    for spec in getattr(cli, "policy_specs", None) or []:
+        argv += ["--policy", spec]  # `active` may be one of them
     return argv + ["--stage", stage, "--active", active]
 
 
-def _relaunch_for_stage(cli: argparse.Namespace, stage: str, active: str) -> None:
+def _relaunch_for_stage(cli: argparse.Namespace, stage: str, active: str, stopped: bool = False) -> None:
     argv = _argv_for_stage_switch(cli, stage, active)
     print(f"[stage switch] relaunching for stage {stage!r} with {active!r}: {' '.join(argv)}")
     sys.stdout.flush()
     sys.stderr.flush()
-    _spawn_or_exec(argv, os.environ.copy())
+    _spawn_or_exec(argv, _stopped_env(os.environ.copy(), stopped, argv))
 
 
-def _relaunch_for_motion(cli: argparse.Namespace, new_motion_file: str) -> None:
+def _relaunch_for_motion(cli: argparse.Namespace, new_motion_file: str, stopped: bool = False) -> None:
     """Self-relaunch against a different reference-motion clip — the
     motion-switch counterpart to _relaunch_for_family() above, requested by
     ControlService.switch_motion() and drained by control_tick() below the
@@ -327,7 +338,7 @@ def _relaunch_for_motion(cli: argparse.Namespace, new_motion_file: str) -> None:
     print(f"[motion switch] relaunching for motion {new_motion_file!r}: {' '.join(argv)}")
     sys.stdout.flush()  # see _relaunch_for_family()'s identical flush comment above
     sys.stderr.flush()
-    _spawn_or_exec(argv, os.environ.copy())
+    _spawn_or_exec(argv, _stopped_env(os.environ.copy(), stopped, argv))
 
 
 def _load_policies(cli: argparse.Namespace, adapter, num_obs: int, num_actions: int,
@@ -714,8 +725,7 @@ def main():
         while service.paused:
             if service.family_switch_requested is not None or service.stage_switch_requested is not None \
                     or service.motion_switch_requested is not None:
-                os.environ["RUGIAR_STOPPED"] = "1"
-                return
+                return  # still paused: the relaunch tells the new process (_stopped_env)
             if supervisor.pending_name is not None:
                 safety.tick(adapter.get_state())  # another policy picked while stopped: its gate decides, as always
             if time.monotonic() - published >= 0.5:
@@ -724,6 +734,19 @@ def main():
                 published = time.monotonic()
             time.sleep(0.05)
             control_server.drain_commands()
+
+    def hold_view() -> None:
+        """The tutor asks to hold the picture a moment. Listening meanwhile: E-STOP, STOP and a scene
+        that ends do not wait for it."""
+        until = time.monotonic() + getattr(adapter, "hold_request", 0.0)
+        while getattr(adapter, "hold_request", 0.0) and time.monotonic() < until and not service.paused and not safety.tripped:
+            time.sleep(0.02)
+            if control_server is not None:
+                control_server.drain_commands()
+            if service.scene_status() is None:
+                break
+        if hasattr(adapter, "hold_request"):
+            adapter.hold_request = 0.0
 
     def control_tick(obs) -> torch.Tensor:
         """The viewer's policy callback — this IS our per-tick control loop
@@ -747,17 +770,17 @@ def main():
         if service.family_switch_requested is not None:
             requested_task = service.family_switch_requested
             service.family_switch_requested = None
-            _relaunch_for_family(cli, requested_task)  # normally never returns
+            _relaunch_for_family(cli, requested_task, service.paused)  # normally never returns
 
         if service.stage_switch_requested is not None:
             stage, name = service.stage_switch_requested
             service.stage_switch_requested = None
-            _relaunch_for_stage(cli, stage, name)  # normally never returns
+            _relaunch_for_stage(cli, stage, name, service.paused)  # normally never returns
 
         if service.motion_switch_requested is not None:
             requested_motion = service.motion_switch_requested
             service.motion_switch_requested = None
-            _relaunch_for_motion(cli, requested_motion)  # normally never returns
+            _relaunch_for_motion(cli, requested_motion, service.paused)  # normally never returns
 
         # Same "web layer requests, sim-loop thread executes" boundary as the
         # three flags above: loading a policy module isn't safety-relevant,
@@ -770,6 +793,7 @@ def main():
         # this is the adapter's last chance to pin per-step state (a
         # velocity task's manual command — see MjlabVelocityAdapter).
         adapter.before_step()
+        hold_view()
         if control_server is not None:
             control_server.publish_status(service.status())
         # tick() returns None while paused — a zero action is exactly the

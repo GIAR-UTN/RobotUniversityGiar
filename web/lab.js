@@ -120,12 +120,14 @@
     L.brainKey = L.treeText = null; // drawn while hidden, the tree could not scroll to the selected one
     // Before the socket is up the experiments come with the page's hello (window.labHello).
     if (!L.trainings && typeof ws !== 'undefined' && ws && ws.readyState === WebSocket.OPEN) loadExperiments();
+    pushJoint();
     syncActive(true);
     if (!L.pollTimer) L.pollTimer = setInterval(poll, 100);
     if (!L.trainTimer) L.trainTimer = setInterval(pollTrain, 3000);
     if (!L.anim) L.anim = requestAnimationFrame(animate);
   }
   function stopLab() {
+    if (L.open && L.selJoint != null) call('lab_select_joint', { joint: null }).catch(() => {}); // its can leaves the robot
     L.open = false;
     clearInterval(L.pollTimer); L.pollTimer = null;
     clearInterval(L.trainTimer); L.trainTimer = null;
@@ -137,9 +139,8 @@
   function openLab(name) {
     showTab('train');
     const st = curStatus();
-    if (name && st && st.active !== name) call('request_switch', { name }).catch(() => {});
+    if (name && st && st.active !== name) call('request_switch', { name }).catch((e) => note(`select: ${e.message}`));
   }
-  function closeLab() { showTab('op'); }
 
   // Follow the driving policy: a switch (from here, Operation, a ladder's live cut) reloads what
   // belongs to the policy -- info, weights, training curves -- without moving a chart.
@@ -163,31 +164,33 @@
   }
 
   // The page's first state (app.js sayHello): fill the Training combo from it.
-  window.labHello = (h) => loadExperiments(h.experiments);
+  window.labHello = (h) => { if (L.open) pushJoint(); loadExperiments(h.experiments); };
   // A new server process (relaunch): frame numbers restart, the policy may differ.
   window.labReset = () => {
     L.epoch = (L.epoch || 0) + 1; L.polling = false; // an answer the old process never sent must not block the polling
     L.since = 0; L.frames = []; L.name = null; L.sceneKey = null; L.families = null; L.famKey = null; L.netEdges = []; L.cursorT = null;
     if (L.open) syncActive(true); };
 
-  // The scene playing is the server's (status.scene): the combo shows it and WATCH reads it, so a
-  // reload or a second page sees the same thing.
+  // The scene playing is the server's (status.scene), WATCH reads it. A page that loads opens on it;
+  // one already open keeps the lesson its reader chose and only says what is playing.
   const curScene = () => ((curStatus() || {}).scene) || null;
   function syncScene(st) {
     const sc = st.scene || null;
     const key = sc ? `${sc.id}|${sc.started}` : '';
     if (key === L.sceneKey) return;
     L.sceneKey = key;
-    // Somebody else (another page, the MCP) started a scene: show it. Never right after a choice
-    // made here: the status is a moment behind and would undo it.
-    if (sc && L.trainings && sc.id !== L.trId && performance.now() - (L.trChosenAt || -1e9) > 4000 && L.trainings.some((t) => t.id === sc.id)) {
-      L.trId = sc.id; renderTraining();
-    } else renderWatch();
+    renderWatch();
+    sayElsewhere(sc);
+  }
+
+  function sayElsewhere(sc) {
+    const t = sc && sc.id !== L.trId && (L.trainings || []).find((x) => x.id === sc.id);
+    const line = root.querySelector('#lab-active-note');
+    if (t) { note(`Playing now, started from another page or the MCP: ${t.order}. ${t.title}`); line.dataset.scene = '1'; }
+    else if (line.dataset.scene) { note(''); delete line.dataset.scene; }
   }
 
   window.openLab = openLab;
-  window.labSelectJoint = (j) => selectJoint(j);
-  window.closeLab = closeLab;
 
   function loadInfo() {
     const name = L.name;
@@ -313,7 +316,7 @@
     const sel = el('div', 'lab-select');
     sel.hidden = true;
     wrap.appendChild(sel);
-    bindStripMouse(wrap, cursor, sel);
+    bindStripMouse(wrap);
     for (const c of charts) if (c.id !== 'axis') addGrip(wrap, c);
     placeGrips();
     drawStrip();
@@ -784,10 +787,14 @@
     return L.frames[i];
   }
 
-  function bindStripMouse(wrap, cursor, sel) {
+  // Once per wrapper: it stays while its charts, cursor and selection are rebuilt.
+  function bindStripMouse(wrap) {
+    if (wrap.dataset.mouse) return;
+    wrap.dataset.mouse = '1';
+    const part = (c) => wrap.querySelector(c);
     const xIn = (e) => e.clientX - wrap.getBoundingClientRect().left;
-    cursor.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); L.drag = { kind: 'cursor', wrap }; });
     wrap.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.lab-cursor')) { e.preventDefault(); L.drag = { kind: 'cursor', wrap }; return; }
       const x = xIn(e);
       if (x < ML) return;
       e.preventDefault();
@@ -798,6 +805,7 @@
       const x = xIn(e);
       if (L.drag.kind === 'cursor') { L.cursorT = tAtX(x); L.netDirty = true; placeCursor(); return; }
       if (Math.abs(x - L.drag.x0) > 5) {
+        const sel = part('.lab-select');
         L.drag.kind = 'zoom';
         sel.hidden = false;
         sel.style.left = `${Math.min(x, L.drag.x0)}px`;
@@ -809,7 +817,7 @@
       if (!L.drag || L.drag.wrap !== wrap) return;
       const d = L.drag;
       L.drag = null;
-      sel.hidden = true;
+      part('.lab-select').hidden = true;
       if (d.kind === 'maybe') { L.cursorT = tAtX(d.x0); L.netDirty = true; placeCursor(); }
       else if (d.kind === 'zoom') {
         const ta = tAtX(Math.min(d.x0, xIn(e))), tb = tAtX(Math.max(d.x0, xIn(e)));
@@ -1038,7 +1046,7 @@
   }
   function bindWires() {
     const wrap = root.querySelector('#lab-wires-wrap'), cv = root.querySelector('#lab-wires');
-    bindStripMouse(wrap, wrap.querySelector('.lab-cursor'), wrap.querySelector('.lab-select'));
+    bindStripMouse(wrap);
     cv.addEventListener('mousemove', (e) => {
       const [a, b] = stripWindow(), x = e.clientX - cv.getBoundingClientRect().left;
       const f = x < ML || x > cv.clientWidth - MR || !L.sel.size ? null : frameAt(a + (x - ML) / (cv.clientWidth - MR - ML) * (b - a));
@@ -1380,14 +1388,21 @@
   }
   // One WATCH, one meaning (José, 2026-12-15): see what is being trained. While a run goes on it
   // is played by the run's newest live cut. Free tests of a policy belong to Operation.
+  // A lesson is for the networks of one family: why it cannot play or train on this robot, or "".
+  function alienTo(t) {
+    const now = (curStatus() || {}).current_task;
+    return t && t.family && now && t.family !== now ? `This training is for ${familyName(t.family)}; the robot runs ${familyName(now)}` : '';
+  }
   function renderWatch() {
     const b = root.querySelector('#lab-watch');
     const spec = watchSpec(), sc = curScene();
     const on = !!(spec && sc && sc.id === (curTraining() || {}).id);
-    b.disabled = !spec;
+    const alien = alienTo(curTraining());
+    b.disabled = !spec || (alien && !on);
     b.classList.toggle('on', on);
     b.textContent = on ? '■ STOP' : '▶ WATCH';
-    b.title = !spec ? 'This training has no scripted scene yet: drive it with the sticks in the command map below'
+    b.title = !spec ? 'This training has no scene yet: drive the robot from Operation, panel Command'
+      : alien ? alien
       : (spec.note || 'Play this training\'s scene');
     if (on) b.title = 'End the scene: the robot stays still';
   }
@@ -1431,14 +1446,15 @@
     const t = curTraining(), b = root.querySelector('#lab-train'), st = curStatus() || {};
     const can = !!(t && t.train);
     const on = can && !!((L.trainSt || {})[t.id] || {}).running;
-    const other = !on && runsNow(st)[0], alien = can && t.family !== st.current_task;
+    const other = !on && runsNow(st)[0], alien = can && alienTo(t);
+    const waiting = can && !on && !(L.rewFor && L.rewFor.experiment === t.id); // never train without the weights on screen
     const name = Lineage.title(st.active);
     b.hidden = !can;
-    b.disabled = !!other || alien;
+    b.disabled = !!other || !!alien || waiting;
     b.classList.toggle('on', on);
     b.textContent = on ? '■ STOP TRAINING' : '⚙ TRAIN';
     b.title = !can ? '' : on ? 'Stop this training: what it learned so far stays in its live cuts'
-      : alien ? `This training is for ${familyName(t.family)}; the robot runs ${familyName(st.current_task)}`
+      : alien ? alien : waiting ? 'Reading its reward weights…'
       : other ? `One training at a time: ${other.name} is running` : `Train ${name} in the background: ${t.train.note || ''}`;
     const w = root.querySelector('#lab-act-watch');
     w.innerHTML = '';
@@ -1460,7 +1476,7 @@
       if (st) renderRunNow(st);
     }).catch(() => {});
     L.trainTicks = (L.trainTicks || 0) + 1;
-    if (L.trainTicks % 5 === 0) loadLineage();
+    if (L.trainTicks % 5 === 0) { loadLineage(); if (!L.rewFor) loadRewardTerms(); }
   }
   function toggleTrain() {
     const t = curTraining(), st = curStatus();
@@ -1537,7 +1553,7 @@
       renderBrain(st, true);
       renderRunNow(st);
       watchNewestCut(false);
-    }).catch((e) => { root.querySelector('#lab-tree').textContent = `family tree not loaded: ${e.message}`; });
+    }).catch((e) => { root.querySelector('#lab-tree').textContent = `family tree not loaded: ${e.message}`; L.treeText = null; });
   }
   function renderFamilies() {
     const box = root.querySelector('#lab-families'), own = ownTask(), shown = shownTask();
@@ -1566,7 +1582,7 @@
         call('switch_family', { task: shown }).then(() => {
           // the trainings on top are now that family's, when it has any
           const t = (L.trainings || []).filter((x) => x.family === shown).sort((x, y) => (x.order || 99) - (y.order || 99))[0];
-          if (t) { L.trId = t.id; L.trChosenAt = performance.now(); lsSet(LS_TRAINING, t.id); renderTraining(); }
+          if (t) { L.trId = t.id; lsSet(LS_TRAINING, t.id); renderTraining(); }
           note(`Starting the robot with ${familyName(shown)}…`);
         }).catch((e) => note(`family: ${e.message}`));
       };
@@ -1632,14 +1648,6 @@
     Lineage[L.treeFolded ? 'drawBranch' : 'drawTree'](root.querySelector('#lab-tree'), shownTree, { courses: treeCourses(), active: st.active, onPick: pick });
   }
 
-  // A front view of the robot (facing you: its left hand is on your right), the body being
-  // shaken in its colour, and the force as an arrow: y (left) to your right, z up, x (toward
-  // you when it faces you) drawn oblique.
-  const BODY_PTS = {
-    head: [110, 34], neck: [110, 56], pelvis: [110, 132], left_shoulder: [138, 66], right_shoulder: [82, 66],
-    left_hand: [158, 128], right_hand: [62, 128], left_hip: [124, 140], right_hip: [96, 140],
-    left_foot: [130, 236], right_foot: [90, 236],
-  };
   // ---------- the training picker (top of the Training tab) ----------
   // Every curriculum stage is an experiment of kind "training" (experiments/<id>/experiment.json:
   // explanation, rules, the stages whose policies it owns); limb shaking is one of kind
@@ -1671,7 +1679,7 @@
       }
       const st = curStatus();
       const sc = curScene();
-      if (sc && L.trainings.some((t) => t.id === sc.id)) { L.trId = sc.id; }
+      if (!L.trId && sc && L.trainings.some((t) => t.id === sc.id)) L.trId = sc.id;
       const saved = lsGet(LS_TRAINING);
       if (!L.trId && L.trainings.some((t) => t.id === saved)) L.trId = saved;
       if (!L.trId && st) selectTrainingForStage((st.policy_stage || {})[st.active]);
@@ -1814,7 +1822,11 @@
         const chk = el('input'), num = el('input');
         chk.type = 'checkbox'; chk.checked = w !== 0; chk.disabled = !r.editable || x.weight === 0;
         chk.setAttribute('aria-label', `train with ${name}`);
-        chk.onchange = () => setReward(name, chk.checked ? null : 0);
+        chk.onchange = () => { // ticked again, it comes back with the weight it had
+          const was = L.rewWas = L.rewWas || {}, key = `${r.experiment}|${name}`;
+          if (!chk.checked) was[key] = name in mine ? mine[name] : null;
+          setReward(name, chk.checked ? (was[key] ?? null) : 0);
+        };
         on.appendChild(chk);
         num.type = 'number'; num.value = w; num.disabled = !r.editable; num.setAttribute('aria-label', `weight of ${name}`);
         num.step = x.weight ? Number((Math.abs(x.weight) / 10).toPrecision(1)) : 0.1;
@@ -1957,7 +1969,6 @@
   }
   function setOrder(mode, byUser) {
     L.order = mode;
-    if (byUser) L.orderUser = true;
     root.querySelector('#lab-order').value = mode;
     if (mode === 'activity') computeActivityOrder();
     sizeNet();
@@ -1975,6 +1986,11 @@
     L.netDirty = true;
     call('lab_select_joint', { joint: j }).then((r) => { L.jointState = j == null ? null : r; drawJointCan(); }).catch(() => {});
     drawJointCan();
+  }
+  // The joint picked here, told again to a server that may not know it (a new one, or the tab reopened).
+  function pushJoint() {
+    if (typeof ws === 'undefined' || !ws || ws.readyState !== WebSocket.OPEN) return;
+    call('lab_select_joint', { joint: L.selJoint }).then((r) => { L.jointState = L.selJoint == null ? null : r; drawJointCan(); }).catch(() => {});
   }
   function drawJointCan() {
     root.querySelector('#lab-sec-joint').hidden = L.selJoint == null;
@@ -2104,7 +2120,7 @@
   root.querySelector('#lab-toggle-info').onclick = () => setInfo(!infoShown());
   document.getElementById('policy-info-close')?.addEventListener('click', () => setTimeout(syncInfoBtn, 0));
   root.querySelector('#lab-training').onchange = (e) => {
-    L.trId = e.target.value; L.trChosenAt = performance.now(); L.treeTask = null;
+    L.trId = e.target.value; L.treeTask = null;
     lsSet(LS_TRAINING, L.trId);
     if (curScene()) stopStill().catch(() => {}); else stopAll(); // what was playing stops, and the robot with it
     renderTraining();

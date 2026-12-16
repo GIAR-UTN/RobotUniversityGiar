@@ -42,7 +42,8 @@ let keysArmed = true; // true whenever no drawer is open over the simulator —
 let viserPort = null; // filled in from /config at boot
 
 let simMounted = false;
-let serverGone = false; // set on a lost socket: the next hello reloads the 3D view and the lab
+let serverGone = false; // a lost socket, until the next hello
+let serverId = null;    // which server process answered: another one = reload the 3D view, the ranges and the lab
 function mountSimIframe() {
   if (!viserPort || simMounted) return;
   simMounted = true;
@@ -385,42 +386,20 @@ function connect() {
     // motion counterpart, motionButtonRow().
     const wasSwitchingFamily = familySwitchInFlight;
     familySwitchInFlight = false;
-    sayHello();
+    const hello = sayHello(wasSwitchingFamily);
     refreshTrainingCatalog();
     refreshSystemInfo();
     refreshKaggleQuota();
     refreshFamilyList();
     if (motionSupported) refreshMotionList();
-    // A family/motion switch relaunches the whole server process (see
-    // switch_family()'s/switch_motion()'s docstrings) — command ranges and
-    // camera availability can differ for it, and the camera feed needs a
-    // fresh src to reconnect (see applyRuntimeConfig()), and the Motion
-    // panel's `current` clip needs re-fetching (motionSupported alone
-    // doesn't flip on a same-backend switch, so applyStatus()'s own
-    // refetch-on-flip wouldn't otherwise catch this). A routine reconnect
-    // (network hiccup, same process still running) has nothing new to
-    // fetch here, so this only runs after an actual switch.
+    // After a family/motion switch restart() puts the robot at a known-good pose and
+    // resyncs the 3D camera on the backend (resync_camera_tracking()). Not on a robot that
+    // was stopped: a restart would wake it.
     if (wasSwitchingFamily) {
-      // The new process's active policy defaults to whichever local
-      // checkpoint happens to load first
-      // and hasn't taken a single control step yet — restart() (env.reset())
-      // puts the robot at a known-good default pose/episode state instead of
-      // wherever the sim happened to spawn it, and now also resyncs viser's
-      // camera tracking on the backend (see resync_camera_tracking()) — the
-      // "have to press R / toggle Track robot after switching" reported
-      // after this same reconnect used to require both by hand.
-      send('restart');
-      fetch('/config').then((r) => r.json()).then(applyRuntimeConfig)
-        .catch((e) => console.warn('config refresh after family switch failed:', e.message))
-        .finally(() => {
-          hideTransitionOverlay();
-          // See reloadSimViewer()'s docstring for why this waits until here
-          // (WS reconnected + config settled) instead of firing the instant
-          // the switch was requested. A further short delay past that point
-          // gives the new process a beat to finish its own first few sim
-          // steps before also paying the WebGL teardown/rebuild cost.
-          setTimeout(reloadSimViewer, 1500);
-        });
+      hello.then((h) => {
+        if (h && !h.status.paused) send('restart');
+        hideTransitionOverlay();
+      });
     }
   };
   ws.onclose = () => {
@@ -506,9 +485,9 @@ function policyButtonRow(name, active) {
   info.className = 'policy-info-btn';
   info.type = 'button';
   info.textContent = '⚙';
-  info.title = `Neuro lab — "${name}": its neurons live, stimuli, experiments, training`;
-  // The ⚙ opens the neuro lab (web/lab.js): the whole page, control on top. Its
-  // header's Config button still opens this dock for rename and provenance.
+  info.title = `Put "${name}" on the robot and open it in Training: its network live, its rewards, its family tree`;
+  // The ⚙ opens the Training tab (web/lab.js) on that policy. Its Info button still opens this
+  // dock for rename and provenance.
   info.onclick = (e) => { e.stopPropagation(); if (window.openLab) window.openLab(name); else openPolicyInfo(name); };
   row.appendChild(info);
 
@@ -2496,7 +2475,7 @@ function drawIso(wt) {
     $('#iso-walls').replaceChildren(
       svgEl('path', { class: 'iso-wall', d: `M${-rx} 0 A${rx} ${ry} 0 0 0 ${rx} 0 L${rx} ${top} A${rx} ${ry} 0 0 1 ${-rx} ${top} Z` }),
       svgEl('ellipse', { class: 'iso-wall', cy: top, rx, ry }),
-      svgEl('text', { x: rx + 2, y: top + 3, 'font-size': 7, fill: 'currentColor' }, `${zTop.toFixed(1)} m`),
+      svgEl('text', { x: 91, y: top - 12, 'text-anchor': 'end', 'font-size': 7, fill: 'currentColor' }, `${zTop.toFixed(1)} m`),
     );
     $('#iso-body').setAttribute('y2', -1.1 * ISO_S * ISO_UP);
   }
@@ -2938,7 +2917,7 @@ function isTypingTarget(e) {
 document.addEventListener('keydown', (e) => {
   if (!keysArmed || isTypingTarget(e)) return;
   const binding = keymap[e.key];
-  if (teaching() && (isHeldBinding(binding) || SCROLL_KEYS.has(e.key))) return; // the arrows scroll the page there
+  if (teaching() && (!binding || binding.action !== 'pause_toggle')) return; // only P (stop / play); the arrows scroll the page
   if (SCROLL_KEYS.has(e.key)) e.preventDefault();
   if (!binding && !policyByKey[e.key]) return;
   e.preventDefault();
@@ -3199,7 +3178,7 @@ function applyFamilyProfile(task) {
   });
   let order = null;
   try { order = JSON.parse(localStorage.getItem(familyOrderKey(task)) || 'null'); } catch { order = null; }
-  if (!order && prof) order = [...prof.drive, ...prof.below];
+  if (!order && prof && !currentScenario) order = [...prof.drive, ...prof.below];
   if (!order) return;
   order.forEach((name) => {
     const sec = panel.querySelector(`.panel-section[data-section="${name}"]`);
@@ -6343,7 +6322,7 @@ function bootDone() {
 }
 // The page's first state comes in ONE reply: status (with the scene playing) and the Training
 // combo's experiments. Panels paint from it, then the 3D view is mounted.
-function sayHello() {
+function sayHello(slowView) {
   bootStep('socket', 'ok');
   bootStep('state', 'run');
   const t0 = performance.now();
@@ -6351,17 +6330,23 @@ function sayHello() {
     bootStep('state', 'ok', `Robot state (${Math.round(performance.now() - t0)} ms)`);
     lastStatusJSON = null;
     applyStatus(h.status);
-    if (serverGone) {
-      // A new server process: its 3D view restarted too, and its lab counts frames from zero.
-      serverGone = false;
-      const fr = document.querySelector('#view-sim iframe');
-      if (fr) fr.src = fr.src;
+    const another = serverId != null && h.server !== serverId;
+    serverGone = false; serverId = h.server;
+    if (another) {
+      // A new server process, whoever asked for it (this page, another, the MCP): maybe another
+      // family, with other ranges and controls; its 3D view restarted too, and its lab counts
+      // frames from zero. A family switch gets a moment before the 3D view is built again, see
+      // reloadSimViewer().
+      fetch('/config').then((r) => r.json()).then(applyRuntimeConfig)
+        .catch((e) => console.warn('config refresh failed:', e.message));
+      setTimeout(reloadSimViewer, slowView ? 1500 : 0);
       if (window.labReset) window.labReset();
     }
     if (window.labHello) window.labHello(h);
     bootStep('train', 'ok');
     mountSimIframe();
     bootDone();
+    return h;
   }).catch((e) => {
     bootStep('state', 'err', `Robot state failed: ${e.message}`);
     const retry = document.getElementById('boot-retry');

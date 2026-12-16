@@ -42,8 +42,6 @@
   "argv": [
    "python",
    "legged_gym/scripts/lesson_train.py",
-   "--trainer",
-   ".",
    "--task",
    "Rugiar-G1Edu-Hands",
    "--lesson",

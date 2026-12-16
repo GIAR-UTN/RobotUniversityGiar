@@ -91,8 +91,10 @@ def test_same_stage_switches_in_place():
 
 
 def test_other_stage_asks_for_a_relaunch():
-    s = _svc()
+    s, asked = _svc(), []
+    s._stage_cfg = lambda task, stage: asked.append(stage)
     assert s.request_switch("far")
+    assert asked == ["walk_far"]  # a stage this code does not know raises here, with the server still up
     assert s.stage_switch_requested == ("walk_far", "far") and s.supervisor.switched is None
 
 
@@ -104,3 +106,13 @@ def test_no_relaunch_without_a_stage_or_while_tripped():
     s.safety.tripped = True
     s.request_switch("far")
     assert s.stage_switch_requested is None and s.supervisor.switched == "far"
+
+
+def test_no_relaunch_while_a_create_policy_job_would_be_lost():
+    from types import SimpleNamespace as N
+    s = _svc()
+    s._stage_cfg = lambda task, stage: None
+    s.training = N(jobs={"1": N(policy_name="mine", status="running")})
+    with pytest.raises(ValueError, match="mine"):
+        s.request_switch("far")
+    assert s.stage_switch_requested is None

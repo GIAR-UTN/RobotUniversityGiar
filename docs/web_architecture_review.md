@@ -276,6 +276,8 @@ Evidence:
 
 ### F11. The two worktrees are joined by untracked symlinks and hardcoded paths (medium)
 
+**Done 2026-12-16:** one repository holds the trainers and the web; the recipes run in the same clone.
+
 Evidence: section 3, last bullet. It works on this Mac and nowhere else, and the scene-spec module
 of section 6.2 has to live in code both sides import, so this needs to be made explicit first
 (one branch, or one package both worktrees install).

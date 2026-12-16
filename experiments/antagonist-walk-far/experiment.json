@@ -43,8 +43,6 @@
   "argv": [
    "python",
    "legged_gym/scripts/lesson_train.py",
-   "--trainer",
-   "../RobotUniversityGiar-antagonist",
    "--task",
    "Rugiar-G1Edu-Antagonist",
    "--stage",

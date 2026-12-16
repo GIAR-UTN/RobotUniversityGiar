@@ -65,14 +65,14 @@
   ]
  },
  "train": {
-  "cwd": "../RobotUniversityGiar-antagonist",
+  "cwd": ".",
   "argv": [
    "python",
    "legged_gym/scripts/point_correct.py",
    "--start",
    "{base}/train_checkpoint.pt",
    "--out",
-   "../RobotUniversityGiar-hands/policies/{base_name}_tutor{n}",
+   "policies/{base_name}_tutor{n}",
    "--num_envs",
    "256",
    "--minutes",

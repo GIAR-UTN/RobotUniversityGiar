@@ -73,11 +73,11 @@ METHODS = {
     "refresh_local_policies", "fuse_policies", "set_run_monitor",
     "list_families", "switch_family",
     "list_motions", "switch_motion",
-    "lab_poll", "lab_info", "lab_weights", "lab_experiment_definition", "lab_select_joint", "lab_reward_terms", "lab_experiment_start",
-    "lab_experiment_stop", "lab_experiment_status", "lab_experiments", "lab_run_result", "lab_robot_image",
-    "hello", "start_scene", "stop_scene",
+    "lab_poll", "lab_info", "lab_weights", "lab_experiment_definition", "lab_select_joint", "lab_experiment_start",
+    "lab_experiment_stop", "lab_experiment_status", "lab_experiments", "lab_run_result",
+    "hello", "start_scene", "scene_status", "stop_scene",
     "start_experiment_training", "stop_experiment_training", "experiment_training_status", "training_rewards",
-    "policy_table", "policy_lineage", "publish_policy",
+    "policy_lineage", "publish_policy",
 }
 
 

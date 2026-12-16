@@ -497,7 +497,7 @@ LIVE_RUNS_DIR = Path(os.environ.get("RUGIAR_LIVE_RUNS", str(Path.home() / ".rugi
 """Training runs launched OUTSIDE the web (a script, a ladder of portions, another worktree)
 announce themselves here so the web shows them next to its own jobs (José, 2026-12-09: "la web
 debería dar un estado de actualización de las policies que lanzamos"). One JSON per run, written
-by the launcher (logs/tools/live_run.py in the antagonist worktree does it):
+by the launcher (logs/tools/live_run.py does it):
 
   {"id", "policy_name", "task", "command", "log_path", "pid", "started_at",
    "max_minutes"?, "max_iterations"?, "num_envs"?, "base_policy"?, "phase"?, "note"?,
@@ -505,7 +505,7 @@ by the launcher (logs/tools/live_run.py in the antagonist worktree does it):
    "snapshot"?, "snapshot_iter"?, "snapshot_at"?, "snapshot_cost_s"?, "monitor"?: bool, "backend"?}
 
 snapshot* is the newest cut of the run that is already a policy in the web (written by the
-antagonist worktree's logs/tools/live_snapshot.py); monitor=false asks that watcher to stop
+repo's logs/tools/live_snapshot.py); monitor=false asks that watcher to stop
 cutting (the training itself never waits on it). set_monitor() is the only write the web does.
 Read-only here: the web never starts, stops or deletes these. Progress comes from the tail of
 log_path (mjlab_train's "Learning iteration N/M"); a run whose pid is gone without a final status
@@ -1423,7 +1423,9 @@ class TrainingManager:
         if not checkpoint:
             return
         policy_dir = POLICIES_DIR / name
-        if Path(checkpoint).parent == policy_dir:
+        if policy_dir.is_symlink():  # the network belongs to another checkout: only the link goes
+            policy_dir.unlink()
+        elif Path(checkpoint).parent == policy_dir:
             shutil.rmtree(policy_dir, ignore_errors=True)
         else:
             try:

@@ -5,7 +5,7 @@ A training experiment (``experiments/<id>/experiment.json``, kind "training") ma
 and a person at a terminal all launch the same thing::
 
     "train": {
-      "cwd": "../RobotUniversityGiar-antagonist",       # relative to the repo root
+      "cwd": ".",                                       # relative to the repo root (the default)
       "argv": ["python", "logs/tools/portions.py", "--base", "...", ...],
       "log": "logs/point_volume/grasp.log",             # relative to cwd
       "note": "what this run tries, one line"
@@ -33,6 +33,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -41,7 +42,9 @@ from typing import Optional
 REPO = Path(__file__).resolve().parents[2]
 STATE_FILE = Path(os.environ.get("RUGIAR_EXPERIMENT_TRAININGS",
                                  os.path.expanduser("~/.rugiar/experiment_trainings.json")))
-MJLAB_PYTHON = REPO.parent / "RobotUniversityGiar" / ".venv-mjlab" / "bin" / "python"
+MJLAB_PYTHON = next((p for p in (REPO / ".venv-mjlab/bin/python",  # a clone's own, or the main checkout's
+                                 REPO.parent / "RobotUniversityGiar/.venv-mjlab/bin/python") if p.is_file()),
+                    Path(sys.executable))
 
 
 def _load() -> dict:
@@ -56,7 +59,7 @@ def _save(state: dict) -> None:
     STATE_FILE.write_text(json.dumps(state, indent=1))
 
 
-def _alive(pid: Optional[int]) -> bool:
+def _alive(pid: Optional[int], started: Optional[float] = None) -> bool:
     if not pid:
         return False
     try:  # our own child (launched by this server) that ended: reap it, or it stays a zombie
@@ -68,6 +71,26 @@ def _alive(pid: Optional[int]) -> bool:
         os.kill(int(pid), 0)
     except (OSError, ValueError):
         return False
+    return _ours(int(pid), started)
+
+
+_SEEN: set = set()  # (pid, started) already checked
+
+
+def _ours(pid: int, started: Optional[float]) -> bool:
+    """Is it still the process we launched, and not another that got its number later (a reboot)?
+    It leads its own group, and it was born when we launched it."""
+    if started is None or (pid, started) in _SEEN:
+        return True
+    try:
+        out = subprocess.run(["ps", "-o", "pgid=,lstart=", "-p", str(pid)], capture_output=True, text=True,
+                             env={**os.environ, "LC_ALL": "C"}).stdout.split(None, 1)
+        born = time.mktime(time.strptime(" ".join(out[1].split()), "%a %b %d %H:%M:%S %Y"))
+    except (OSError, ValueError, IndexError):
+        return False
+    if int(out[0]) != pid or abs(born - started) > 10:
+        return False
+    _SEEN.add((pid, started))
     return True
 
 
@@ -146,7 +169,7 @@ def resolve_command(spec: dict, python: Optional[str] = None, base: Optional[str
     script = (cwd / argv[1]).resolve()
     if cwd not in script.parents or not script.is_file():
         raise ValueError(f"train script {argv[1]} is not a file inside {cwd}")
-    argv[0] = python or str(MJLAB_PYTHON if MJLAB_PYTHON.is_file() else "python3")
+    argv[0] = python or str(MJLAB_PYTHON)
     log = (cwd / spec.get("log", f"logs/experiment_train_{int(time.time())}.log")).resolve()
     return argv, cwd, log
 
@@ -155,7 +178,7 @@ def status(experiment_id: Optional[str] = None) -> dict:
     """{experiment id: {pid, running, started, log, argv}} (or just one experiment's entry)."""
     state = _load()
     for e in state.values():
-        e["running"] = _alive(e.get("pid"))
+        e["running"] = _alive(e.get("pid"), e.get("started"))
     if experiment_id is not None:
         return state.get(experiment_id) or {}
     return state
@@ -182,9 +205,10 @@ def start(experiment_id: str, spec: dict, python: Optional[str] = None, base: Op
     return {**entry, "running": True}
 
 
-def stop(experiment_id: str) -> dict:
+def stop(experiment_id: str, wait: bool = False) -> dict:
     """Stop the experiment's training: its whole process group (the ladder and its runs), by force
-    if anything in it is still alive some seconds later."""
+    if anything in it is still alive some seconds later. ``wait``: stay until then (a caller that
+    ends right after, like the CLI, would take the forced stop with it)."""
     cur = status(experiment_id)
     if cur.get("running"):
         try:
@@ -202,6 +226,8 @@ def stop(experiment_id: str) -> dict:
         timer = threading.Timer(KILL_AFTER_S, finish)
         timer.daemon = True
         timer.start()
+        if wait:
+            timer.join()
     return {"ok": True, "was_running": bool(cur.get("running"))}
 
 

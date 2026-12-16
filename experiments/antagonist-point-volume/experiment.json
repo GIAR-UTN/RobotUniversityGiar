@@ -50,7 +50,7 @@
   ]
  },
  "train": {
-  "cwd": "../RobotUniversityGiar-antagonist",
+  "cwd": ".",
   "argv": [
    "python",
    "logs/tools/portions.py",

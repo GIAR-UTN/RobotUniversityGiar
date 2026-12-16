@@ -536,7 +536,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
     """Random points: a hand this near its point (m, palm to aim) has reached it."""
     SETTLE_FIT = (1.34, 2.29)
     """Expected settling time of an order, a + b x d (s, d = farthest hand to its point in m when it
-    appears): legged_gym/scripts/settle_calib.py's median fit (antagonist worktree) on a
+    appears): legged_gym/scripts/settle_calib.py's median fit on a
     fingertip-trained policy (pv_40cm_s501 model_1085), 2026-12-10; point_floor gave 1.15 + 2.78 d.
     The web marks it on the live chart: the event length to train with."""
     ORDER_HOLD_S = 1.0
@@ -562,6 +562,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         self._point_z = self.POINT_Z    # set_point_height: height of the sticks' points and of set_hand_point's default
         self._random = None             # set_random_points: the running test, or None
         self._order_fit = (*self.SETTLE_FIT, self.ORDER_HOLD_S)  # set_order_fit: (a, b, hold) of an order's length
+        self.hold_request = 0.0         # seconds the view should hold still now (the driver's loop waits them)
         self._volume = False            # point_volume policy: magnitudes are ball sizes
         self._sizes = [1.0, 1.0]        # point_volume: each hand's ball, x OBJECT_RADIUS
         self._mode = "stick"            # "stick" | "sticks" | "point"
@@ -707,7 +708,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
             return max(-1.0, min(1.0, x)), max(-1.0, min(1.0, y))
         self._sticks = (stick(left), stick(right))
         if any(v for s in self._sticks for v in s):
-            self._random = None  # a hand on the sticks ends the random points
+            self._end_random()  # a hand on the sticks ends the random points
         if self._mode == "hands" and not any(v for s in self._sticks for v in s):
             return  # untouched sticks do not take away the points put by hand
         self._mode = "sticks"
@@ -727,7 +728,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         floor, and leave it there, fixed in the world. ``hand``: left, right or both
         (20 cm apart around the place). x None = take it away. Ends the random points.
         ``size``: radius (m) of the ball there, for a point_volume policy (default: the largest)."""
-        self._random = None
+        self._end_random()
         self._put_hand_point(hand, x, y, z, size)
 
     def _put_hand_point(self, hand: str, x: float | None = None, y: float = 0.0, z: float | None = None,
@@ -804,6 +805,22 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         self._random = {"z_min": z_min, "z_max": z_max, "n": 0, "touched": 0, "missed": 0, "times": [], "near_hands": bool(near_hands),
                         "reach_only": bool(reach_only), "far_only": bool(far_only)}
         self._next_random_point()
+
+    def _end_random(self) -> None:
+        """The random points end, and the tutor that corrects their orders with them."""
+        self._random = None
+        if getattr(self, "_tutor", None) is not None:
+            self.set_tutor_view(False)
+
+    def release_stimuli(self) -> None:
+        """E-STOP or a fall: nothing pulls, pushes or orders any more. The robot is not put back on
+        its feet, that is Restart's."""
+        if getattr(self, "_tutor", None) is not None:
+            self._tutor_release()
+            self._tutor = None
+            self._term().ghosts, self._term().arrows = [], []
+        self._random, self._orders, self.hold_request = None, None, 0.0
+        self._release_controls()
 
     def _next_random_point(self) -> None:
         r, fig = self._random, self._term().figure
@@ -1030,7 +1047,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         self._reward_tick()
 
     TUTOR_ARM_TABLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                                   "..", "RobotUniversityGiar-antagonist", "logs", "walk_point", "arm_table.pt")
+                                   "logs", "walk_point", "arm_table.pt")  # made there the first time
 
     def set_tutor_view(self, on: bool, period_s: float = 1.5, hold_s: float = 1.0) -> None:
         """The expert tutor of point_correct.py on the live robot, exactly as it trains (José, 2026-12-14):
@@ -1055,8 +1072,7 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         if not self._far:
             raise ValueError("this policy takes no hand points (walk_point and point_volume do)")
         from mjlab_tasks.antagonist.point_correct import ArmCorrector
-        path = os.path.normpath(self.TUTOR_ARM_TABLE)
-        ex = ArmCorrector(self.env, table_path=path if os.path.exists(path) else None)
+        ex = ArmCorrector(self.env, table_path=self.TUTOR_ARM_TABLE)
         self._tutor = {"ex": ex, "hold": max(0.0, min(5.0, float(hold_s))), "phase": 0, "timer": 0.0, "still": 0.0,
                        "goal_y": None, "goal_z": None}
 
@@ -1068,7 +1084,9 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
         tu = getattr(self, "_tutor", None)
         if tu is None:
             return False
-        import time as _time
+        if tu.pop("held", False):                       # the final posture was shown: the next order
+            self._tutor_restart()
+            return True
         ex, dt = tu["ex"], self.env.step_dt
         d, jid = ex.rob.data, ex.term.joint_ids
         term = ex.cmd
@@ -1095,19 +1113,16 @@ class MjlabWalkTargetAdapter(MjlabAdapter):
                 g, h = ex.final_pose(ex.term.targets.clone())
                 tu.update(phase=2, timer=0.0, still=0.0, goal_y=g, goal_z=h)
                 self._tutor_draw()
-                if tu["hold"] > 0:
-                    _time.sleep(tu["hold"])
+                self.hold_request = tu["hold"]
             return True
         if tu["phase"] == 2:                            # pulled: until the fingertips are quiet
             tv = float(d.body_link_lin_vel_w[0, ex.tips].norm(dim=-1).mean())
             tu["still"] = tu["still"] + dt if tv < 0.05 else 0.0
             if (tu["still"] >= 0.3 and tu["timer"] >= 0.6) or tu["timer"] >= self.TUTOR_MAX_PULL:
                 self._term().arrows = []
-                if tu["hold"] > 0:
-                    _time.sleep(tu["hold"])             # the final posture: what the student learns
+                self.hold_request, tu["held"] = tu["hold"], True  # the final posture: what the student learns
                 tu["times"]["pull_s"] = round(tu["timer"], 1)
                 tu["last"] = f"order {self._random['n']} corrected: " + ", ".join(f"{k[:-2]} {v} s" for k, v in tu["times"].items())
-                self._tutor_restart()
             return True
         return True
 

@@ -509,7 +509,6 @@
   #lab-split-ghost{position:fixed; top:0; bottom:0; width:2px; background:var(--accent2); z-index:50; pointer-events:none;}
   .lab-top{position:relative; margin-bottom:.6rem;}
   .lab-row{display:flex; align-items:center; gap:.5rem; margin-bottom:.35rem; min-width:0;}
-  .lab-grow{flex:1;}
   .lab-field{font-weight:600; font-size:.9rem; display:flex; align-items:center; gap:.4rem;}
   .lab-top select{background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:.25rem .4rem; font:inherit; font-size:.88rem; min-width:0;}
   #lab-training{max-width:28rem;}
@@ -637,14 +636,10 @@
   .lab-rew-table td, .lab-rew-table th{border-top:1px solid var(--line); padding:.25rem .4rem; vertical-align:top; text-align:left;}
   .lab-rew-table td.num{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap;}
   .lab-btn.on{border-color:var(--accent2); color:var(--accent2);}
-  .lab-kv-tight{grid-template-columns:130px 1fr; font-size:.82rem; margin:.4rem 0 .6rem;}
   .lab-exp-big{font-size:1.15rem; font-weight:700; font-variant-numeric:tabular-nums; min-height:1.6rem;}
-  .lab-head h2{margin:.1rem 0; font-size:1.35rem; overflow-wrap:anywhere;}
-  .lab-head{flex-wrap:wrap;}
   .lab-kicker{font-size:.75rem; letter-spacing:.12em; text-transform:uppercase; color:var(--accent2); font-weight:700;}
   .lab-sec{background:var(--bg-raised); border:1px solid var(--line); border-radius:10px; padding:.8rem 1rem 1rem; margin-bottom:1rem;}
   .lab-sec h3{margin:0 0 .6rem; font-size:1rem;}
-  .lab-sub{font-weight:600; margin:.6rem 0 .35rem; font-size:.9rem;}
   .lab-muted{color:var(--muted); font-weight:400; font-size:.85rem;}
   .lab-warn{color:#d9a13b; font-size:.85rem;}
   .lab-ok{color:var(--accent2);}
@@ -657,21 +652,12 @@
   .lab-toolbar{display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin-bottom:.4rem; min-height:30px;}
   .lab-seg{color:var(--muted); font-size:.82rem;}
   .lab-readout{font-variant-numeric:tabular-nums; font-size:.85rem; height:1.4rem; line-height:1.4rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
-  .lab-card-grid{display:flex; flex-wrap:wrap; gap:1rem; align-items:flex-start;}
-  .lab-card-grid > .lab-kv{flex:1 1 300px; min-width:0;}
-  .lab-still{width:200px; height:200px; border:1px solid var(--line); border-radius:8px; background:var(--bg); display:flex; flex-direction:column; align-items:center; justify-content:center; overflow:hidden;}
-  .lab-still img{width:100%; height:178px; object-fit:contain;}
-  .lab-still-cap{font-size:.72rem; color:var(--muted);}
-  .lab-kv{display:grid; grid-template-columns:minmax(90px, 130px) 1fr; gap:.25rem .8rem; margin:0; font-size:.88rem;}
-  .lab-kv dt{color:var(--muted);}
-  .lab-kv dd{margin:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; min-width:0;}
   .lab-strip{position:relative; user-select:none; cursor:crosshair;}
   .lab-chart{display:block; width:100%;}
   .lab-cursor{position:absolute; top:0; bottom:26px; width:0; border-left:2px solid var(--accent); pointer-events:auto; cursor:ew-resize;}
   .lab-cursor-grip{position:absolute; top:-6px; left:-7px; width:12px; height:12px; border-radius:3px; background:var(--accent);}
   .lab-cursor::after{content:''; position:absolute; top:0; bottom:0; left:-6px; width:12px;}
   .lab-select{position:absolute; top:0; bottom:26px; background:rgba(79,209,193,.15); border:1px dashed var(--accent2); pointer-events:none;}
-  .lab-legend-row{display:flex; flex-wrap:wrap; gap:.2rem .6rem; margin:.3rem 0;}
   .lab-chip{display:inline-flex; align-items:center; gap:.3rem; font-size:.8rem; white-space:nowrap;}
   .lab-swatch{display:inline-block; width:10px; height:10px; border-radius:2px;}
   .lab-net-wrap{position:relative;}
@@ -684,9 +670,6 @@
   .lab-fam{font:inherit; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); padding:.2rem .6rem; cursor:pointer;}
   .lab-fam.on{border-color:var(--ink); font-weight:700;}
   .lab-fam-live{color:var(--accent2); font-weight:400;}
-  .lab-form{display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .9rem; margin:.3rem 0; font-size:.85rem;}
-  .lab-form input[type=number]{width:4.5rem;}
-  .lab-form input, .lab-form select{background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:5px; padding:.15rem .3rem; font:inherit; font-size:.85rem;}
 
   /* ---- policy info dock ----
      Was a centered modal overlay; now a permanent column sitting BETWEEN
@@ -2003,11 +1986,9 @@
       </div>
     </section>
   </div>
-<!-- Training tab (docs/neuro_lab_plan.md, web/lab.js). José, 2026-12-12: robot always on the left;
-     on the right a panel of about half the screen with two tabs, Operation and Training. In
-     Training: pick the training (or investigation) on top, its explanation floats over the page,
-     and every chart below keeps its place and height when the policy changes, so two policies
-     can be compared. Order: real time (strip, network), then modules, then training, then rewards. -->
+<!-- Training tab (docs/training_tab.md, web/lab.js): the robot always on the left, this panel on the
+     right. The same page for every lesson: what is general first, the lesson's own last. Charts
+     keep their place and height when the policy changes, so two policies can be compared. -->
 <section id="lab" hidden>
   <!-- 1. Is something training right now? Always the first line of the tab. -->
   <div id="lab-run-now" class="lab-run-now" role="status">
@@ -2022,7 +2003,7 @@
   <div class="lab-top" id="lab-sec-top" data-foldable data-fold-name="Training">
     <div class="lab-row" data-fold-head>
       <label class="lab-field">Training <select id="lab-training"></select></label>
-      <button type="button" id="lab-explain" class="lab-btn" title="What this training is, its rules and its reward terms">ⓘ Explanation</button>
+      <button type="button" id="lab-explain" class="lab-btn" title="What this training is, its rules and how it went">ⓘ Explanation</button>
     </div>
     <div id="lab-explain-pop" class="lab-pop" hidden></div>
     <div class="lab-actbox">
