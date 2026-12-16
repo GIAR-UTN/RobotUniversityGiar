@@ -225,6 +225,13 @@ version; this section is the quick map + the rules that keep it from rotting.
 | `TrainingManager` | `control/training.py` | Launches/polls web-triggered training jobs as subprocesses; owns each `policies/<name>/` folder (checkpoint + raw + meta.json) and the clone-from catalog. |
 | `ControlService` | `control/service.py` | **The single call surface** — `request_switch`/`status`/`pause`/`resume`/`estop`/`rename_policy`/`delete_policy`/`start_training`/... Human (viser/web buttons) and autonomous (`Selector`) callers use the exact same methods. |
 | `ControlServer` | `control/transport.py` | FastAPI+uvicorn WebSocket wrapper around `ControlService` — JSON-RPC-shaped messages on `/ws`, ~10Hz status broadcast, also serves `web/` and `docs/` as static files. |
+| `NeuroLab` | `control/neuro_lab.py` | The ⚙ lab (`web/lab.js`, plan in `docs/neuro_lab_plan.md`): a shadow forward pass of the active policy's MLP records every layer per step while a lab page polls; limb stimuli through `xfrc_applied`; shaking experiments saved under `experiments/` and analysed into neuron modules. |
+| Experiments | `experiments/<id>/experiment.json` (+ free-HTML `card.html`) | One folder per training chapter or investigation: `watch` (the scene WATCH plays, stimulus setters only), `train` (the recipe TRAIN / `rugiar chapter train` launches in the background, `control/experiment_training.py`). The server owns the scene (`start_scene`/`stop_scene`, `status.scene`); the page never mutates the robot on load. |
+| Policy catalogue | `control/policy_catalog.py` | Local vs published policies: `policies/PUBLISHED.json` + the git index; one fitness line from `meta.json`'s gate. Web Training tab and `rugiar policies` / `rugiar publish` call the same functions. |
+| Family tree | `control/policy_lineage.py`, `web/lineage.js` | Who each policy comes from (trained, mixed, copied from a teacher) and each training's live cuts, drawn in the Training tab. New merge/distill tools must write `"parents": [{"name", "weight"}]` in `meta.json`; `policies/LINEAGE.json` only records the old ones. TRAIN applies a chapter's recipe to the selected policy (`{base}` in `train.argv`; CLI: `rugiar chapter train ID --base NAME`). One tree per family (`policy_lineage(task)`): networks of different families are never mixed or cross-trained. |
+| Puppet | `web/puppet.js` | The body map over the live network: one wire per joint, sensor or command, to its input rows and its output rows. It reads names only (`arch.inputs[].labels`, `arch.outputs`, `joints`), so a new family needs no change unless a joint name is not recognised by `spot()` (it then gets a box of its own). |
+| Training tab standard | `docs/training_tab.md`, `web/lab.js` | The fixed order of the page: general for every training first, the lesson's own orchestration last. Reward weights of the next run: `training_rewards` (the stage's terms) and `start_experiment_training(rewards={term: weight})`, which fills `{rewards}` in `train.argv`. |
+| Scene stop rule | `web/lab.js` (`stopAll`), `service.stop_scene` | Changing the training or leaving the Training tab stops whatever plays, tutor forces included. The page never changes the chosen training because the policy changed. |
 | Web UI | `web/index.html`, `web/app.js`, `web/keymap.json` | Plain HTML/JS/CSS, no build step — talks to `ControlService` only through `/ws`. |
 
 **Rules — violating these has already caused real bugs once; don't reintroduce them:**
@@ -253,6 +260,11 @@ version; this section is the quick map + the rules that keep it from rotting.
    `policies/<name>/` folder + `TrainingManager`'s catalog entry, and the web UI's drag-order in
    `localStorage` all encode the same name. Always rename through
    `ControlService.rename_policy()` (composes the first two) — anything else desyncs them.
+
+8. **The web shows what training runs.** The mjlab driver builds its env from the active
+   policy's training stage (`--stage`, default from its `meta.json`) and relaunches on the same
+   ports when a policy of another stage is picked. Don't hand-copy stage settings into the
+   adapter; see `docs/web_architecture_review.md` for what is still duplicated.
 
 **Testing:** `tests/test_control_transport.py` is the transport smoke test (fake
 `ControlService`, real WebSocket round-trip). `tests/test_delete_policy.py` and

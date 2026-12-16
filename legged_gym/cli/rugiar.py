@@ -789,6 +789,83 @@ def run_fuse(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     return 0
 
 
+def _build_catalog_parsers(subparsers: argparse._SubParsersAction) -> dict:
+    """`rugiar policies`, `rugiar publish` and `rugiar chapter`: the Training tab's policy table,
+    publish buttons and TRAIN button, on the command line (same modules: policy_catalog.py,
+    experiment_training.py)."""
+    pol = subparsers.add_parser("policies", formatter_class=_HelpFormatter,
+                                help="List policies with their fitness and tier (local / published)")
+    pol.add_argument("--task", default=None, help="only this task's policies")
+    pol.add_argument("--stage", action="append", default=None, help="only these stages (repeatable)")
+    pol.add_argument("--chapter", default=None, help="only the stages of this training experiment (its id)")
+    pol.add_argument("--published", action="store_true", help="only the published ones")
+    pub = subparsers.add_parser("publish", formatter_class=_HelpFormatter,
+                                help="Publish a local policy to the repository (or --undo: back to local)")
+    pub.add_argument("name")
+    pub.add_argument("--undo", action="store_true", help="take it back to local work")
+    ch = subparsers.add_parser("chapter", formatter_class=_HelpFormatter,
+                               help="Training chapters (experiments/<id>): list, train in the background, stop, status")
+    ch.add_argument("action", choices=["list", "train", "stop", "status"])
+    ch.add_argument("id", nargs="?", default=None, help="the experiment id (all but list)")
+    ch.add_argument("--base", default=None, help="train: the policy to train further (its result is a child of it)")
+    ch.add_argument("--reward", nargs=2, action="append", metavar=("TERM", "WEIGHT"),
+                    help="train: another weight for one reward term, 0 = without it (repeatable)")
+    return {"policies": pol, "publish": pub, "chapter": ch}
+
+
+def run_policies(args) -> int:
+    from legged_gym.control import experiment_training, policy_catalog
+    stages = args.stage
+    if args.chapter:
+        stages = experiment_training.experiment(args.chapter).get("stages") or stages
+    rows = policy_catalog.table(task=args.task, stages=stages)
+    if args.published:
+        rows = [r for r in rows if r["tier"] == "published"]
+    print(f"{'policy':44} {'stage':14} {'score':>6} {'hand':>6} {'falls':>6}  tier")
+    for r in rows:
+        f = r["fitness"] or {}
+        score = f"{f['score']:.2f}" if "score" in f else "-"
+        hand = f"{f['hand_m'] * 100:.0f}cm" if "hand_m" in f else "-"
+        falls = f"{f['fall_rate'] * 100:.1f}%" if "fall_rate" in f else "-"
+        print(f"{r['name'][:44]:44} {r['stage'][:14]:14} {score:>6} {hand:>6} {falls:>6}  {r['tier']}")
+    return 0
+
+
+def run_publish(args) -> int:
+    from legged_gym.control import policy_catalog
+    r = policy_catalog.publish(args.name, on=not args.undo)
+    print(f"[rugiar] {r['name']} is now {r['tier']}"
+          + (" (staged in git: commit and push to send it)" if r["tier"] == "published" else " (out of the git index; files kept)"))
+    return 0
+
+
+def run_chapter(args, parser) -> int:
+    from legged_gym.control import experiment_training as et
+    if args.action == "list":
+        for cid, title, can_train in et.trainings():
+            st = et.status(cid)
+            mark = "training" if st.get("running") else ("ready" if can_train else "no recipe")
+            print(f"{cid:34} {mark:10} {title}")
+        return 0
+    if not args.id:
+        parser.error(f"'{args.action}' needs the experiment id")
+    if args.action == "train":
+        exp = et.experiment(args.id)
+        r = et.start(args.id, exp.get("train"), base=args.base, family=exp.get("family"),
+                     rewards={n: float(v) for n, v in args.reward or []})
+        print(f"[rugiar] {args.id}: training in the background, pid {r['pid']}, log {r['log']}")
+    elif args.action == "stop":
+        r = et.stop(args.id, wait=True)
+        print(f"[rugiar] {args.id}: {'stopped' if r['was_running'] else 'was not training'}")
+    else:
+        st = et.status(args.id)
+        print(f"{args.id}: {'training' if st.get('running') else 'not training'}"
+              + (f", pid {st['pid']}, log {st['log']}" if st else ""))
+        for ln in et.tail(args.id, 10):
+            print("  " + ln)
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog=PROG,
@@ -812,8 +889,9 @@ def build_parser():
     drive_parser = _build_drive_parser(subparsers)
     stop_parser = _build_stop_parser(subparsers)
     hub_parser = _build_hub_parser(subparsers)
+    catalog = _build_catalog_parsers(subparsers)
     return parser, {"hub": hub_parser, "train": train_parser, "order": order_parser, "fuse": fuse_parser,
-                     "distill": distill_parser, "drive": drive_parser, "stop": stop_parser}
+                     "distill": distill_parser, "drive": drive_parser, "stop": stop_parser, **catalog}
 
 
 def _print_lines(title: str, rows) -> None:
@@ -1030,6 +1108,12 @@ def main(argv: Optional[list] = None) -> None:
         sys.exit(run_drive(args, subparsers["drive"]))
     elif args.command == "stop":
         sys.exit(run_stop(args, subparsers["stop"]))
+    elif args.command == "policies":
+        sys.exit(run_policies(args))
+    elif args.command == "publish":
+        sys.exit(run_publish(args))
+    elif args.command == "chapter":
+        sys.exit(run_chapter(args, subparsers["chapter"]))
     elif args.command == "hub":
         sys.exit(run_hub(args, subparsers["hub"]))
     else:  # pragma: no cover - argparse's required=True already prevents this

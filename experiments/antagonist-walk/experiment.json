@@ -1,0 +1,74 @@
+{
+ "id": "antagonist-walk",
+ "title": "Walk with the targets (translation)",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "walk"
+ ],
+ "order": 2,
+ "question": "Walk to a point 2-3 m away, fixed in the world, WITHOUT turning: forwards, backwards, sideways, diagonally. The two sticks place the point, as a joystick.",
+ "rules": [
+  "The same point in the left and right target blocks, same magnitude.",
+  "No turning: walk_no_turn -3, walk_heading_hold +3.",
+  "Arrive and stop there (walk_arrive +3).",
+  "Watch torque and foot slip; fingers at mid-range.",
+  "Turning is the next stage (left vs right magnitude), not this one."
+ ],
+ "status": "walk_v1 walks; superseded by walk_far for the ellipse zones.",
+ "runs": [],
+ "created": "2026-12-12",
+ "orchestration": "control",
+ "watch": {
+  "note": "Random stick orders, one after another, as in the training: a direction, how far, and sometimes nothing.",
+  "start": [
+   {
+    "method": "set_random_orders",
+    "params": {
+     "on": true,
+     "stage": "walk"
+    }
+   }
+  ],
+  "stop": [
+   {
+    "method": "set_random_orders",
+    "params": {
+     "on": false
+    }
+   }
+  ]
+ },
+ "train": {
+  "cwd": ".",
+  "argv": [
+   "python",
+   "legged_gym/scripts/lesson_train.py",
+   "--task",
+   "Rugiar-G1Edu-Antagonist",
+   "--stage",
+   "walk",
+   "--lesson",
+   "walk",
+   "--prefix",
+   "g1edu_antagonist",
+   "--base",
+   "{base}",
+   "--iterations",
+   "200",
+   "--entropy_coef",
+   "0",
+   "--critic_warmup",
+   "60",
+   "--learning_rate",
+   "2e-5",
+   "--anchor_coef",
+   "0.0005",
+   "{rewards}"
+  ],
+  "log": "logs/lessons/walk.log",
+  "note": "PPO on walking without turning, 200 it.",
+  "each": "One 200-iteration run on 512 robots. The result goes into the tree as a child of the selected policy, without an exam: compare the two before trusting it. If it ends falling much more than it began, it is not installed.",
+  "duration": "about 20 min on this Mac"
+ }
+}

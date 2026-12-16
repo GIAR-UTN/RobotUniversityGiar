@@ -1,0 +1,73 @@
+{
+ "id": "antagonist-walk-far",
+ "title": "Far points (blue zone)",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "walk_far"
+ ],
+ "order": 4,
+ "question": "The far (blue) band of the ellipse: both hands carry the same random point; the robot turns to face it and goes there, fast at the outer edge, slower towards the inner border, stopped once it is within reach.",
+ "rules": [
+  "Speed comes from the distance: fast on the outer edge, slow near the green border.",
+  "Stop on arrival (walk_stand_still -6), progress pays +8, face the point (walk_face +2).",
+  "Hands in guard, level, fingers at mid-range.",
+  "The green (within reach) zone is the next stage."
+ ],
+ "status": "Approved: walk_far_v17 (2026-12-08).",
+ "runs": [],
+ "created": "2026-12-12",
+ "orchestration": "control",
+ "watch": {
+  "note": "Random stick orders, one after another, as in the training: it turns to the place and walks there.",
+  "start": [
+   {
+    "method": "set_random_orders",
+    "params": {
+     "on": true,
+     "stage": "walk_far"
+    }
+   }
+  ],
+  "stop": [
+   {
+    "method": "set_random_orders",
+    "params": {
+     "on": false
+    }
+   }
+  ]
+ },
+ "train": {
+  "cwd": ".",
+  "argv": [
+   "python",
+   "legged_gym/scripts/lesson_train.py",
+   "--task",
+   "Rugiar-G1Edu-Antagonist",
+   "--stage",
+   "walk_far",
+   "--lesson",
+   "walk_far",
+   "--prefix",
+   "g1edu_antagonist",
+   "--base",
+   "{base}",
+   "--iterations",
+   "200",
+   "--entropy_coef",
+   "0",
+   "--critic_warmup",
+   "60",
+   "--learning_rate",
+   "2e-5",
+   "--anchor_coef",
+   "0.0005",
+   "{rewards}"
+  ],
+  "log": "logs/lessons/walk_far.log",
+  "note": "PPO on walking to far places, 200 it.",
+  "each": "One 200-iteration run on 512 robots. The result goes into the tree as a child of the selected policy, without an exam: compare the two before trusting it. If it ends falling much more than it began, it is not installed.",
+  "duration": "about 20 min on this Mac"
+ }
+}

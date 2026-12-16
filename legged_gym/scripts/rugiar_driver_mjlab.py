@@ -68,6 +68,7 @@ os.environ.setdefault("SIMULATOR", "mjlab")
 import argparse  # noqa: E402
 import json  # noqa: E402
 import subprocess  # noqa: E402
+import time  # noqa: E402
 from typing import Optional  # noqa: E402
 
 import torch  # noqa: E402
@@ -234,6 +235,15 @@ def _argv_for_family_switch(cli: argparse.Namespace, new_task: str) -> Optional[
     return argv, env
 
 
+def _stopped_env(env: dict, stopped: bool, argv: list) -> dict:
+    """A relaunch of a stopped robot starts stopped. Only for this driver: the Genesis one does not
+    read it and would hand it on."""
+    env.pop("RUGIAR_STOPPED", None)
+    if stopped and any(str(a).endswith("rugiar_driver_mjlab.py") for a in argv):
+        env["RUGIAR_STOPPED"] = "1"
+    return env
+
+
 def _spawn_or_exec(argv: list, env: dict) -> None:
     """Dispatch a self-relaunch by replacing THIS process IN PLACE with
     os.execve() -- same PID, same session, same process group, so the new
@@ -264,7 +274,7 @@ def _spawn_or_exec(argv: list, env: dict) -> None:
         os._exit(0)  # immediate -- release the port now, no cleanup needed
 
 
-def _relaunch_for_family(cli: argparse.Namespace, new_task: str) -> None:
+def _relaunch_for_family(cli: argparse.Namespace, new_task: str, stopped: bool = False) -> None:
     """Self-relaunch for a different family, mirroring rugiar_driver.py's
     function of the same name (see its docstring for the full why: the new
     process rebinds the same --control_port/--viser_port, and the browser's
@@ -282,7 +292,7 @@ def _relaunch_for_family(cli: argparse.Namespace, new_task: str) -> None:
     print(f"[family switch] relaunching for task {new_task!r}: {' '.join(argv)}")
     sys.stdout.flush()  # the exit paths below skip normal interpreter cleanup, which would
     sys.stderr.flush()  # otherwise silently drop this line when stdout is a redirected file
-    _spawn_or_exec(argv, env)
+    _spawn_or_exec(argv, _stopped_env(env, stopped, argv))
 
 
 def _argv_for_motion_switch(cli: argparse.Namespace, new_motion_file: str) -> list:
@@ -299,7 +309,27 @@ def _argv_for_motion_switch(cli: argparse.Namespace, new_motion_file: str) -> li
     return argv
 
 
-def _relaunch_for_motion(cli: argparse.Namespace, new_motion_file: str) -> None:
+def _argv_for_stage_switch(cli: argparse.Namespace, stage: str, active: str) -> list:
+    """Same task, same clip, another training stage: the env is rebuilt for `stage` and `active`
+    (a policy of that stage) starts driving."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rugiar_driver_mjlab.py")
+    argv = _base_relaunch_argv(cli, script, sys.executable, cli.task)
+    if cli.motion_file:
+        argv += ["--motion_file", cli.motion_file]
+    for spec in getattr(cli, "policy_specs", None) or []:
+        argv += ["--policy", spec]  # `active` may be one of them
+    return argv + ["--stage", stage, "--active", active]
+
+
+def _relaunch_for_stage(cli: argparse.Namespace, stage: str, active: str, stopped: bool = False) -> None:
+    argv = _argv_for_stage_switch(cli, stage, active)
+    print(f"[stage switch] relaunching for stage {stage!r} with {active!r}: {' '.join(argv)}")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    _spawn_or_exec(argv, _stopped_env(os.environ.copy(), stopped, argv))
+
+
+def _relaunch_for_motion(cli: argparse.Namespace, new_motion_file: str, stopped: bool = False) -> None:
     """Self-relaunch against a different reference-motion clip — the
     motion-switch counterpart to _relaunch_for_family() above, requested by
     ControlService.switch_motion() and drained by control_tick() below the
@@ -308,7 +338,7 @@ def _relaunch_for_motion(cli: argparse.Namespace, new_motion_file: str) -> None:
     print(f"[motion switch] relaunching for motion {new_motion_file!r}: {' '.join(argv)}")
     sys.stdout.flush()  # see _relaunch_for_family()'s identical flush comment above
     sys.stderr.flush()
-    _spawn_or_exec(argv, os.environ.copy())
+    _spawn_or_exec(argv, _stopped_env(os.environ.copy(), stopped, argv))
 
 
 def _load_policies(cli: argparse.Namespace, adapter, num_obs: int, num_actions: int,
@@ -439,14 +469,39 @@ def _command_ranges(adapter) -> Optional[dict]:
     return out
 
 
+def _stage_cfg_builder(task: str):
+    """The (play, stage) -> env cfg builder of a task trained in stages (the antagonist family),
+    or None for a task without stages."""
+    try:
+        from mjlab_tasks.antagonist import TASK as ANTAGONIST_TASK, rugiar_g1_edu_antagonist_env_cfg
+    except ImportError:
+        return None
+    return rugiar_g1_edu_antagonist_env_cfg if task == ANTAGONIST_TASK else None
+
+
+def _stage_for_active_policy(cli, policy_paths: dict) -> Optional[str]:
+    """--stage when given, else the ACTIVE policy's own training stage (its meta.json), so the
+    viewer env is the one that policy was trained in (docs/web_architecture_review.md F1)."""
+    if getattr(cli, "stage", None):
+        return cli.stage
+    if _stage_cfg_builder(cli.task) is None:
+        return None
+    active = cli.active or next(iter(policy_paths), None)
+    return _sibling_meta_field(policy_paths.get(active), "stage") or None
+
+
 def build_env(task: str, motion_file: Optional[str], device: str, debug_vis: bool,
-              scenario: Optional[str] = None, scenario_options: Optional[list] = None):
+              scenario: Optional[str] = None, scenario_options: Optional[list] = None,
+              stage: Optional[str] = None):
     """One mjlab env, num_envs=1, built from the registered task's PLAY cfg
     (same construction tests/test_javier_checkpoints_track.py validated the
     checkpoints against in phase 4). `debug_vis` is mjlab's own native
     reference-motion ghost overlay — on for a viewer session, off headless
     (nothing to draw into)."""
-    cfg = registry.load_env_cfg(task, play=True)
+    staged = _stage_cfg_builder(task) if stage else None
+    # A staged task's env is the training stage's own (rewards, episode length, command): the
+    # same cfg mjlab_train.py --stage builds, in its play variant.
+    cfg = staged(play=True, stage=stage) if staged else registry.load_env_cfg(task, play=True)
     cfg.scene.num_envs = 1
     if "motion" in cfg.commands:
         if motion_file is not None:
@@ -469,6 +524,10 @@ def main():
                         help="registered mjlab task id (see mjlab_tasks/) this session is built for.")
     parser.add_argument('--active', type=str, default=None,
                         help="which --policy name starts active (default: first one given)")
+    parser.add_argument('--stage', type=str, default=None,
+                        help="training stage the viewer env is built for (tasks trained in stages, "
+                             "e.g. Rugiar-G1Edu-Antagonist). Default: the active policy's own stage. "
+                             "Switching to a policy of another stage relaunches the server for it.")
     parser.add_argument('--ramp_ticks', type=int, default=15,
                         help="control ticks to cross-fade over on a switch")
     parser.add_argument('--headless', action='store_true', default=False,
@@ -523,13 +582,14 @@ def main():
         cli.motion_file = _motion_file_for_active_policy(cli, policy_paths, discovered) \
             or DEFAULT_MOTION
 
+    env_stage = _stage_for_active_policy(cli, policy_paths)
     env = build_env(cli.task, cli.motion_file, device, debug_vis=not cli.headless,
-                    scenario=cli.scenario, scenario_options=cli.scenario_option)
+                    scenario=cli.scenario, scenario_options=cli.scenario_option, stage=env_stage)
     adapter = adapter_for_env(env)
     num_obs = adapter.get_observations().shape[-1]
     num_actions = env.action_manager.total_action_dim
     print(f"[rugiar_driver_mjlab] task={cli.task!r} obs={num_obs} actions={num_actions} "
-          f"motion={cli.motion_file}")
+          f"motion={cli.motion_file} stage={env_stage}")
 
     policies, active_name = _load_policies(cli, adapter, num_obs, num_actions, policy_paths,
                                             device=device)
@@ -561,6 +621,8 @@ def main():
     service = ControlService(adapter, supervisor, safety, selector=None, training=training,
                              policy_loader=_load_policy_for_refresh, task_name=cli.task,
                              motion_file=cli.motion_file)
+    service.env_stage = env_stage
+    service.paused = os.environ.pop("RUGIAR_STOPPED", "") == "1"  # relaunched while stopped: stay stopped
 
     control_server = None
     if cli.control_port is not None:
@@ -649,9 +711,42 @@ def main():
     from mjlab.viewer.viser.viewer import ViserPlayViewer  # noqa: E402
 
     viser_server = viser.ViserServer(port=cli.viser_port, label="rugiar-mjlab")
+    service.lab.viser = viser_server  # the neuro lab draws its stimulus arrows on the robot
     print(f"Viser web viewer started at http://localhost:{cli.viser_port}")
 
     viewer = None
+
+    def hold_while_stopped() -> None:
+        """STOP (service.pause()): nothing is simulated, drawn or inferred. The viewer's loop waits
+        right here, the robot frozen as it was, only listening to commands; PLAY goes on from the
+        same instant. Returning a zero action instead would keep the physics running, at full cost
+        and with the robot moving. Family/stage/motion changes still go through."""
+        published = 0.0
+        while service.paused:
+            if service.family_switch_requested is not None or service.stage_switch_requested is not None \
+                    or service.motion_switch_requested is not None:
+                return  # still paused: the relaunch tells the new process (_stopped_env)
+            if supervisor.pending_name is not None:
+                safety.tick(adapter.get_state())  # another policy picked while stopped: its gate decides, as always
+            if time.monotonic() - published >= 0.5:
+                drain_finished_training(training, supervisor, _load_trained_policy)
+                control_server.publish_status(service.status())
+                published = time.monotonic()
+            time.sleep(0.05)
+            control_server.drain_commands()
+
+    def hold_view() -> None:
+        """The tutor asks to hold the picture a moment. Listening meanwhile: E-STOP, STOP and a scene
+        that ends do not wait for it."""
+        until = time.monotonic() + getattr(adapter, "hold_request", 0.0)
+        while getattr(adapter, "hold_request", 0.0) and time.monotonic() < until and not service.paused and not safety.tripped:
+            time.sleep(0.02)
+            if control_server is not None:
+                control_server.drain_commands()
+            if service.scene_status() is None:
+                break
+        if hasattr(adapter, "hold_request"):
+            adapter.hold_request = 0.0
 
     def control_tick(obs) -> torch.Tensor:
         """The viewer's policy callback — this IS our per-tick control loop
@@ -660,6 +755,7 @@ def main():
         on the sim thread, per legged_gym/control/ARCHITECTURE.md."""
         if control_server is not None:
             control_server.drain_commands()
+            hold_while_stopped()
 
         if service.restart_requested:
             service.restart_requested = False
@@ -674,12 +770,17 @@ def main():
         if service.family_switch_requested is not None:
             requested_task = service.family_switch_requested
             service.family_switch_requested = None
-            _relaunch_for_family(cli, requested_task)  # normally never returns
+            _relaunch_for_family(cli, requested_task, service.paused)  # normally never returns
+
+        if service.stage_switch_requested is not None:
+            stage, name = service.stage_switch_requested
+            service.stage_switch_requested = None
+            _relaunch_for_stage(cli, stage, name, service.paused)  # normally never returns
 
         if service.motion_switch_requested is not None:
             requested_motion = service.motion_switch_requested
             service.motion_switch_requested = None
-            _relaunch_for_motion(cli, requested_motion)  # normally never returns
+            _relaunch_for_motion(cli, requested_motion, service.paused)  # normally never returns
 
         # Same "web layer requests, sim-loop thread executes" boundary as the
         # three flags above: loading a policy module isn't safety-relevant,
@@ -692,15 +793,19 @@ def main():
         # this is the adapter's last chance to pin per-step state (a
         # velocity task's manual command — see MjlabVelocityAdapter).
         adapter.before_step()
+        hold_view()
         if control_server is not None:
             control_server.publish_status(service.status())
         # tick() returns None while paused — a zero action is exactly the
         # damping skill's own output (hold the default pose against the PD
         # controller), which is the right thing to feed a viewer that is
         # going to step the physics regardless.
-        return zero_action if action is None else action
+        action = zero_action if action is None else action
+        flt = getattr(adapter, "filter_action", None)  # the tutor view acts an order's correction out
+        return flt(action) if flt is not None else action
 
     viewer = ViserPlayViewer(env, control_tick, viser_server=viser_server)
+    service.lab.viser_viewer = viewer  # its scene offset: the 3D view follows the robot
 
     token_qs = f"?token={cli.token}" if cli.token else ""
     if control_server is not None:

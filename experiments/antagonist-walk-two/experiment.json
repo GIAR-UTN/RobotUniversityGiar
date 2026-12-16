@@ -1,0 +1,72 @@
+{
+ "id": "antagonist-walk-two",
+ "title": "Two points, turn then walk",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "walk_two"
+ ],
+ "order": 3,
+ "question": "One point PER HAND, as the two sticks place them (reach_zones), 0.6-1.0 m away. Same points: walk without turning; different angles: turn that angle, then walk.",
+ "rules": [
+  "Hands at the same height.",
+  "walk_progress +3, walk_turn -3, walk_heading_hold +3.",
+  "The weights of the runs that turned 15-19 deg."
+ ],
+ "status": "Trial stage; the curriculum went on with walk_far.",
+ "runs": [],
+ "created": "2026-12-12",
+ "orchestration": "control",
+ "watch": {
+  "note": "Random orders on the two sticks, together or each its own way, as in the training.",
+  "start": [
+   {
+    "method": "set_random_orders",
+    "params": {
+     "on": true,
+     "stage": "walk_two"
+    }
+   }
+  ],
+  "stop": [
+   {
+    "method": "set_random_orders",
+    "params": {
+     "on": false
+    }
+   }
+  ]
+ },
+ "train": {
+  "cwd": ".",
+  "argv": [
+   "python",
+   "legged_gym/scripts/lesson_train.py",
+   "--task",
+   "Rugiar-G1Edu-Antagonist",
+   "--stage",
+   "walk_two",
+   "--lesson",
+   "walk_two",
+   "--prefix",
+   "g1edu_antagonist",
+   "--base",
+   "{base}",
+   "--iterations",
+   "200",
+   "--entropy_coef",
+   "0",
+   "--critic_warmup",
+   "60",
+   "--learning_rate",
+   "2e-5",
+   "--anchor_coef",
+   "0.0005",
+   "{rewards}"
+  ],
+  "log": "logs/lessons/walk_two.log",
+  "note": "PPO on two-stick orders, 200 it.",
+  "each": "One 200-iteration run on 512 robots. The result goes into the tree as a child of the selected policy, without an exam: compare the two before trusting it. If it ends falling much more than it began, it is not installed.",
+  "duration": "about 20 min on this Mac"
+ }
+}

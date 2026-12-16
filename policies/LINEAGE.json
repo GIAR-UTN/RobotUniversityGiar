@@ -1,0 +1,26 @@
+{
+ "_doc": "Parents of policies whose meta.json tells them only in prose (merges, distillations), networks that were never a policy folder, and renames. Read by legged_gym/control/policy_lineage.py. New tools: write \"parents\" in meta.json instead.",
+ "renamed": {
+  "g1edu_antagonist_walk_point_mix2": "g1edu_antagonist_point_floor"
+ },
+ "policies": {
+  "g1edu_antagonist_v0": {"kind": "distill", "parents": [{"name": "g1edu_hands_v6_8"}]},
+  "g1edu_antagonist_walk_v0": {"kind": "distill", "parents": [{"name": "g1edu_hands_v6_8"}]},
+  "g1edu_antagonist_stand_v4": {"kind": "merge", "parents": [{"name": "g1edu_antagonist_stand_v3", "weight": 0.5}, {"name": "g1edu_antagonist_v0", "weight": 0.5}]},
+  "g1edu_antagonist_walk_far_v2": {"kind": "merge", "parents": [{"name": "g1edu_antagonist_walk_far_v1", "weight": 0.5}, {"name": "g1edu_antagonist_stand_v5", "weight": 0.5}]},
+  "g1edu_antagonist_walk_far_v14": {"kind": "merge", "parents": [{"name": "g1edu_antagonist_walk_far_v13", "weight": 0.75}, {"name": "kaggle_walk_far_2", "weight": 0.75}]},
+  "g1edu_antagonist_walk_far_fast": {"kind": "merge", "parents": [{"name": "g1edu_antagonist_walk_far_v13", "weight": 1.0}, {"name": "kaggle_walk_far_2", "weight": 1.0}]},
+  "g1edu_antagonist_walk_far_v17": {"kind": "merge", "parents": [{"name": "g1edu_antagonist_walk_far_v16", "weight": 0.75}, {"name": "kaggle_walk_far_3", "weight": 0.75}]},
+  "g1edu_antagonist_walk_point_v0": {"kind": "distill", "parents": [{"name": "distill1_weak"}, {"name": "g1edu_hands_v6_8"}]},
+  "g1edu_antagonist_walk_point_v1": {"kind": "distill", "parents": [{"name": "g1edu_antagonist_walk_point_v0"}, {"name": "g1edu_hands_v6_8"}]},
+  "g1edu_antagonist_walk_point_mix1": {"kind": "merge", "parents": [{"name": "g1edu_antagonist_walk_point_v5", "weight": 1.0}, {"name": "kaggle_walk_point_2", "weight": 1.0}]},
+  "g1edu_antagonist_point_floor": {"kind": "merge", "parents": [{"name": "g1edu_antagonist_walk_point_v7", "weight": 1.0}, {"name": "kaggle_walk_point_4", "weight": 1.0}]}
+ },
+ "networks": {
+  "kaggle_walk_far_2": {"stage": "walk_far", "parents": [{"name": "g1edu_antagonist_walk_far_v8"}], "via": "Kaggle walk-far v2, model_1145 (only used in a merge)"},
+  "kaggle_walk_far_3": {"stage": "walk_far", "parents": [{"name": "g1edu_antagonist_walk_far_v14"}], "via": "Kaggle walk-far v3, model_1145 (only used in a merge)"},
+  "kaggle_walk_point_2": {"stage": "walk_point", "parents": [{"name": "g1edu_antagonist_walk_point_v3"}], "via": "Kaggle walk_point round 2, model_1251 (only used in a merge)"},
+  "kaggle_walk_point_4": {"stage": "walk_point", "parents": [{"name": "g1edu_antagonist_walk_point_kaggle3"}], "via": "Kaggle walk_point round 4, model_1197 (only used in a merge)"},
+  "distill1_weak": {"stage": "walk_point", "parents": [{"name": "g1edu_antagonist_walk_far_v17"}, {"name": "g1edu_hands_v6_8"}], "via": "Second distillation student (logs/walk_point/distill1_weak in the antagonist worktree)"}
+ }
+}

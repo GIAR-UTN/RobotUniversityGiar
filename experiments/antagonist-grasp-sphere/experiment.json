@@ -1,0 +1,79 @@
+{
+ "id": "antagonist-grasp-sphere",
+ "title": "Epic: take a sphere with the hand",
+ "kind": "training",
+ "family": "Rugiar-G1Edu-Antagonist",
+ "stages": [
+  "point_volume"
+ ],
+ "order": 7,
+ "question": "Can the antagonist family take a sphere given by a left target, a right target and its radius in the magnitude? How far does this family get before it needs a new architecture?",
+ "rules": [
+  "Each hand gets its own sphere: target position (x, y, z) and radius in the magnitude (0.4-1 x 6 cm).",
+  "Points anywhere in the cylinder, 5 cm to 1 m high, no floor share: it must stand up for high ones.",
+  "Exploration shock: action noise raised to >= 0.2 at the start (0.4 made it fall in every exam).",
+  "Learning rate 5e-5, no anchor to the start policy, 300 iterations per run.",
+  "A run is installed only if it beats its start in the exam (lower score is better)."
+ ],
+ "status": "Chapter opened 2026-12-13 from point_volume_v6 (hands 65 cm below 1 m points, palms not aimed).",
+ "runs": [],
+ "created": "2026-12-13",
+ "watch": {
+  "note": "Random spheres anywhere in the cylinder up to 1 m, one per hand, orders of 8 s (the training's mean).",
+  "start": [
+   {
+    "method": "set_random_points",
+    "params": {
+     "on": true,
+     "z_max": 1.0,
+     "near_hands": false
+    }
+   },
+   {
+    "method": "set_order_fit",
+    "params": {
+     "a": 6.0,
+     "b": 0.0,
+     "hold": 2.0
+    }
+   }
+  ],
+  "stop": [
+   {
+    "method": "set_random_points",
+    "params": {
+     "on": false
+    }
+   }
+  ]
+ },
+ "train": {
+  "cwd": ".",
+  "argv": [
+   "python",
+   "logs/tools/portions.py",
+   "--base",
+   "{base}",
+   "--tops",
+   "1.0",
+   "--z_min",
+   "0.05",
+   "--iterations",
+   "300",
+   "--prefix",
+   "grasp",
+   "--state",
+   "portions_grasp.json",
+   "--lr",
+   "5e-5",
+   "--anchor",
+   "0",
+   "--extra",
+   "--noise_std 0.2 {rewards}"
+  ],
+  "log": "logs/point_volume/grasp.log",
+  "note": "Spheres 0.05-1.0 m, noise >= 0.2, lr 5e-5, no anchor, 300 it; exam, then installed if better.",
+  "each": "One 300-iteration run, its exam, and a second seed if the first did not win. It becomes the next point_volume_vN only if it beats the policy it started from; if not, it stays in the tree as an open circle.",
+  "duration": "45-90 min (1 or 2 runs of 300 iterations + exams)"
+ }
+}

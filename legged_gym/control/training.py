@@ -497,7 +497,7 @@ LIVE_RUNS_DIR = Path(os.environ.get("RUGIAR_LIVE_RUNS", str(Path.home() / ".rugi
 """Training runs launched OUTSIDE the web (a script, a ladder of portions, another worktree)
 announce themselves here so the web shows them next to its own jobs (José, 2026-12-09: "la web
 debería dar un estado de actualización de las policies que lanzamos"). One JSON per run, written
-by the launcher (logs/tools/live_run.py in the antagonist worktree does it):
+by the launcher (logs/tools/live_run.py does it):
 
   {"id", "policy_name", "task", "command", "log_path", "pid", "started_at",
    "max_minutes"?, "max_iterations"?, "num_envs"?, "base_policy"?, "phase"?, "note"?,
@@ -505,7 +505,7 @@ by the launcher (logs/tools/live_run.py in the antagonist worktree does it):
    "snapshot"?, "snapshot_iter"?, "snapshot_at"?, "snapshot_cost_s"?, "monitor"?: bool, "backend"?}
 
 snapshot* is the newest cut of the run that is already a policy in the web (written by the
-antagonist worktree's logs/tools/live_snapshot.py); monitor=false asks that watcher to stop
+repo's logs/tools/live_snapshot.py); monitor=false asks that watcher to stop
 cutting (the training itself never waits on it). set_monitor() is the only write the web does.
 Read-only here: the web never starts, stops or deletes these. Progress comes from the tail of
 log_path (mjlab_train's "Learning iteration N/M"); a run whose pid is gone without a final status
@@ -536,17 +536,19 @@ class ExternalRuns:
         except (OSError, TypeError, ValueError):
             return False
 
-    def _iterations(self, log_path: Optional[str]) -> Optional[int]:
+    def _iterations(self, log_path: Optional[str]) -> tuple:
+        """(done, planned) from the log's last "Learning iteration N/M"; the plan includes the
+        critic's warm-up, which max_iterations does not."""
         if not log_path:
-            return None
+            return None, None
         try:
             with open(log_path, "rb") as f:
                 f.seek(0, os.SEEK_END)
                 f.seek(max(0, f.tell() - self.TAIL_BYTES))
                 found = _ITER_RE_BYTES.findall(f.read())
         except OSError:
-            return None
-        return int(found[-1][0]) + 1 if found else None
+            return None, None
+        return (int(found[-1][0]) + 1, int(found[-1][1])) if found else (None, None)
 
     def status(self, now: Optional[float] = None) -> List[dict]:
         now = time.time() if now is None else now
@@ -570,11 +572,13 @@ class ExternalRuns:
             if state != "running" and now - end > self.KEEP_DONE_S:
                 continue
             started = float(d.get("started_at") or end)
+            done, planned = self._iterations(d.get("log_path"))
             out.append({
                 "id": f"ext:{d.get('id') or fp.stem}", "external": True,
                 "policy_name": d.get("policy_name") or fp.stem, "task": d.get("task"),
                 "max_iterations": d.get("max_iterations"), "max_minutes": d.get("max_minutes"),
-                "num_envs": d.get("num_envs"), "iterations_done": self._iterations(d.get("log_path")),
+                "num_envs": d.get("num_envs"), "iterations_done": done,
+                "iterations_planned": planned, "pid": d.get("pid"),
                 "command": d.get("command") or "", "status": state, "started_at": started,
                 "finished_at": None if state == "running" else end,
                 "elapsed_s": round(end - started, 1), "error": d.get("error"),
@@ -1419,7 +1423,9 @@ class TrainingManager:
         if not checkpoint:
             return
         policy_dir = POLICIES_DIR / name
-        if Path(checkpoint).parent == policy_dir:
+        if policy_dir.is_symlink():  # the network belongs to another checkout: only the link goes
+            policy_dir.unlink()
+        elif Path(checkpoint).parent == policy_dir:
             shutil.rmtree(policy_dir, ignore_errors=True)
         else:
             try:

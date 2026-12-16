@@ -17,6 +17,8 @@ write-up in the README.
 from __future__ import annotations
 
 import os
+import uuid
+import warnings
 import re
 import math
 import time
@@ -81,7 +83,17 @@ def motion_clip_rows(discovered: dict, task: Optional[str] = None) -> list:
     return result
 
 
+SERVER_ID = uuid.uuid4().hex
+
+
 class ControlService:
+    paused = False
+    task_name: Optional[str] = None
+    training = None
+    _scene: Optional[dict] = None        # what the Training tab plays (start_scene)
+    _scene_fit: Optional[dict] = None    # the order lengths there were before it
+    _let_go = False                      # this trip already took the stimuli off the robot (_drop_stimuli)
+
     def __init__(
         self,
         adapter: RobotAdapter,
@@ -116,6 +128,11 @@ class ControlService:
         # restart_requested below, except a family switch's "actual work" is
         # a process self-relaunch (see switch_family()'s docstring for why).
         self.family_switch_requested: Optional[str] = None
+        # Tasks trained in stages: the stage the viewer env was built for (the driver sets it), and
+        # a pending (stage, policy) relaunch when a policy of another stage is picked -- so the env,
+        # its rewards and episode length are always those of the policy driving (F1).
+        self.env_stage: Optional[str] = None
+        self.stage_switch_requested: Optional[tuple] = None
         # Set by switch_motion() to the requested clip's repo-root-relative
         # path, drained once per tick by rugiar_driver_mjlab.py's control_tick
         # — same split as family_switch_requested above, and for the same
@@ -123,6 +140,13 @@ class ControlService:
         # fresh env, so a motion switch is also a process self-relaunch (see
         # switch_motion()'s docstring). Always None on a non-mjlab session.
         self.motion_switch_requested: Optional[str] = None
+        # Neuro lab (docs/neuro_lab_plan.md): live activations, limb stimuli, shaking experiments.
+        from legged_gym.control.neuro_lab import NeuroLab
+        self.lab = NeuroLab(self)
+        # The scene the Training tab plays (WATCH), owned here and not by the page, so a reload or
+        # a second client sees what is running (docs/web_architecture_review.md, F3/6.1). None =
+        # idle: the active policy with no order, which is how the server starts.
+        self._scene: Optional[dict] = None
         # Turns a (name, checkpoint_path, task) triple into a loaded, in-process
         # Policy compatible with THIS running sim's obs/action space — see
         # refresh_local_policies() below. Lives outside ControlService/
@@ -157,6 +181,18 @@ class ControlService:
     # ---- the "human or autonomous, same call" surface ----
 
     def request_switch(self, name: str) -> bool:
+        stage = getattr(self.supervisor.policies.get(name), "stage", "") or ""
+        if self.env_stage and stage and stage != self.env_stage and not self.safety.tripped:
+            # Another stage's policy: the env must be rebuilt for it (the driver relaunches on the
+            # same ports, the page reconnects by itself). Checked first: a relaunch that cannot
+            # start would leave no server.
+            self._stage_cfg(self.task_name, stage)
+            making = [j.policy_name for j in getattr(self.training, "jobs", {}).values() if j.status in ("starting", "running")]
+            if making:
+                raise ValueError(f"'{name}' needs the simulation to start again, and '{making[0]}' (Create Policy) would be "
+                                 "lost: wait for it or stop it first")
+            self.stage_switch_requested = (stage, name)
+            return True
         return self.supervisor.request_switch(name)
 
     def delete_policy(self, name: str) -> None:
@@ -172,6 +208,8 @@ class ControlService:
         self.supervisor.remove_policy(name)
         if self.training is not None:
             self.training.forget_source(name)
+            from legged_gym.control import policy_catalog
+            policy_catalog.forget(name)
 
     def set_run_monitor(self, run_id: str, on: bool = True) -> dict:
         """Live cuts of a training running outside the web (its card's 👁 switch). Off: the
@@ -247,6 +285,8 @@ class ControlService:
         self.supervisor.rename_policy(old_name, new_name)
         if self.training is not None:
             self.training.rename_policy(old_name, new_name)
+            from legged_gym.control import policy_catalog
+            policy_catalog.renamed(old_name, new_name)
 
     def policy_info(self, name: str) -> Optional[dict]:
         """Backs the Policies list's "info" popup — everything known about
@@ -330,6 +370,10 @@ class ControlService:
         # When each policy was made (epoch s; None = unknown), so the web lists the newest
         # first (José, 2026-12-09: "ordena las policies por antigüedad, las más nuevas arriba").
         s["policy_created"] = {name: self._policy_created(name) for name in s["policies"]}
+        # Curriculum stage of each policy (meta.json), so the lab's Training tab lists the
+        # policies of the training it shows.
+        s["policy_stage"] = {name: getattr(self.supervisor.policies[name], "stage", "") or ""
+                             for name in s["policies"]}
         # Adapter-declared, not UI-hardcoded — see SimAdapter/RealAdapter's
         # backend_name/capabilities class attributes. Lets a control web
         # show the same panel for sim and real, graying out what the
@@ -361,6 +405,8 @@ class ControlService:
             # Antagonist walk family: the point/magnitude the policy is asked
             # and the commanded vs actual velocity (see MjlabWalkTargetAdapter).
             s["walk_target"] = self.adapter.walk_target
+        if hasattr(self.adapter, "controls"):
+            s["controls"] = self.adapter.controls  # the sticks as held now, and the random orders moving them
         if hasattr(self.adapter, "random_events"):
             s["random_events"] = self.adapter.random_events
         if hasattr(self.adapter, "episode_timeout_s"):
@@ -370,6 +416,10 @@ class ControlService:
         if self.training is not None:
             s["training_jobs"] = self.training.status()
         s["telemetry"] = self._telemetry()
+        s["scene"] = self.scene_status()
+        s["env_stage"] = self.env_stage
+        if self.stage_switch_requested is not None:
+            s["relaunching_for_stage"] = self.stage_switch_requested[0]
         return s
 
     def _telemetry(self) -> Optional[dict]:
@@ -727,6 +777,7 @@ class ControlService:
         PolicySupervisor.request_switch) — see __init__'s note on why the
         actual reset happens in the sim loop, not here."""
         self.restart_requested = True
+        self.paused = False  # a restart is asked for to see it
 
     def start_run(self, scenario: str, team_id: Optional[str] = None,
                    code_fingerprint: Optional[str] = None) -> dict:
@@ -979,6 +1030,7 @@ class ControlService:
         fn = getattr(self.adapter, "set_sticks", None)
         if fn is None:
             raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
+        self._hand_on_controls(*left, *right)
         fn(left, right)
         return {"ok": True}
 
@@ -991,14 +1043,79 @@ class ControlService:
         fn(zone)
         return {"ok": True}
 
-    def set_random_points(self, on: bool, z_max: Optional[float] = None, near_hands: bool = False) -> dict:
+    def set_random_points(self, on: bool, z_max: Optional[float] = None, near_hands: bool = False,
+                          z_min: Optional[float] = None, reach_only: bool = False, far_only: bool = False) -> dict:
         """Antagonist family: random points in the cylinder over the figure, one after the
         other (the next once both hands reached theirs, or after a timeout): the scene the
         point_volume stage trains on. Status: walk_target.random (counts, times)."""
         fn = getattr(self.adapter, "set_random_points", None)
         if fn is None:
             raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
-        fn(bool(on), z_max, bool(near_hands))
+        fn(bool(on), z_max, bool(near_hands), z_min, bool(reach_only), bool(far_only))
+        if not on:
+            self._end_training_scene()
+        elif hasattr(self.adapter, "set_random_orders"):
+            self.adapter.set_random_orders(None)
+        return {"ok": True}
+
+    def set_random_orders(self, on: bool, stage: Optional[str] = None, pushes: bool = False) -> dict:
+        """Walking lessons: the orders a training draws, played on the live robot one after the
+        other (its ranges, its shares, its lengths), so the controls move by themselves. ``stage``:
+        whose orders (default: the active policy's); ``pushes``: with its random pushes too.
+        Status: controls.orders. Touching the controls ends it."""
+        fn = getattr(self.adapter, "set_random_orders", None)
+        if fn is None or not hasattr(self.adapter, "controls"):
+            raise NotImplementedError(f"{type(self.adapter).__name__} has no controls to move")
+        if not on:
+            fn(None)
+            self._end_training_scene()
+            return {"ok": True}
+        stage = (self.supervisor.active.stage or "") if stage is None else stage
+        cfg = self._stage_cfg(self.task_name, stage)
+        if hasattr(self.adapter, "set_random_points"):
+            self.adapter.set_random_points(False)
+        fn(next(iter(cfg.commands.values())), stage, cfg.events.get("push_robot") if pushes else None)
+        return {"ok": True}
+
+    def _end_training_scene(self) -> None:
+        if self._scene is not None and self._scene.get("kind") != "investigation":
+            self._scene = None  # its stimulus was taken away: nothing plays any more
+
+    def _hand_on_controls(self, *values) -> None:
+        """A person moved a control: the random orders let go of it, and the scene ends (the adapter
+        drops its own random points and tutor)."""
+        if not any(values):
+            return
+        if (getattr(self.adapter, "controls", None) or {}).get("orders"):
+            self.adapter.set_random_orders(None)
+        self._end_training_scene()
+
+    def _drop_stimuli(self) -> None:
+        """E-STOP or a fall: whatever was acting on the robot lets go of it at once, so the damping
+        the safety governor forces is all it gets."""
+        self._scene = None
+        self.lab.stop_all()
+        fn = getattr(self.adapter, "release_stimuli", None)
+        if fn is not None:
+            fn()
+        elif hasattr(self.adapter, "set_random_orders"):
+            self.adapter.set_random_orders(None)
+
+    def _stage_cfg(self, task: str, stage: str):
+        cache = self.__dict__.setdefault("_stage_cfgs", {})
+        if (task, stage) not in cache:
+            from mjlab_tasks import stage_env_cfg
+            cache[(task, stage)] = stage_env_cfg(task, stage)
+        return cache[(task, stage)]
+
+    def set_tutor_view(self, on: bool, period_s: float = 1.5, hold_s: float = 1.0) -> dict:
+        """Antagonist family: the expert tutor (point_correct.py) on the live robot, as it trains: at the
+        end of each random-point order, arrows to where the fingertip magnets take the fingertips, a
+        hold_s pause, then period_s of magnets, squat and harness. The tutor chapter's WATCH turns it on."""
+        fn = getattr(self.adapter, "set_tutor_view", None)
+        if fn is None:
+            raise NotImplementedError("this task has no hand targets (it is not an antagonist policy)")
+        fn(bool(on), float(period_s), float(hold_s))
         return {"ok": True}
 
     def set_order_fit(self, a: Optional[float] = None, b: Optional[float] = None, hold: Optional[float] = None) -> dict:
@@ -1053,6 +1170,7 @@ class ControlService:
             )
         if grip is not None and getattr(self.adapter, "grip", None) is None:
             raise NotImplementedError(f"{type(self.adapter).__name__} does not support a grip command")
+        self._hand_on_controls(vx, vy, yaw)
         extra = {"grip": grip} if grip is not None else {}
         if supports_height:
             set_command_fn(vx, vy, yaw, height=height, **extra)
@@ -1085,6 +1203,200 @@ class ControlService:
         if adapter_estop is not None:
             adapter_estop()
 
+    # ---- neuro lab (docs/neuro_lab_plan.md) ----
+
+    def lab_poll(self, since: int = 0) -> dict:
+        """New frames since frame `since`; also keeps the lab's recording lease alive."""
+        return self.lab.poll(int(since))
+
+    def lab_info(self, name: Optional[str] = None) -> dict:
+        return self.lab.info(name or self.supervisor.active_name)
+
+    def lab_weights(self, name: Optional[str] = None) -> Optional[dict]:
+        return self.lab.weights(name or self.supervisor.active_name)
+
+    def lab_select_joint(self, joint: Optional[int] = None) -> dict:
+        """Show one joint's muscles (or position) as a can on the robot in the 3D view."""
+        return self.lab.select_joint(joint)
+
+    def lab_experiment_definition(self, experiment_id: Optional[str] = None) -> dict:
+        """The experiment the lab shows: its question, protocol and planned trial schedule."""
+        return self.lab.definition(experiment_id)
+
+    def lab_experiment_start(self, **kw) -> dict:
+        return self.lab.start_experiment(**kw)
+
+    def lab_experiment_stop(self) -> Optional[dict]:
+        return self.lab.stop_experiment()
+
+    def lab_experiment_status(self) -> Optional[dict]:
+        return self.lab.experiment_status()
+
+    def lab_experiments(self) -> list:
+        from legged_gym.control.neuro_lab import list_experiments
+        return list_experiments()
+
+    def lab_run_result(self, experiment_id: str, run_id: str) -> Optional[dict]:
+        from legged_gym.control.neuro_lab import load_run_result
+        return load_run_result(experiment_id, run_id)
+
+    # ---- the scene: what the Training tab plays (docs/web_architecture_review.md 6.1) ----
+
+    SCENE_METHODS = frozenset({
+        "set_random_points", "set_order_fit", "set_hand_point", "set_point_height", "set_sticks",
+        "set_stick_zone", "set_command", "set_random_events", "set_episode_timeout", "set_tutor_view",
+        "set_random_orders",
+    })
+    """What an experiment's watch steps may call: stimulus setters only, never a switch or a stop."""
+
+    def scene_status(self) -> Optional[dict]:
+        """The scene playing now: {id, kind, title, started}, or None (idle). An investigation's
+        scene is its experiment, also when the MCP or a script started it; it ends with it."""
+        e = self.lab.experiment
+        running = e is not None and e.get("state") == "running"
+        sc = self._scene
+        if sc is not None and sc.get("kind") == "investigation" and not (running and e.get("id") == sc["id"]):
+            self._scene = sc = None
+        if sc is None and running:
+            return {"id": e.get("id"), "kind": "investigation", "title": e.get("title"), "started": None}
+        return dict(sc) if sc is not None else None
+
+    def _tell_policy_stage(self) -> None:
+        """How the sticks and the points are sent depends on the policy driving. Every tick, and before
+        a scene: a robot stopped since its server started, or since a switch, has had no tick to know."""
+        if hasattr(self.adapter, "set_policy_stage"):
+            self.adapter.set_policy_stage(self.supervisor.active.stage)
+
+    def _experiment(self, experiment_id: str) -> dict:
+        for exp in self.lab_experiments():
+            if exp.get("id") == experiment_id:
+                return exp
+        raise ValueError(f"no experiment '{experiment_id}'")
+
+    def _run_scene_steps(self, steps: list) -> None:
+        for st in steps:
+            method = st.get("method")
+            if method not in self.SCENE_METHODS:
+                raise ValueError(f"a scene may not call '{method}' (allowed: {sorted(self.SCENE_METHODS)})")
+            getattr(self, method)(**(st.get("params") or {}))
+
+    def start_scene(self, experiment_id: str) -> Optional[dict]:
+        """Play a training's scene (its experiment.json watch.start steps) or run an
+        investigation's protocol. Whatever played before is stopped first."""
+        exp = self._experiment(experiment_id)
+        steps, protocol = (exp.get("watch") or {}).get("start") or [], exp.get("kind") == "investigation"
+        if not protocol and not steps:
+            raise ValueError(f"'{experiment_id}' has no scene to play yet (no watch.start)")
+        if not protocol and exp.get("family") and exp["family"] != self.task_name:
+            raise ValueError(f"this training is for {exp['family']}, the robot runs {self.task_name}")
+        self.stop_scene()
+        self._tell_policy_stage()
+        was_paused = self.paused
+        self.resume()  # WATCH on a stopped robot plays
+        fit = getattr(self.adapter, "order_fit", None)
+        try:
+            if protocol:
+                self.lab.start_experiment(experiment_id=experiment_id)
+            else:
+                self._run_scene_steps(steps)
+        except Exception:  # half a scene is no scene: all of it off, the robot as it was
+            self._scene_fit = fit
+            self.stop_scene()
+            self.paused = was_paused
+            raise
+        self._scene_fit = fit
+        self._scene = {"id": experiment_id, "kind": exp.get("kind") or "training",
+                       "title": exp.get("title"), "started": time.time()}
+        return self.scene_status()
+
+    def stop_scene(self) -> dict:
+        """Back to idle, whatever was playing: the scene's watch.stop steps, or the investigation
+        stopped; and the random points and the tutor off, also when no scene had started them."""
+        sc = self.scene_status()
+        self._scene = None
+        if sc is not None:
+            if sc["kind"] == "investigation":
+                self.lab.stop_experiment()
+            else:
+                try:
+                    steps = (self._experiment(sc["id"]).get("watch") or {}).get("stop") or []
+                except ValueError:
+                    steps = []
+                self._run_scene_steps(steps)
+        if hasattr(self.adapter, "set_random_points"):
+            self.adapter.set_random_points(False)
+        if hasattr(self.adapter, "set_random_orders"):
+            self.adapter.set_random_orders(None)
+        fit, self._scene_fit = self._scene_fit, None
+        if fit:
+            self.adapter.set_order_fit(**fit)  # the lesson's order lengths do not follow into Operation
+        return {"ok": True, "scene": None}
+
+    # ---- a training's background run (TRAIN) and the policy catalogue (local / published) ----
+
+    def training_rewards(self, experiment_id: str) -> dict:
+        """What a training pays and charges for: the reward terms and weights of the stage it
+        trains (not of the one the robot is in now), and whether its recipe takes other weights.
+        "orders": what it asks of the robot, in lines (training_orders)."""
+        from legged_gym.control.neuro_lab import NeuroLab
+        exp = self._experiment(experiment_id)
+        cache = self.__dict__.setdefault("_training_rewards", {})
+        family, stage = exp.get("family"), (exp.get("stages") or [""])[0]
+        if (family, stage) not in cache:
+            from legged_gym.control.training_orders import describe
+            cfg = self._stage_cfg(family, stage)
+            cache[(family, stage)] = (NeuroLab.describe_rewards(cfg.rewards.items()), describe(cfg))
+        recipe, (terms, orders) = exp.get("train") or {}, cache[(family, stage)]
+        return {"experiment": experiment_id, "stage": stage, "terms": terms, "orders": orders, "recipe": bool(recipe),
+                "editable": any("{rewards}" in str(a) for a in recipe.get("argv") or [])}
+
+    def start_experiment_training(self, experiment_id: str, base: Optional[str] = None,
+                                  rewards: Optional[dict] = None) -> dict:
+        """Launch the training experiment's own recipe (experiment.json "train") in the
+        background, on the policy ``base`` (the one driving without it): its result is a new
+        policy, child of that one (policy_lineage). ``rewards``: weights that differ from the
+        stage's own, {term: weight}, 0 = without it (training_rewards lists them)."""
+        from legged_gym.control import experiment_training
+        exp = self._experiment(experiment_id)
+        if exp.get("kind") != "training":
+            raise ValueError(f"'{experiment_id}' is not a training")
+        if rewards:
+            unknown = set(rewards) - {t["name"] for t in self.training_rewards(experiment_id)["terms"]}
+            if unknown:
+                raise ValueError(f"no reward term {', '.join(sorted(unknown))} in this training")
+        return experiment_training.start(experiment_id, exp.get("train"), family=exp.get("family"), rewards=rewards,
+                                         base=base or self.supervisor.active_name)
+
+    def stop_experiment_training(self, experiment_id: str) -> dict:
+        from legged_gym.control import experiment_training
+        return experiment_training.stop(experiment_id)
+
+    def experiment_training_status(self, experiment_id: Optional[str] = None) -> dict:
+        """Every experiment's background training ({id: {pid, running, started, log, note}}), or
+        one's, with the last lines of its log."""
+        from legged_gym.control import experiment_training
+        if experiment_id is None:
+            return experiment_training.status()
+        return {**experiment_training.status(experiment_id), "tail": experiment_training.tail(experiment_id)}
+
+    def policy_lineage(self, task: Optional[str] = None) -> list:
+        """The tree of one family's policies, this session's without ``task`` (policy_lineage.py):
+        parents, merges, lessons. One tree per family: policies of a family share sensors and
+        outputs, so they can be trained alike and mixed; between families they cannot."""
+        from legged_gym.control import policy_lineage
+        return policy_lineage.lineage(task=task or self.task_name)
+
+    def publish_policy(self, name: str, on: bool = True) -> dict:
+        """Publish a policy to the repository (manifest + git index) or take it back to local."""
+        from legged_gym.control import policy_catalog
+        return policy_catalog.publish(name, bool(on))
+
+    def hello(self) -> dict:
+        """Everything a page needs to paint once, in one reply: status (with the scene), the
+        experiments of the Training combo, and which server process answers (a page that lost its
+        connection starts over only if it is another one)."""
+        return {"status": self.status(), "experiments": self.lab_experiments(), "server": SERVER_ID}
+
     # ---- the per-tick driving loop ----
 
     def tick(self, obs: torch.Tensor) -> Optional[torch.Tensor]:
@@ -1102,11 +1414,13 @@ class ControlService:
         safer than a controlled, zero-target hold."""
         if self.paused:
             return None
-        if hasattr(self.adapter, "set_policy_stage"):  # how the sticks are sent depends on the policy
-            self.adapter.set_policy_stage(self.supervisor.active.stage)
+        self._tell_policy_stage()
 
         state = self.adapter.get_state()
         state = self.safety.tick(state)
+        if self.safety.tripped and not self._let_go:
+            self._drop_stimuli()
+        self._let_go = self.safety.tripped
         self._update_odometry(state)
 
         if not self.safety.tripped and self.selector is not None:
@@ -1120,6 +1434,12 @@ class ControlService:
 
         action = self.supervisor.step(obs)
         self.adapter.record(obs, action, state)
+        try:
+            self.lab.on_tick(obs, action, self.supervisor.active_name)
+        except Exception as e:  # noqa: BLE001 - the lab is a viewer aid, never the sim loop's problem
+            if not getattr(self, "_lab_warned", False):
+                self._lab_warned = True
+                warnings.warn(f"neuro lab tick failed: {type(e).__name__}: {e}", stacklevel=2)
 
         if self.run_recorder.active and self._run_clock_start is not None:
             def _vec(t):

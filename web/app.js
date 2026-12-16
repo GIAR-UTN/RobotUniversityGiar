@@ -41,8 +41,12 @@ let keysArmed = true; // true whenever no drawer is open over the simulator —
 // index.html's .drawer CSS — so the simulator view itself never changes.
 let viserPort = null; // filled in from /config at boot
 
+let simMounted = false;
+let serverGone = false; // a lost socket, until the next hello
+let serverId = null;    // which server process answered: another one = reload the 3D view, the ranges and the lab
 function mountSimIframe() {
-  if (!viserPort) return;
+  if (!viserPort || simMounted) return;
+  simMounted = true;
   const iframe = document.createElement('iframe');
   // ?darkMode forces viser's own color scheme client-side. Its Python-side
   // equivalent (ViserServer.gui.configure_theme(dark_mode=True)) is also set
@@ -382,46 +386,38 @@ function connect() {
     // motion counterpart, motionButtonRow().
     const wasSwitchingFamily = familySwitchInFlight;
     familySwitchInFlight = false;
+    const hello = sayHello(wasSwitchingFamily);
     refreshTrainingCatalog();
     refreshSystemInfo();
     refreshKaggleQuota();
     refreshFamilyList();
     if (motionSupported) refreshMotionList();
-    // A family/motion switch relaunches the whole server process (see
-    // switch_family()'s/switch_motion()'s docstrings) — command ranges and
-    // camera availability can differ for it, and the camera feed needs a
-    // fresh src to reconnect (see applyRuntimeConfig()), and the Motion
-    // panel's `current` clip needs re-fetching (motionSupported alone
-    // doesn't flip on a same-backend switch, so applyStatus()'s own
-    // refetch-on-flip wouldn't otherwise catch this). A routine reconnect
-    // (network hiccup, same process still running) has nothing new to
-    // fetch here, so this only runs after an actual switch.
+    // After a family/motion switch restart() puts the robot at a known-good pose and
+    // resyncs the 3D camera on the backend (resync_camera_tracking()). Not on a robot that
+    // was stopped: a restart would wake it.
     if (wasSwitchingFamily) {
-      // The new process's active policy defaults to whichever local
-      // checkpoint happens to load first (see loadLastPolicy()'s docstring)
-      // and hasn't taken a single control step yet — restart() (env.reset())
-      // puts the robot at a known-good default pose/episode state instead of
-      // wherever the sim happened to spawn it, and now also resyncs viser's
-      // camera tracking on the backend (see resync_camera_tracking()) — the
-      // "have to press R / toggle Track robot after switching" reported
-      // after this same reconnect used to require both by hand.
-      send('restart');
-      fetch('/config').then((r) => r.json()).then(applyRuntimeConfig)
-        .catch((e) => console.warn('config refresh after family switch failed:', e.message))
-        .finally(() => {
-          hideTransitionOverlay();
-          // See reloadSimViewer()'s docstring for why this waits until here
-          // (WS reconnected + config settled) instead of firing the instant
-          // the switch was requested. A further short delay past that point
-          // gives the new process a beat to finish its own first few sim
-          // steps before also paying the WebGL teardown/rebuild cost.
-          setTimeout(reloadSimViewer, 1500);
-        });
+      hello.then((h) => {
+        if (h && !h.status.paused) send('restart');
+        hideTransitionOverlay();
+      });
     }
   };
   ws.onclose = () => {
     footer.textContent = 'disconnected — retrying…';
     connDot.className = 'bad';
+    // A relaunch (another training stage, family or clip) or a dropped server: say so over the
+    // panel until the new server has answered hello again.
+    const stage = latestStatus && latestStatus.relaunching_for_stage;
+    if (!serverGone) {
+      serverGone = true;
+      const ov = document.getElementById('boot-overlay');
+      if (ov) {
+        ov.querySelector('.boot-title').textContent = stage
+          ? `Rebuilding the simulator for stage ${stage}…` : 'Reconnecting to the robot…';
+        bootStep('socket', 'run'); bootStep('state', 'wait', 'Robot state'); bootStep('train', 'wait');
+        ov.hidden = false;
+      }
+    }
     setTimeout(connect, 1000);
   };
   ws.onerror = () => { connDot.className = 'bad'; };
@@ -489,8 +485,10 @@ function policyButtonRow(name, active) {
   info.className = 'policy-info-btn';
   info.type = 'button';
   info.textContent = '⚙';
-  info.title = `Config — how "${name}" was trained, rename it`;
-  info.onclick = (e) => { e.stopPropagation(); openPolicyInfo(name); };
+  info.title = `Put "${name}" on the robot and open it in Training: its network live, its rewards, its family tree`;
+  // The ⚙ opens the Training tab (web/lab.js) on that policy. Its Info button still opens this
+  // dock for rename and provenance.
+  info.onclick = (e) => { e.stopPropagation(); if (window.openLab) window.openLab(name); else openPolicyInfo(name); };
   row.appendChild(info);
 
   // No keyboard shortcut, no auto-confirm — discarding a policy deletes its
@@ -552,37 +550,6 @@ function savePolicyOrder(names) {
   localStorage.setItem(POLICY_ORDER_KEY, JSON.stringify(names));
 }
 
-// ---- last-used policy per family ----
-// A family switch relaunches the whole server process, and the new one
-// always defaults its active policy to whichever local checkpoint happens
-// to come first in ITS OWN discovery order (glob/insertion order — see
-// rugiar_driver.py's `active_name = cli.active or next(iter(policy_paths))`)
-// — that has nothing to do with what was actually running last time this
-// browser was on that family. Remember it here instead and restore it the
-// first time each family's status is seen in this page load — see the
-// restoredPolicyForFamily guard in applyStatus() for why this only ever
-// fires once per family per page load, never fighting a deliberate
-// mid-session switch to something else.
-const LAST_POLICY_KEY = 'giar.lastPolicyByFamily.v1';
-
-function loadLastPolicy(family) {
-  try {
-    const map = JSON.parse(localStorage.getItem(LAST_POLICY_KEY));
-    return (map && map[family]) || null;
-  } catch { return null; }
-}
-
-function saveLastPolicy(family, policyName) {
-  let map;
-  try { map = JSON.parse(localStorage.getItem(LAST_POLICY_KEY)) || {}; } catch { map = {}; }
-  if (map[family] === policyName) return;
-  map[family] = policyName;
-  localStorage.setItem(LAST_POLICY_KEY, JSON.stringify(map));
-}
-
-let restoredPolicyForFamily = null; // which family's last-used policy we've
-                                     // already tried to restore in THIS page
-                                     // load — see loadLastPolicy() above
 
 // Renaming a policy must not silently bump it to the bottom of the drag
 // order (and therefore lose its shortcut key, which is position-based —
@@ -1015,19 +982,9 @@ function applyStatus(status) {
   ingestLiveRewards(status);
   renderRemotePanel(status);
 
-  // Restore the last policy used on THIS family (if any) the first time we
-  // see its status in this page load, then keep remembering whatever ends
-  // up active — see loadLastPolicy()/saveLastPolicy()'s docstring above.
-  if (status.current_task && status.active) {
-    if (restoredPolicyForFamily !== status.current_task) {
-      restoredPolicyForFamily = status.current_task;
-      const saved = loadLastPolicy(status.current_task);
-      if (saved && saved !== status.active && (status.policies || []).includes(saved)) {
-        send('request_switch', { name: saved });
-      }
-    }
-    saveLastPolicy(status.current_task, status.active);
-  }
+  // Loading a page never changes the robot (docs/web_architecture_review.md 6.1): the policy
+  // that is driving is the server's, not this browser's memory of it.
+  applyFamilyProfile(status.current_task);
 
   let color = status.ramping ? '🟡' : '🟢';
   if (status.safety_tripped) color = '🔴';
@@ -1072,6 +1029,12 @@ function applyStatus(status) {
   }
 
   $('#btn-pause').firstChild.textContent = status.paused ? 'Resume ' : 'Pause ';
+  const power = $('#robot-power');
+  power.disabled = false;
+  power.classList.toggle('stopped', !!status.paused);
+  power.textContent = status.paused ? '▶ PLAY ROBOT' : '■ STOP ROBOT';
+  power.title = status.paused ? 'The robot is frozen and nothing is computed. Go on from here.'
+    : 'Freeze the robot: no simulation, no network, almost no computer use. A training goes on (it has its own STOP).';
 
   const restartAvailable = status.capabilities?.restart !== false;
   const restartBtn = $('#btn-restart');
@@ -2197,6 +2160,9 @@ function closeDrawer() {
 
 function openDrawer(name) {
   if (openDrawerName === name) { closeDrawer(); return; }
+  // Drawers' heavy content loads on first open (the docs page is ~0.5 MB).
+  const lazy = document.querySelector(`#drawer-${name} iframe[data-src]`);
+  if (lazy && !lazy.src) lazy.src = lazy.dataset.src;
   closeDrawer();
   document.getElementById(`drawer-${name}`).classList.add('open');
   document.querySelector(`#tabs button[data-drawer="${name}"]`).classList.add('active');
@@ -2210,6 +2176,7 @@ document.querySelectorAll('#tabs button[data-drawer]').forEach((btn) => {
 
 // ---- controls panel buttons ----
 
+$('#robot-power').addEventListener('click', () => send(latestStatus?.paused ? 'resume' : 'pause'));
 $('#btn-pause').addEventListener('click', () => {
   send(latestStatus?.paused ? 'resume' : 'pause');
 });
@@ -2405,6 +2372,9 @@ function gamepadSticks() {
   return s.some((h) => h[0] || h[1]) ? s : null;
 }
 
+// In the Training tab the robot is watched, not driven: the orders are the lesson's own.
+const teaching = () => { const lab = $('#lab'); return !!lab && !lab.hidden; };
+
 function sticksFrame(now, dt) {
   if (!localControlEnabled) return;
   const want = [[0, 0], [0, 0]];
@@ -2412,7 +2382,7 @@ function sticksFrame(now, dt) {
     const s = keymap[key]?.stick;
     if (s) want[s[0]][s[1]] += s[2];
   }
-  const pad = gamepadSticks();
+  const pad = teaching() ? null : gamepadSticks();
   if (pad) {
     // The stick's own position, no smoothing on top of the thumb.
     if (pad.some((h, i) => h.some((v, a) => v !== sticks[i][a]))) { sticks = pad; sticksDirty = true; }
@@ -2460,7 +2430,7 @@ function applyTwoSticks(status) {
     })));
     const size = (lv) => `${Math.round(f.reach[0] * lv * 100)} × ${Math.round(f.reach[1] * lv * 100)} cm`;
     $('#figure-sizes').textContent = `From the robot's centre, ahead × sideways. Red (torso): up to ${size(f.inner)}. `
-      + `Green (hands reach): up to ${size(1)}. Blue, far (lejano): the robot goes there, faster the farther out, up to ${size(f.outer)}.`;
+      + `Green (hands reach): up to ${size(1)}. Blue, far: the robot goes there, faster the farther out, up to ${size(f.outer)}.`;
   }
   if (wt.point_z != null) $('#sticks-z').textContent = `${Math.round(wt.point_z * 100)} cm`;
   drawIso(wt);
@@ -2470,7 +2440,7 @@ function applyTwoSticks(status) {
   const t = wt.turn_deg;
   $('#sticks-turn').textContent = t == null ? 'this policy does not turn'
     : t === 0 ? 'none' : `${Math.abs(t)}° to the ${t > 0 ? 'left' : 'right'}`;
-  const zones = { far: 'far (lejano)', reach: 'within reach', torso: 'torso' };
+  const zones = { far: 'far', reach: 'within reach', torso: 'torso' };
   wt.hands.forEach((p, h) => {
     const dot = $(`.sticks-dot.${HANDS[h]}`);
     const line = $(`.sticks-line.${HANDS[h]}`);
@@ -2505,7 +2475,7 @@ function drawIso(wt) {
     $('#iso-walls').replaceChildren(
       svgEl('path', { class: 'iso-wall', d: `M${-rx} 0 A${rx} ${ry} 0 0 0 ${rx} 0 L${rx} ${top} A${rx} ${ry} 0 0 1 ${-rx} ${top} Z` }),
       svgEl('ellipse', { class: 'iso-wall', cy: top, rx, ry }),
-      svgEl('text', { x: rx + 2, y: top + 3, 'font-size': 7, fill: 'currentColor' }, `${zTop.toFixed(1)} m`),
+      svgEl('text', { x: 91, y: top - 12, 'text-anchor': 'end', 'font-size': 7, fill: 'currentColor' }, `${zTop.toFixed(1)} m`),
     );
     $('#iso-body').setAttribute('y2', -1.1 * ISO_S * ISO_UP);
   }
@@ -2566,7 +2536,7 @@ $('#stick-zone').addEventListener('change', (ev) => {
 // A click leaves a point fixed in the world (the keys hold one around the robot).
 function mapPoint(ev, hand) {
   ev.preventDefault();
-  if (!twoSticks || !localControlEnabled) return;
+  if (!twoSticks || !localControlEnabled || teaching()) return;
   const svg = $('#sticks-map');
   const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
   send('set_hand_point', { hand, x: -p.y / 100, y: -p.x / 100 });
@@ -2667,6 +2637,8 @@ chkAutoCmd.addEventListener('change', () => {
 
 chkLocalControl.addEventListener('change', () => {
   localControlEnabled = chkLocalControl.checked;
+  syncControllerPick();
+  try { localStorage.setItem('giar.controller.v1', localControlEnabled ? 'page' : 'agent'); } catch { /* private mode */ }
   if (!localControlEnabled) {
     // Release any input this page currently has "grabbed" so nothing gets
     // stuck active — frame()/applyStatus() already stop reading these once
@@ -2679,6 +2651,31 @@ chkLocalControl.addEventListener('change', () => {
     document.querySelectorAll('.keycap.active').forEach((cap) => cap.classList.remove('active'));
   }
 });
+
+// ---- who controls the robot: the big selector at the top of Operation ----
+// Same switch as the "Keyboard/mouse control on this page" checkbox (in the Command panel): with an agent driving over MCP this page must stay silent.
+function syncControllerPick() {
+  document.querySelectorAll('#controller-pick .controller-opt').forEach((b) => {
+    b.setAttribute('aria-checked', String((b.dataset.ctrl === 'page') === chkLocalControl.checked));
+  });
+}
+document.querySelectorAll('#controller-pick .controller-opt').forEach((b) => {
+  b.addEventListener('click', () => {
+    const want = b.dataset.ctrl === 'page';
+    if (chkLocalControl.checked !== want) {
+      chkLocalControl.checked = want;
+      chkLocalControl.dispatchEvent(new Event('change'));
+    }
+    syncControllerPick();
+  });
+});
+try {
+  if (localStorage.getItem('giar.controller.v1') === 'agent' && chkLocalControl.checked) {
+    chkLocalControl.checked = false;
+    chkLocalControl.dispatchEvent(new Event('change'));
+  }
+} catch { /* private mode */ }
+syncControllerPick();
 
 // ---- directional HUD indicators: drag-to-set ----
 
@@ -2919,8 +2916,9 @@ function isTypingTarget(e) {
 
 document.addEventListener('keydown', (e) => {
   if (!keysArmed || isTypingTarget(e)) return;
-  if (SCROLL_KEYS.has(e.key)) e.preventDefault();
   const binding = keymap[e.key];
+  if (teaching() && (!binding || binding.action !== 'pause_toggle')) return; // only P (stop / play); the arrows scroll the page
+  if (SCROLL_KEYS.has(e.key)) e.preventDefault();
   if (!binding && !policyByKey[e.key]) return;
   e.preventDefault();
   if (isHeldBinding(binding)) {
@@ -3156,6 +3154,46 @@ const SCENARIO_DEFAULT_ORDERS = {
   warehouse_sorting: ['camera', 'depth-camera', 'command', 'policies', 'telemetry'],
 };
 
+// Panels by family (docs/neuro_lab_plan.md, "Panels by family"): what a family needs to be
+// DRIVEN goes on top, the rest below, and what it cannot use is hidden. A profile is only the
+// default: a drag of the user's own wins and is remembered per family.
+const FAMILY_PANEL_PROFILES = [
+  { match: /Antagonist/, drive: ['command', 'keys', 'pause-restart'],
+    below: ['policies', 'telemetry', 'stimuli', 'family', 'training', 'remote', 'camera', 'depth-camera'], hidden: ['motion'] },
+  { match: /Mimic/, drive: ['motion', 'pause-restart', 'keys'],
+    below: ['policies', 'family', 'telemetry', 'training', 'remote', 'camera', 'depth-camera'], hidden: ['command', 'stimuli'] },
+  { match: /Hands|Velocity|^g1/, drive: ['keys', 'command', 'pause-restart'],
+    below: ['policies', 'telemetry', 'stimuli', 'family', 'training', 'remote', 'camera', 'depth-camera'], hidden: ['motion'] },
+];
+let familyProfileApplied = null;
+
+function familyOrderKey(task) { return `giar.panelOrder.family.${task}.v1`; }
+
+function applyFamilyProfile(task) {
+  if (!task || familyProfileApplied === task) return;
+  familyProfileApplied = task;
+  const prof = FAMILY_PANEL_PROFILES.find((p) => p.match.test(task));
+  panel.querySelectorAll('.panel-section').forEach((sec) => {
+    sec.toggleAttribute('data-family-hidden', !!prof && prof.hidden.includes(sec.dataset.section));
+  });
+  let order = null;
+  try { order = JSON.parse(localStorage.getItem(familyOrderKey(task)) || 'null'); } catch { order = null; }
+  if (!order && prof && (currentScenario || 'default') === 'default') order = [...prof.drive, ...prof.below];
+  if (!order) return;
+  order.forEach((name) => {
+    const sec = panel.querySelector(`.panel-section[data-section="${name}"]`);
+    if (sec) panel.appendChild(sec);
+  });
+  placeCommand(order);
+  updateMoveButtonStates();
+}
+
+// An order saved while Command lived in the Training tab does not name it: right below Keyboard.
+function placeCommand(order) {
+  const keys = panel.querySelector('.panel-section[data-section="keys"]');
+  if (keys && commandSection && !order.includes('command')) keys.after(commandSection);
+}
+
 function panelOrderKey() {
   return currentScenario ? `giar.panelOrder.${currentScenario}.v1` : 'giar.panelOrder.v1';
 }
@@ -3167,6 +3205,7 @@ function initSectionDrag() {
 function savePanelOrder() {
   const order = [...panel.querySelectorAll('.panel-section')].map((s) => s.dataset.section);
   localStorage.setItem(panelOrderKey(), JSON.stringify(order));
+  if (latestStatus?.current_task) localStorage.setItem(familyOrderKey(latestStatus.current_task), JSON.stringify(order));
   updateMoveButtonStates();
 }
 
@@ -3188,6 +3227,7 @@ function restorePanelOrder() {
   const remote = panel.querySelector('.panel-section[data-section="remote"]');
   const keys = panel.querySelector('.panel-section[data-section="keys"]');
   if (remote && keys && !order.includes('remote')) panel.insertBefore(remote, keys);
+  placeCommand(order);
   updateMoveButtonStates();
 }
 
@@ -6048,9 +6088,9 @@ function renderLiveSection() {
   return section;
 }
 
-function renderPolicyInfo(info) {
+function renderPolicyInfo(info, opts = {}) {
   const frag = document.createDocumentFragment();
-  if (info.name && info.name === latestStatus?.active && latestStatus?.live_rewards) {
+  if (!opts.noLive && info.name && info.name === latestStatus?.active && latestStatus?.live_rewards) {
     frag.appendChild(renderLiveSection());
   }
 
@@ -6268,6 +6308,52 @@ function renderPolicyInfo(info) {
   return frag;
 }
 
+// ---- boot: one hello, then paint (docs/web_architecture_review.md 6.1) ----
+
+function bootStep(key, state, text) {
+  const li = document.querySelector(`#boot-overlay [data-step="${key}"]`);
+  if (!li) return;
+  li.dataset.state = state;
+  if (text) li.querySelector('.boot-text').textContent = text;
+}
+function bootDone() {
+  const ov = document.getElementById('boot-overlay');
+  if (ov) ov.hidden = true;
+}
+// The page's first state comes in ONE reply: status (with the scene playing) and the Training
+// combo's experiments. Panels paint from it, then the 3D view is mounted.
+function sayHello(slowView) {
+  bootStep('socket', 'ok');
+  bootStep('state', 'run');
+  const t0 = performance.now();
+  return call('hello').then((h) => {
+    bootStep('state', 'ok', `Robot state (${Math.round(performance.now() - t0)} ms)`);
+    lastStatusJSON = null;
+    applyStatus(h.status);
+    const another = serverId != null && h.server !== serverId;
+    serverGone = false; serverId = h.server;
+    if (another) {
+      // A new server process, whoever asked for it (this page, another, the MCP): maybe another
+      // family, with other ranges and controls; its 3D view restarted too, and its lab counts
+      // frames from zero. A family switch gets a moment before the 3D view is built again, see
+      // reloadSimViewer().
+      fetch('/config').then((r) => r.json()).then(applyRuntimeConfig)
+        .catch((e) => console.warn('config refresh failed:', e.message));
+      setTimeout(reloadSimViewer, slowView ? 1500 : 0);
+      if (window.labReset) window.labReset();
+    }
+    if (window.labHello) window.labHello(h);
+    bootStep('train', 'ok');
+    mountSimIframe();
+    bootDone();
+    return h;
+  }).catch((e) => {
+    bootStep('state', 'err', `Robot state failed: ${e.message}`);
+    const retry = document.getElementById('boot-retry');
+    if (retry) retry.hidden = false;
+  });
+}
+
 // ---- boot ----
 
 async function boot() {
@@ -6285,7 +6371,8 @@ async function boot() {
   // The Simulator is the permanent base layer (see the block comment near
   // mountSimIframe()) — mount it once, right here at boot, and never again.
   viserPort = config.viser_port;
-  mountSimIframe();
+  // The 3D view is mounted once the page has the server's state (helloDone), so the robot never
+  // shows before the panels can say what it is doing.
 
   applyRuntimeConfig(config);
 

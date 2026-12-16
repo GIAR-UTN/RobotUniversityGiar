@@ -63,7 +63,7 @@ from fastapi.responses import StreamingResponse
 # every other method in METHODS already is.
 METHODS = {
     "request_switch", "status", "pause", "resume", "estop",
-    "restart", "start_run", "end_run", "set_command", "set_walk_target", "set_sticks", "set_stick_zone", "set_hand_point", "set_point_height", "set_random_points", "set_order_fit",
+    "restart", "start_run", "end_run", "set_command", "set_walk_target", "set_sticks", "set_stick_zone", "set_hand_point", "set_point_height", "set_random_points", "set_order_fit", "set_tutor_view", "set_random_orders",
     "set_random_events", "set_episode_timeout",
     "set_operator_speed_limit", "get_odometry",
     "training_catalog", "start_training", "start_distillation", "system_info", "kaggle_quota",
@@ -73,6 +73,11 @@ METHODS = {
     "refresh_local_policies", "fuse_policies", "set_run_monitor",
     "list_families", "switch_family",
     "list_motions", "switch_motion",
+    "lab_poll", "lab_info", "lab_weights", "lab_experiment_definition", "lab_select_joint", "lab_experiment_start",
+    "lab_experiment_stop", "lab_experiment_status", "lab_experiments", "lab_run_result",
+    "hello", "start_scene", "scene_status", "stop_scene",
+    "start_experiment_training", "stop_experiment_training", "experiment_training_status", "training_rewards",
+    "policy_lineage", "publish_policy",
 }
 
 

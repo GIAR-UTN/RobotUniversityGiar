@@ -435,6 +435,14 @@
   #conn-dot.bad{background:var(--danger);}
 
   /* ---- draggable panel sections ---- */
+  #controller-pick{margin:.2rem 0 .8rem;}
+  .controller-title{font-size:.72rem; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); font-weight:600; margin-bottom:.35rem;}
+  .controller-opts{display:grid; grid-template-columns:1fr 1fr; gap:.5rem;}
+  .controller-opt{display:flex; flex-direction:column; align-items:flex-start; gap:.2rem; text-align:left; padding:.7rem .8rem; border:2px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); cursor:pointer; font:inherit;}
+  .controller-opt:hover{border-color:var(--muted);}
+  .controller-opt[aria-checked="true"]{border-color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, var(--bg));}
+  .controller-big{font-size:1.15rem; font-weight:700;}
+  .controller-sub{font-size:.78rem; color:var(--muted); line-height:1.3;}
   .panel-section{background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:.55rem .6rem; margin-bottom:.7rem;}
   .panel-section.dragging{opacity:.6; box-shadow:0 4px 14px var(--cap-shadow);}
   .section-head{display:flex; align-items:center; gap:.4rem; position:relative; margin-bottom:.5rem;}
@@ -477,6 +485,191 @@
     background:var(--bg); color:var(--muted); cursor:pointer; font:600 12px/1 inherit;
   }
   .policy-info-btn:hover{border-color:var(--accent2); color:var(--accent2);}
+
+
+  .panel-section[data-family-hidden]{display:none !important;}
+  /* ---- neuro lab (web/lab.js, docs/neuro_lab_plan.md) ---- */
+  /* Side panel (José, 2026-12-12): the robot (#views) always visible on the left, a panel of
+     about half the screen on the right with two tabs: Operation (#panel, the controls) and
+     Training (#lab). A splitter sets the width, applied on release. */
+  #side{flex:0 0 var(--side-w, 50%); min-width:360px; max-width:80vw; display:flex; flex-direction:column; min-height:0; border-left:1px solid var(--line); background:var(--bg-raised);}
+  #side-tabs{display:flex; flex:none; border-bottom:1px solid var(--line);}
+  #side-tabs button{flex:1; padding:.55rem; background:none; border:0; border-bottom:3px solid transparent; color:var(--muted); font:600 .92rem/1.2 inherit; cursor:pointer;}
+  #side-tabs .robot-power{flex:none; min-width:10.5rem; margin:.3rem .5rem; padding:.35rem .8rem; border:2px solid #ff5a5a; border-radius:8px; color:#ff5a5a; font-weight:800; letter-spacing:.03em;}
+  #side-tabs .robot-power:hover:not(:disabled){background:#ff5a5a; color:#0b1116;}
+  #side-tabs .robot-power.stopped{border-color:#3fb950; background:#3fb950; color:#0b1116;}
+  #side-tabs .robot-power:disabled{opacity:.4; cursor:default;}
+  #side-tabs button.on{color:var(--ink); border-bottom-color:var(--accent2);}
+  #side #panel{width:auto; min-width:0; flex:1 1 auto; border-left:0;}
+  #side #panel[hidden]{display:none;}
+  #lab[hidden]{display:none;}
+  #lab{flex:1 1 auto; min-height:0; overflow-y:auto; padding:.6rem .9rem 3rem; background:var(--bg);}
+  #side-split{flex:0 0 6px; cursor:col-resize; background:var(--line); touch-action:none;}
+  #side-split:hover, #side-split.drag{background:var(--accent2);}
+  #lab-split-ghost{position:fixed; top:0; bottom:0; width:2px; background:var(--accent2); z-index:50; pointer-events:none;}
+  .lab-top{position:relative; margin-bottom:.6rem;}
+  .lab-row{display:flex; align-items:center; gap:.5rem; margin-bottom:.35rem; min-width:0;}
+  .lab-field{font-weight:600; font-size:.9rem; display:flex; align-items:center; gap:.4rem;}
+  .lab-top select{background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:.25rem .4rem; font:inherit; font-size:.88rem; min-width:0;}
+  #lab-training{max-width:28rem;}
+  .lab-ellipsis{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;}
+  .lab-run-now{display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:.2rem .7rem; padding:.55rem .8rem; margin-bottom:.7rem; border:1px solid var(--line); border-radius:10px; background:var(--bg-raised);}
+  .lab-run-dot{width:12px; height:12px; border-radius:50%; border:2px solid var(--muted);}
+  .lab-run-stop{border-color:#ff5a5a; color:#ff5a5a; font-weight:700;}
+  .lab-run-now.on{border-color:#d29922; background:rgba(210,153,34,.12);}
+  .lab-run-now.on .lab-run-dot{border-color:#d29922; background:#d29922; animation:lab-beat 1.4s ease-in-out infinite;}
+  .lab-run-now.on #lab-run-title{font-size:1.1rem;}
+  .lab-run-text{min-width:0; min-height:1.5rem;}
+  .lab-run-bar{grid-column:1 / -1; height:5px; border-radius:3px; background:var(--line); overflow:hidden; visibility:hidden;}
+  .lab-run-now.on .lab-run-bar{visibility:visible;}
+  #lab-run-fill{height:100%; width:0; background:#d29922;}
+  @keyframes lab-beat{50%{opacity:.35;}}
+  .lab-brain-head{display:flex; gap:1rem; align-items:flex-start; justify-content:space-between; margin-bottom:.5rem;}
+  .lab-brain-id{min-width:0;}
+  .lab-brain-id h2{margin:.05rem 0 .15rem; font-size:1.9rem; line-height:1.15; overflow-wrap:anywhere;}
+  .lab-brain-facts{font-size:.9rem; min-height:1.3rem; font-variant-numeric:tabular-nums;}
+  .lab-brain-btns{display:flex; flex-wrap:wrap; gap:.4rem; justify-content:flex-end; align-items:center;}
+  .lab-cuts{min-height:1.7rem; margin-top:.3rem; font-size:.82rem;}
+  .lin-courses{display:flex; flex-wrap:wrap; gap:.2rem .9rem; margin-bottom:.3rem;}
+  .lin-course{font:inherit; font-size:.8rem; border:0; background:none; color:var(--ink); padding:.1rem 0; cursor:pointer;}
+  .lin-course::before{content:''; display:inline-block; width:.65rem; height:.65rem; border-radius:50%; background:var(--c); margin-right:.35rem;}
+  .lin-course:hover{text-decoration:underline;}
+  .lin-scroll{overflow-x:auto; border:1px solid var(--line); border-radius:8px; background:var(--bg); padding:.3rem 0;}
+  .lin-scroll svg{display:block;}
+  .lin-edge{fill:none; stroke-width:1.6; opacity:.35;}
+  .lin-edge.on{stroke-width:3; opacity:1;}
+  .lin-edge.on.second{stroke-width:2;}
+  .lin-edge.run{stroke-dasharray:3 3;}
+  .lin-node{opacity:.55;}
+  .lin-node.on{opacity:1;}
+  .lin-node.can{cursor:pointer; outline:none;}
+  .lin-node.can:hover, .lin-node.can:focus-visible{opacity:1;}
+  .lin-node.can:hover .lin-tag, .lin-node.can:focus-visible .lin-tag{font-weight:700; fill:var(--ink);}
+  .lin-tag{font-size:9.5px; text-anchor:middle; fill:var(--muted);}
+  .lin-node.on .lin-tag{fill:var(--ink);}
+  .lin-sel{fill:none; stroke:var(--ink); stroke-width:2;}
+  .lin-live{fill:none; stroke:#d29922; stroke-width:2; animation:lab-beat 1.4s ease-in-out infinite;}
+  .lin-key{font-size:.76rem; color:var(--muted); margin-top:.3rem; white-space:pre-wrap;}
+  .lin-branch{display:flex; flex-wrap:wrap; align-items:center; gap:.3rem;}
+  .lin-more{color:var(--muted); font-size:.8rem;}
+  .lin-chip{font:inherit; font-size:.8rem; border:1px solid var(--line); border-radius:999px; padding:.1rem .6rem; background:var(--bg); color:var(--ink); cursor:pointer;}
+  .lin-chip.on{border-color:var(--ink); font-weight:700;}
+  .lin-chip.live{border-color:#d29922;}
+  .lin-chip:disabled{color:var(--muted); cursor:default;}
+  @media (prefers-reduced-motion: reduce){.lab-run-dot, .lin-live{animation:none !important;}}
+  .lab-summary{font-size:.82rem; height:1.3rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  #lab-active-note{height:1.2rem; font-size:.8rem;}
+  .lab-pop{position:absolute; left:0; right:0; top:2.4rem; z-index:20; max-height:72vh; overflow:auto; background:var(--bg-raised); border:1px solid var(--accent2); border-radius:10px; padding:.8rem 1rem; box-shadow:0 12px 30px rgba(0,0,0,.45); font-size:.86rem;}
+  .lab-pop h4{margin:.6rem 0 .3rem;}
+  .lab-fixed{height:300px; overflow-y:auto;}
+  .lab-actbox{display:flex; gap:1rem; align-items:stretch; margin:.2rem 0 .55rem; padding:.6rem .75rem; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; background:var(--bg-raised, var(--bg));}
+  .lab-act-btns{display:flex; flex-direction:column; gap:.4rem; flex:none; justify-content:center;}
+  .lab-act-btns .lab-watch{min-width:11.5rem;}
+  .lab-act-spec{flex:1; min-width:0; display:flex; flex-direction:column; justify-content:center; gap:.2rem; font-size:.84rem;}
+  .lab-act-line{color:var(--muted, #8b949e);}
+  .lab-act-k{font-weight:700; color:var(--ink); text-transform:uppercase; font-size:.72rem; letter-spacing:.06em; margin-right:.3rem;}
+  .lab-act-dur{font-size:1.15rem; font-weight:800; color:#d29922; font-variant-numeric:tabular-nums;}
+  .lab-train{border-color:#d29922; background:transparent; color:#d29922;}
+  .lab-train.on{background:#d29922; color:#0b1116;}
+  .lab-tier{font:inherit; font-size:.75rem; border-radius:999px; padding:.05rem .5rem; cursor:pointer; border:1px solid #8b949e; background:transparent; color:inherit;}
+  .lab-tier.published{border-color:#3fb950; background:#3fb950; color:#0b1116; font-weight:700;}
+  .lab-tr-card{margin-bottom:.6rem;}
+  .lab-watch{font:inherit; font-size:1.05rem; font-weight:800; letter-spacing:.06em; padding:.45rem 1.3rem; border-radius:9px; border:2px solid var(--accent); background:var(--accent); color:var(--accent-ink); cursor:pointer;}
+  .lab-watch.on{background:transparent; color:var(--accent);}
+  .lab-watch:disabled{opacity:.45; cursor:not-allowed;}
+  .lab-seg{display:inline-flex; gap:2px; margin-left:.4rem;}
+  .lab-pulse-head{font-weight:600; margin:.2rem 0 .35rem; min-height:1.2em;}
+  .lab-grip{position:absolute; width:20px; height:20px; line-height:18px; text-align:center; font-size:15px; border-radius:50%; border:1px solid var(--line); background:var(--panel, var(--bg)); color:var(--muted); cursor:move; z-index:3; opacity:.75;}
+  .lab-grip:hover{opacity:1; color:var(--accent); border-color:var(--accent);}
+  #lab-ctl-live[hidden], #lab-ctl-asks[hidden], #lab-ctl-map[hidden]{display:none;}
+  #lab-ctl-map{grid-column:1 / -1;}
+  #lab-ctl-map #sticks-view{display:grid; grid-template-columns:1fr 1fr; gap:1.2rem; align-items:center;}
+  .lab-fixed h3{margin-bottom:.3rem;}
+  .lab-rules{margin:.4rem 0; padding-left:1.1rem; font-size:.84rem;}
+  .lab-rules li{margin:.15rem 0;}
+  .lab-tr-status{font-size:.84rem; color:var(--accent2);}
+  .lab-joint{display:flex; gap:1rem; align-items:center; height:132px; margin-top:.5rem; overflow:hidden;}
+  #lab-joint-can{width:90px; height:120px; flex:none; background:var(--bg); border:1px solid var(--line); border-radius:8px;}
+  .lab-rewtrain{display:block; width:100%; height:230px;}
+  #lab-rt-read{min-height:2.6em;}
+  .lab-fold{float:right; margin:0 2.4rem 0 .8rem;}
+  /* every panel folds with the same button, top right (fold.js) */
+  .foldable{position:relative;}
+  .fold-btn{width:26px; height:26px; flex:none; display:grid; place-items:center; padding:0; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); font:400 13px/1 sans-serif; cursor:pointer;}
+  .fold-btn:hover, .fold-btn:focus-visible{border-color:var(--accent2); color:var(--accent2);}
+  .section-head > .fold-btn{order:9;}
+  .fold-head:not(.section-head){padding-right:2.4rem;}
+  .fold-head:not(.section-head) > .fold-btn{position:absolute; top:.6rem; right:.7rem;}
+  #lab-sec-top .fold-btn, #status-block .fold-btn, #controller-pick .fold-btn{top:0; right:0;}
+  .folded > :not(.fold-head):not(.lab-pop){display:none !important;}
+  #status-block > .fold-head, #controller-pick > .fold-head{min-height:26px; display:flex; align-items:center; margin:0 0 .3rem;}
+  .folded > .fold-head{margin-bottom:0;}
+  .folded.lab-sec{padding-bottom:.8rem; height:auto;}
+  .folded .lab-brain-btns, .folded .lab-brain-facts{display:none;}
+  #lab-sec-net.small .lab-caption, #lab-sec-net.small h3 .lab-muted{display:none;}
+  .lab-h2{font-size:1.05rem; margin:1.6rem 0 .6rem;}
+  .lab-rew-table tr[data-t]{cursor:pointer;}
+  .lab-rew-table tr[data-t]:hover td{background:color-mix(in srgb, var(--ink) 6%, transparent);}
+  .lab-rew-table .pick{all:unset; cursor:pointer; display:inline-flex; align-items:center; gap:.45rem; user-select:none; white-space:nowrap;}
+  .lab-rew-table .pick:focus-visible{outline:2px solid var(--accent); outline-offset:2px;}
+  .lab-rew-table .pick .lab-swatch{width:14px; height:14px; border:2px solid var(--c); background:var(--c); box-sizing:border-box;}
+  .lab-rew-table tr.hid .pick .lab-swatch{background:transparent;}
+  .lab-rew-table tr.hid .pick{color:var(--muted);}
+  .lab-chart-tip{position:fixed; z-index:60; pointer-events:none; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:.35rem .5rem; font-size:.78rem; line-height:1.45; font-variant-numeric:tabular-nums; box-shadow:0 4px 14px #0006;}
+  .lab-chart-tip div{display:flex; align-items:center; gap:.4rem;}
+  .lab-chart-tip b{margin-left:auto; padding-left:1rem;}
+  .lab-ctl{display:grid; grid-template-columns:minmax(240px,1fr) minmax(240px,1fr); gap:1.2rem; align-items:start;}
+  @media (max-width:640px){.lab-ctl{grid-template-columns:1fr;}}
+  #lab-ctl-pad{width:100%; max-width:420px;}
+  .lab-ctl-now{font-size:1.15rem; font-weight:700; min-height:3rem;}
+  .lab-ctl-bar{height:6px; border-radius:3px; background:var(--bg); border:1px solid var(--line); overflow:hidden; margin:.4rem 0;}
+  .lab-ctl-bar i{display:block; height:100%; width:0; background:var(--accent);}
+  #lab-ctl-order{min-height:2.6em;}
+  .lab-rew-table .grp td{font-weight:700; border-top:none; padding-top:.8rem;}
+  .lab-rew-table tr.off td:not(:first-child){opacity:.45;}
+  .lab-rew-table tr.changed input[type=number]{border-color:var(--accent); font-weight:700;}
+  .lab-rew-table input[type=number]{width:6.4em; font:inherit; text-align:right; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:5px; padding:.1rem .3rem;}
+  .lab-rew-table .doc{max-width:0; width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted);}
+  .lab-rew-share{display:inline-block; width:70px; height:8px; background:var(--bg); border:1px solid var(--line); border-radius:3px; overflow:hidden; vertical-align:middle;}
+  .lab-rew-share i{display:block; height:100%; width:0;}
+  .lab-rew-table table{width:100%; border-collapse:collapse; font-size:.8rem;}
+  .lab-rew-table td, .lab-rew-table th{border-top:1px solid var(--line); padding:.25rem .4rem; vertical-align:top; text-align:left;}
+  .lab-rew-table td.num{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap;}
+  .lab-btn.on{border-color:var(--accent2); color:var(--accent2);}
+  .lab-exp-big{font-size:1.15rem; font-weight:700; font-variant-numeric:tabular-nums; min-height:1.6rem;}
+  .lab-kicker{font-size:.75rem; letter-spacing:.12em; text-transform:uppercase; color:var(--accent2); font-weight:700;}
+  .lab-sec{background:var(--bg-raised); border:1px solid var(--line); border-radius:10px; padding:.8rem 1rem 1rem; margin-bottom:1rem;}
+  .lab-sec h3{margin:0 0 .6rem; font-size:1rem;}
+  .lab-muted{color:var(--muted); font-weight:400; font-size:.85rem;}
+  .lab-warn{color:#d9a13b; font-size:.85rem;}
+  .lab-ok{color:var(--accent2);}
+  .lab-caption{margin-top:.4rem;}
+  .lab-btn{border:1px solid var(--line); background:var(--bg); color:var(--ink); border-radius:6px; padding:.3rem .7rem; cursor:pointer; font:inherit; font-size:.85rem;}
+  .lab-btn:hover:not(:disabled){border-color:var(--accent2); color:var(--accent2);}
+  .lab-btn:disabled{opacity:.4; cursor:not-allowed;}
+  .lab-btn-small{border:1px solid var(--line); background:var(--bg); color:var(--ink); border-radius:5px; padding:.12rem .45rem; cursor:pointer; font-size:.78rem; margin:.15rem .25rem .15rem 0;}
+  .lab-btn-small.on{border-color:var(--accent2); color:var(--accent2);}
+  .lab-toolbar{display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin-bottom:.4rem; min-height:30px;}
+  .lab-seg{color:var(--muted); font-size:.82rem;}
+  .lab-readout{font-variant-numeric:tabular-nums; font-size:.85rem; height:1.4rem; line-height:1.4rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .lab-strip{position:relative; user-select:none; cursor:crosshair;}
+  .lab-chart{display:block; width:100%;}
+  .lab-cursor{position:absolute; top:0; bottom:26px; width:0; border-left:2px solid var(--accent); pointer-events:auto; cursor:ew-resize;}
+  .lab-cursor-grip{position:absolute; top:-6px; left:-7px; width:12px; height:12px; border-radius:3px; background:var(--accent);}
+  .lab-cursor::after{content:''; position:absolute; top:0; bottom:0; left:-6px; width:12px;}
+  .lab-select{position:absolute; top:0; bottom:26px; background:rgba(79,209,193,.15); border:1px dashed var(--accent2); pointer-events:none;}
+  .lab-chip{display:inline-flex; align-items:center; gap:.3rem; font-size:.8rem; white-space:nowrap;}
+  .lab-swatch{display:inline-block; width:10px; height:10px; border-radius:2px;}
+  .lab-net-wrap{position:relative;}
+  #lab-wires{display:block; width:100%; height:250px;}
+  #lab-net-canvas{display:block; width:100%; height:520px; background:var(--bg); border:1px solid var(--line); border-radius:8px;}
+  .lab-tip{position:absolute; background:var(--bg-raised); border:1px solid var(--line); border-radius:6px; padding:.25rem .5rem; font-size:.8rem; pointer-events:none; white-space:pre; z-index:4; box-shadow:0 4px 12px rgba(0,0,0,.25);}
+  .lab-pup-grip{position:absolute; left:1px; right:1px; height:13px; margin-top:-5px; line-height:13px; text-align:center; font-size:10px; color:var(--muted); background:var(--bg-raised); border-top:1px solid var(--line); border-bottom:1px solid var(--line); cursor:ns-resize; touch-action:none; user-select:none;}
+  .lab-pup-grip:hover, .lab-pup-grip:focus-visible{color:var(--accent2); border-color:var(--accent2);}
+  .lab-families{display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; margin:.2rem 0 .55rem; font-size:.82rem;}
+  .lab-fam{font:inherit; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); padding:.2rem .6rem; cursor:pointer;}
+  .lab-fam.on{border-color:var(--ink); font-weight:700;}
+  .lab-fam-live{color:var(--accent2); font-weight:400;}
 
   /* ---- policy info dock ----
      Was a centered modal overlay; now a permanent column sitting BETWEEN
@@ -967,6 +1160,21 @@
   .job-row .job-error{margin-top:.3rem; color:var(--danger); font-size:.7rem;}
 
   footer{padding:.35rem 1rem; font-size:.72rem; color:var(--muted); border-top:1px solid var(--line);}
+  /* boot overlay: the page says what it is waiting for (docs/web_architecture_review.md 6.1) */
+  #side { position: relative; }
+  #boot-overlay { position: absolute; inset: 0; z-index: 50; background: var(--bg, #0d1117); display: flex; align-items: flex-start; justify-content: center; padding-top: 18vh; }
+  #boot-overlay[hidden] { display: none; }
+  .boot-card { min-width: 300px; }
+  .boot-title { font-size: 1.15rem; font-weight: 600; margin-bottom: .8rem; }
+  .boot-card ul { list-style: none; padding: 0; margin: 0 0 .8rem; }
+  .boot-card li { display: flex; gap: .6rem; align-items: center; padding: .3rem 0; opacity: .5; }
+  .boot-card li[data-state="run"], .boot-card li[data-state="ok"], .boot-card li[data-state="err"] { opacity: 1; }
+  .boot-mark { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #8b949e; flex: none; }
+  .boot-card li[data-state="run"] .boot-mark { border-color: #58a6ff; border-top-color: transparent; animation: bootspin .8s linear infinite; }
+  .boot-card li[data-state="ok"] .boot-mark { background: #3fb950; border-color: #3fb950; }
+  .boot-card li[data-state="err"] .boot-mark { background: #f85149; border-color: #f85149; }
+  .boot-note { font-size: .85rem; opacity: .7; }
+  @keyframes bootspin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -1059,7 +1267,7 @@
     <aside class="drawer" id="drawer-hardware">
       <div id="hardware-panel">Loading&hellip;</div>
     </aside>
-    <aside class="drawer" id="drawer-docs"><iframe src="/docs/index.html"></iframe></aside>
+    <aside class="drawer" id="drawer-docs"><iframe data-src="/docs/index.html"></iframe></aside>
     <aside class="drawer" id="drawer-real">
       <div class="placeholder" id="real-placeholder">Real-robot view unavailable — see reason below.</div>
     </aside>
@@ -1102,10 +1310,42 @@
        screen (basic UI hygiene — a control the user already has a mental
        map of shouldn't move under them). Only #views (the simulator,
        flex:1) absorbs the dock's width. -->
+  <div id="side-split" title="Drag: robot width"></div>
+  <div id="side">
+    <div id="boot-overlay" role="status" aria-live="polite">
+      <div class="boot-card">
+        <div class="boot-title">Loading the control web…</div>
+        <ul>
+          <li data-step="socket" data-state="run"><span class="boot-mark"></span><span class="boot-text">Connecting to the robot</span></li>
+          <li data-step="state" data-state="wait"><span class="boot-mark"></span><span class="boot-text">Robot state</span></li>
+          <li data-step="train" data-state="wait"><span class="boot-mark"></span><span class="boot-text">Trainings</span></li>
+        </ul>
+        <p class="boot-note">The robot stays idle until you press WATCH on a training.</p>
+        <button type="button" id="boot-retry" hidden onclick="sayHello()">Retry</button>
+      </div>
+    </div>
+    <div id="side-tabs" role="tablist">
+      <button type="button" role="tab" data-tab="op" class="on">Operation</button>
+      <button type="button" role="tab" data-tab="train">Training</button>
+      <button type="button" id="robot-power" class="robot-power" disabled>■ STOP ROBOT</button>
+    </div>
   <div id="panel" tabindex="0">
-    <div id="status-block">
-      <h2>Status</h2>
+    <div id="status-block" data-foldable>
+      <h2 data-fold-head>Status</h2>
       <div id="active-label"><span id="conn-dot"></span>—</div>
+    </div>
+    <div id="controller-pick" data-foldable role="radiogroup" aria-label="Who controls the robot">
+      <div class="controller-title" data-fold-head>Who controls the robot</div>
+      <div class="controller-opts">
+        <button type="button" class="controller-opt" data-ctrl="page" role="radio">
+          <span class="controller-big">&#127918; This page</span>
+          <span class="controller-sub">keyboard, mouse and gamepad drive the robot</span>
+        </button>
+        <button type="button" class="controller-opt" data-ctrl="agent" role="radio">
+          <span class="controller-big">&#129302; An agent (MCP)</span>
+          <span class="controller-sub">this page only watches: its keys do nothing, so the agent's commands are not overwritten</span>
+        </button>
+      </div>
     </div>
 
     <section class="panel-section" data-section="remote">
@@ -1191,6 +1431,109 @@
       </div>
     </section>
 
+    <section class="panel-section" data-section="command">
+      <div class="section-head">
+        <span class="drag-handle" aria-label="Reorder" title="Drag to reorder">&#10088;&#8942;&#8942;&#10089;</span>
+        <h2>Command</h2>
+        <button class="help-btn" aria-label="Help" aria-expanded="false">?</button>
+        <div class="help-popover" role="dialog" hidden>
+          <p>Drag any indicator, use W/A/S/D and all four arrow keys (&#8593;/&#8595; are aliases for W/S), or the mouse-look pad to set the velocity command. +X forward, +Y left, +Yaw turns left.</p>
+          <p>Building your own controller (gamepad, custom hardware)? This panel sends the exact same WebSocket calls a home-made joystick would — see <a href="/docs/index.html#control-protocol" target="_blank" rel="noopener">Talking to the robot: the control protocol</a> in the Docs tab.</p>
+        </div>
+      </div>
+      <div class="section-body">
+        <!-- Antagonist family: two sticks, one per hand, instead of the velocity HUDs. -->
+        <div id="two-sticks" hidden>
+          <div id="sticks-view">
+          <svg id="sticks-map" viewBox="-135 -102 270 204" role="img" aria-label="The two hand points in the figure around the robot, seen from above">
+            <g id="sticks-bands"></g>
+            <path d="M0 -9 L6 6 L0 2 L-6 6 Z" class="sticks-robot"/>
+            <line class="sticks-line left"/><line class="sticks-line right"/>
+            <circle class="sticks-dot left" r="5"/><circle class="sticks-dot right" r="5"/>
+          </svg>
+          <svg id="sticks-iso" viewBox="-92 -92 184 124" role="img" aria-label="The cylinder of points over the ellipse, seen from behind and above: each hand's point at its height">
+            <g id="iso-floor"></g><g id="iso-walls"></g>
+            <line id="iso-body" x1="0" y1="0" x2="0" y2="0" class="iso-body"/>
+            <g id="iso-points"></g>
+          </svg>
+          </div>
+          <p class="sticks-key"><label><input type="checkbox" id="random-points"> Random points in the cylinder</label>
+            up to <input type="number" id="random-zmax" value="1.0" min="0" max="1.2" step="0.1" style="width:4em"> m high
+            <label title="As the baby run trains: each point a few cm from its hand, mostly above, 3 s each"><input type="checkbox" id="random-near"> near the hands</label>
+            <span id="random-info" class="field-hint"></span></p>
+          <p class="sticks-key" title="Each order lasts its settling time, then the next comes, reached or not. Tune it watching the live ticks (Info dock).">Order length:
+            <input type="number" id="order-a" value="1.34" min="0" max="30" step="0.05" style="width:4.5em"> s +
+            <input type="number" id="order-b" value="2.29" min="0" max="30" step="0.1" style="width:4.5em"> s/m &times; distance +
+            <input type="number" id="order-hold" value="1.0" min="0" max="30" step="0.1" style="width:4em"> s hold</p>
+          <p class="sticks-key" id="stick-zone" role="radiogroup" aria-label="Where the sticks put the points">Sticks move in:
+            <label><input type="radio" name="stick-zone" value="far" checked> Blue (walk there)</label>
+            <label><input type="radio" name="stick-zone" value="reach"> Green (point with the hands)</label>
+            <label><input type="radio" name="stick-zone" value="all"> Both</label></p>
+          <p class="sticks-key"><span class="left">&#9679;</span> Left hand: W A S D <span id="sticks-left">released</span></p>
+          <p class="sticks-key"><span class="right">&#9679;</span> Right hand: arrow keys <span id="sticks-right">released</span></p>
+          <p class="sticks-key">Left to turn: <span id="sticks-turn">none</span></p>
+          <p class="sticks-key">Height of the points above the floor: <span id="sticks-z">10 cm</span> &middot; Q lower, E raise (gamepad: L1 / R1; walk_point is trained for 0-20 cm)</p>
+          <p class="sticks-key">A gamepad also works: left stick = left hand, right stick = right hand.</p>
+          <p class="sticks-key">Click on the map to leave a point there: left click = both hands, Shift + click = left hand, right click = right hand. <button type="button" id="sticks-clear">Clear points</button></p>
+          <p class="field-hint" id="figure-sizes"></p>
+        </div>
+        <div class="hud-row">
+          <div class="hud hud-vx" data-axis="vx">
+            <div class="hud-label">Linear X <span class="hud-val" id="val-vx">0.00</span></div>
+            <div class="hud-vert">
+              <span class="hud-end top">&#8593; FWD</span>
+              <div class="hud-track-v">
+                <div class="hud-fill-v"></div>
+                <div class="hud-center-v"></div>
+              </div>
+              <span class="hud-end bot">&#8595; BACK</span>
+            </div>
+          </div>
+          <div class="hud hud-yaw" data-axis="yaw">
+            <div class="hud-label">Yaw <span class="hud-val" id="val-yaw">0.00</span></div>
+            <svg class="hud-dial" viewBox="0 0 100 100" width="96" height="96">
+              <circle cx="50" cy="50" r="42" class="dial-ring"/>
+              <path class="dial-arc" d=""/>
+              <line class="dial-needle" x1="50" y1="50" x2="50" y2="12"/>
+            </svg>
+          </div>
+        </div>
+        <div class="hud hud-vy" data-axis="vy">
+          <div class="hud-label">Linear Y <span class="hud-val" id="val-vy">0.00</span></div>
+          <div class="hud-horiz">
+            <span class="hud-end">&#9664; LEFT</span>
+            <div class="hud-track-h">
+              <div class="hud-fill-h"></div>
+              <div class="hud-center-h"></div>
+            </div>
+            <span class="hud-end">RIGHT &#9654;</span>
+          </div>
+        </div>
+        <div class="field-row" id="height-command-row" hidden>
+          <label for="height-slider">Target height <span class="hud-val" id="val-height">0.72</span> m</label>
+          <input type="range" id="height-slider" min="0.40" max="0.72" step="0.01" value="0.72">
+          <p class="field-hint">Base-height command for height-capable policies (e.g. Rugiar-G1Edu-Velocity-Height). Shown only when the running task's command term has a height channel; sent with every <code>set_command</code> call and clamped server-side to the trained range.</p>
+        </div>
+        <div class="field-row" id="grip-command-row" hidden>
+          <label for="grip-left-slider">Grip left <span class="hud-val" id="val-grip-left">0.00</span> · right <span class="hud-val" id="val-grip-right">0.00</span></label>
+          <input type="range" id="grip-left-slider" min="0" max="1" step="0.05" value="0">
+          <input type="range" id="grip-right-slider" min="0" max="1" step="0.05" value="0">
+          <p class="field-hint">Hand closure for whole-body + hands policies (Rugiar-G1Edu-Hands): 0 = open, 1 = closed, one slider per hand. Shown only when the running task's command term has a grip channel.</p>
+        </div>
+        <div id="look-pad">click + drag to turn <span class="hint-inline">(yaw, same as &#8592;/&#8594;)</span></div>
+        <label class="toggle-row"><input type="checkbox" id="chk-local-control" checked> Keyboard/mouse control on this page</label>
+        <p class="field-hint">Turn off if another client (a gamepad, the MCP server, a home-made controller) is
+          driving this robot from elsewhere — this page's own keys/drag/mouse-look stop sending commands and stop
+          echoing the server's command back into a local decel-to-zero coast, so it won't fight the other client.</p>
+        <div class="field-row" id="speed-limit-row">
+          <label for="speed-limit-slider">Max speed <span class="hud-val" id="speed-limit-val">100%</span></label>
+          <input type="range" id="speed-limit-slider" min="10" max="300" step="5" value="100">
+          <p class="field-hint">Fraction of the trained command envelope every client can reach — enforced server-side, so this caps the HUDs/keyboard here AND any other connected client (a gamepad, a future robot) the same way. 100% is the full trained range (this repo's and Unitree's own default, e.g. &#177;1.0 m/s on G1). Lower it for a more conservative session.</p>
+          <p class="field-hint field-warning" id="speed-limit-warning" hidden>&#9888; Past 100% asks the policy for a velocity it was never trained on — deliberately out-of-distribution. Expect it to behave unpredictably or fall. Sim only: this is never available against real hardware.</p>
+        </div>
+      </div>
+    </section>
+
     <section class="panel-section" data-section="pause-restart">
       <div class="section-head">
         <span class="drag-handle" aria-label="Reorder" title="Drag to reorder">&#10088;&#8942;&#8942;&#10089;</span>
@@ -1267,107 +1610,6 @@
       </div>
       <div class="section-body">
         <img id="depth-camera-feed" alt="Robot depth camera feed" style="width:100%; border-radius:6px; display:block; background:var(--bg);">
-      </div>
-    </section>
-
-    <section class="panel-section" data-section="command">
-      <div class="section-head">
-        <span class="drag-handle" aria-label="Reorder" title="Drag to reorder">&#10088;&#8942;&#8942;&#10089;</span>
-        <h2>Command</h2>
-        <button class="help-btn" aria-label="Help" aria-expanded="false">?</button>
-        <div class="help-popover" role="dialog" hidden>
-          <p>Drag any indicator, use W/A/S/D and all four arrow keys (&#8593;/&#8595; are aliases for W/S), or the mouse-look pad to set the velocity command. +X forward, +Y left, +Yaw turns left.</p>
-          <p>Building your own controller (gamepad, custom hardware)? This panel sends the exact same WebSocket calls a home-made joystick would — see <a href="/docs/index.html#control-protocol" target="_blank" rel="noopener">Talking to the robot: the control protocol</a> in the Docs tab.</p>
-        </div>
-      </div>
-      <div class="section-body">
-        <!-- Antagonist family: two sticks, one per hand, instead of the velocity HUDs. -->
-        <div id="two-sticks" hidden>
-          <svg id="sticks-map" viewBox="-135 -102 270 204" role="img" aria-label="The two hand points in the figure around the robot, seen from above">
-            <g id="sticks-bands"></g>
-            <path d="M0 -9 L6 6 L0 2 L-6 6 Z" class="sticks-robot"/>
-            <line class="sticks-line left"/><line class="sticks-line right"/>
-            <circle class="sticks-dot left" r="5"/><circle class="sticks-dot right" r="5"/>
-          </svg>
-          <svg id="sticks-iso" viewBox="-92 -92 184 124" role="img" aria-label="The cylinder of points over the ellipse, seen from behind and above: each hand's point at its height">
-            <g id="iso-floor"></g><g id="iso-walls"></g>
-            <line id="iso-body" x1="0" y1="0" x2="0" y2="0" class="iso-body"/>
-            <g id="iso-points"></g>
-          </svg>
-          <p class="sticks-key"><label><input type="checkbox" id="random-points"> Random points in the cylinder</label>
-            up to <input type="number" id="random-zmax" value="1.0" min="0" max="1.2" step="0.1" style="width:4em"> m high
-            <label title="As the baby run trains: each point a few cm from its hand, mostly above, 3 s each"><input type="checkbox" id="random-near"> near the hands</label>
-            <span id="random-info" class="field-hint"></span></p>
-          <p class="sticks-key" title="Each order lasts its settling time, then the next comes, reached or not. Tune it watching the live ticks (Info dock).">Order length:
-            <input type="number" id="order-a" value="1.34" min="0" max="30" step="0.05" style="width:4.5em"> s +
-            <input type="number" id="order-b" value="2.29" min="0" max="30" step="0.1" style="width:4.5em"> s/m &times; distance +
-            <input type="number" id="order-hold" value="1.0" min="0" max="30" step="0.1" style="width:4em"> s hold</p>
-          <p class="sticks-key" id="stick-zone" role="radiogroup" aria-label="Where the sticks put the points">Sticks move in:
-            <label><input type="radio" name="stick-zone" value="far" checked> Blue (walk there)</label>
-            <label><input type="radio" name="stick-zone" value="reach"> Green (point with the hands)</label>
-            <label><input type="radio" name="stick-zone" value="all"> Both</label></p>
-          <p class="sticks-key"><span class="left">&#9679;</span> Left hand: W A S D <span id="sticks-left">released</span></p>
-          <p class="sticks-key"><span class="right">&#9679;</span> Right hand: arrow keys <span id="sticks-right">released</span></p>
-          <p class="sticks-key">Left to turn: <span id="sticks-turn">none</span></p>
-          <p class="sticks-key">Height of the points above the floor: <span id="sticks-z">10 cm</span> &middot; Q lower, E raise (gamepad: L1 / R1; walk_point is trained for 0-20 cm)</p>
-          <p class="sticks-key">A gamepad also works: left stick = left hand, right stick = right hand.</p>
-          <p class="sticks-key">Click on the map to leave a point there: left click = both hands, Shift + click = left hand, right click = right hand. <button type="button" id="sticks-clear">Clear points</button></p>
-          <p class="field-hint" id="figure-sizes"></p>
-        </div>
-        <div class="hud-row">
-          <div class="hud hud-vx" data-axis="vx">
-            <div class="hud-label">Linear X <span class="hud-val" id="val-vx">0.00</span></div>
-            <div class="hud-vert">
-              <span class="hud-end top">&#8593; FWD</span>
-              <div class="hud-track-v">
-                <div class="hud-fill-v"></div>
-                <div class="hud-center-v"></div>
-              </div>
-              <span class="hud-end bot">&#8595; BACK</span>
-            </div>
-          </div>
-          <div class="hud hud-yaw" data-axis="yaw">
-            <div class="hud-label">Yaw <span class="hud-val" id="val-yaw">0.00</span></div>
-            <svg class="hud-dial" viewBox="0 0 100 100" width="96" height="96">
-              <circle cx="50" cy="50" r="42" class="dial-ring"/>
-              <path class="dial-arc" d=""/>
-              <line class="dial-needle" x1="50" y1="50" x2="50" y2="12"/>
-            </svg>
-          </div>
-        </div>
-        <div class="hud hud-vy" data-axis="vy">
-          <div class="hud-label">Linear Y <span class="hud-val" id="val-vy">0.00</span></div>
-          <div class="hud-horiz">
-            <span class="hud-end">&#9664; LEFT</span>
-            <div class="hud-track-h">
-              <div class="hud-fill-h"></div>
-              <div class="hud-center-h"></div>
-            </div>
-            <span class="hud-end">RIGHT &#9654;</span>
-          </div>
-        </div>
-        <div class="field-row" id="height-command-row" hidden>
-          <label for="height-slider">Target height <span class="hud-val" id="val-height">0.72</span> m</label>
-          <input type="range" id="height-slider" min="0.40" max="0.72" step="0.01" value="0.72">
-          <p class="field-hint">Base-height command for height-capable policies (e.g. Rugiar-G1Edu-Velocity-Height). Shown only when the running task's command term has a height channel; sent with every <code>set_command</code> call and clamped server-side to the trained range.</p>
-        </div>
-        <div class="field-row" id="grip-command-row" hidden>
-          <label for="grip-left-slider">Grip left <span class="hud-val" id="val-grip-left">0.00</span> · right <span class="hud-val" id="val-grip-right">0.00</span></label>
-          <input type="range" id="grip-left-slider" min="0" max="1" step="0.05" value="0">
-          <input type="range" id="grip-right-slider" min="0" max="1" step="0.05" value="0">
-          <p class="field-hint">Hand closure for whole-body + hands policies (Rugiar-G1Edu-Hands): 0 = open, 1 = closed, one slider per hand. Shown only when the running task's command term has a grip channel.</p>
-        </div>
-        <div id="look-pad">click + drag to turn <span class="hint-inline">(yaw, same as &#8592;/&#8594;)</span></div>
-        <label class="toggle-row"><input type="checkbox" id="chk-local-control" checked> Keyboard/mouse control on this page</label>
-        <p class="field-hint">Turn off if another client (a gamepad, the MCP server, a home-made controller) is
-          driving this robot from elsewhere — this page's own keys/drag/mouse-look stop sending commands and stop
-          echoing the server's command back into a local decel-to-zero coast, so it won't fight the other client.</p>
-        <div class="field-row" id="speed-limit-row">
-          <label for="speed-limit-slider">Max speed <span class="hud-val" id="speed-limit-val">100%</span></label>
-          <input type="range" id="speed-limit-slider" min="10" max="300" step="5" value="100">
-          <p class="field-hint">Fraction of the trained command envelope every client can reach — enforced server-side, so this caps the HUDs/keyboard here AND any other connected client (a gamepad, a future robot) the same way. 100% is the full trained range (this repo's and Unitree's own default, e.g. &#177;1.0 m/s on G1). Lower it for a more conservative session.</p>
-          <p class="field-hint field-warning" id="speed-limit-warning" hidden>&#9888; Past 100% asks the policy for a velocity it was never trained on — deliberately out-of-distribution. Expect it to behave unpredictably or fall. Sim only: this is never available against real hardware.</p>
-        </div>
       </div>
     </section>
 
@@ -1744,10 +1986,202 @@
       </div>
     </section>
   </div>
+<!-- Training tab (docs/training_tab.md, web/lab.js): the robot always on the left, this panel on the
+     right. The same page for every lesson: what is general first, the lesson's own last. Charts
+     keep their place and height when the policy changes, so two policies can be compared. -->
+<section id="lab" hidden>
+  <!-- 1. Is something training right now? Always the first line of the tab. -->
+  <div id="lab-run-now" class="lab-run-now" role="status">
+    <span class="lab-run-dot"></span>
+    <div class="lab-run-text"><b id="lab-run-title">—</b> <span id="lab-run-detail" class="lab-muted"></span></div>
+    <span><button type="button" id="lab-run-see" class="lab-btn" hidden>See it</button>
+      <button type="button" id="lab-run-stop" class="lab-btn lab-run-stop" hidden>■ STOP TRAINING</button></span>
+    <div class="lab-run-bar"><div id="lab-run-fill"></div></div>
+  </div>
+
+  <!-- 2. The training: what will be done to a policy. -->
+  <div class="lab-top" id="lab-sec-top" data-foldable data-fold-name="Training">
+    <div class="lab-row" data-fold-head>
+      <label class="lab-field">Training <select id="lab-training"></select></label>
+      <button type="button" id="lab-explain" class="lab-btn" title="What this training is, its rules and how it went">ⓘ Explanation</button>
+    </div>
+    <div id="lab-explain-pop" class="lab-pop" hidden></div>
+    <div class="lab-actbox">
+      <div class="lab-act-btns">
+        <button type="button" id="lab-watch" class="lab-watch" title="Play this training's scene or this experiment's protocol on the robot">▶ WATCH</button>
+        <button type="button" id="lab-train" class="lab-watch lab-train" hidden>⚙ TRAIN</button>
+      </div>
+      <div class="lab-act-spec">
+        <div id="lab-act-watch" class="lab-act-line"></div>
+        <div id="lab-act-train" class="lab-act-line" hidden><span class="lab-act-k">Train</span> <span id="lab-act-each"></span></div>
+        <div id="lab-act-dur" class="lab-act-dur" hidden></div>
+      </div>
+    </div>
+    <div id="lab-active-note" class="lab-warn lab-ellipsis"></div>
+  </div>
+
+  <!-- 3. The policy it is done to: one neural network, its place in the family tree, its brain. -->
+  <section class="lab-sec" id="lab-sec-brain" data-fold-name="Selected policy">
+    <div class="lab-brain-head" data-fold-head>
+      <div class="lab-brain-id">
+        <div class="lab-kicker">Selected policy</div>
+        <h2 id="lab-brain-name">—</h2>
+        <div id="lab-brain-facts" class="lab-brain-facts"></div>
+      </div>
+      <div class="lab-brain-btns">
+        <button type="button" id="lab-tier" class="lab-tier" hidden></button>
+        <button type="button" id="lab-toggle-info" class="lab-btn" title="Show or hide the policy info: config, rename, curves">ℹ Policy info</button>
+        <button type="button" id="lab-tree-fold" class="lab-btn" aria-expanded="true" aria-controls="lab-tree">▾ Family tree</button>
+      </div>
+    </div>
+    <div id="lab-families" class="lab-families"></div>
+    <div id="lab-tree" class="lab-tree"></div>
+    <div id="lab-cuts" class="lab-cuts"></div>
+  </section>
+
+  <section class="lab-sec" id="lab-sec-net">
+    <h3>Its brain, live <span class="lab-muted">— each joint's wire goes left to its sensors and right to its muscles; click a part of the robot, or one line</span></h3>
+    <div id="lab-summary" class="lab-summary"><span id="lab-net-sum"></span> · <span id="lab-check">—</span></div>
+    <div class="lab-toolbar">
+      <label class="lab-chip">order
+        <select id="lab-order">
+          <option value="body">by the body (puppet)</option>
+          <option value="native">as in the checkpoint</option>
+          <option value="activity">by activity (last window)</option>
+        </select></label>
+      <button type="button" id="lab-resort" class="lab-btn-small" title="Sort again by the activity of the current window">re-sort</button>
+      <label class="lab-chip">messages per layer <input type="range" id="lab-topk" min="5" max="200" value="40"> <span id="lab-topk-v">40</span></label>
+      <span class="lab-seg" title="Line intensity: each line shines with what it carries now. Particles: dots that travel along the lines.">show
+        <button type="button" class="lab-btn-small" data-netmode="intensity">line intensity</button>
+        <button type="button" class="lab-btn-small" data-netmode="particles">particles</button>
+      </span>
+      <button type="button" id="lab-net-fold" class="lab-btn-small" aria-controls="lab-net-canvas"></button>
+      <span id="lab-net-instant" class="lab-muted"></span>
+    </div>
+    <div class="lab-net-wrap">
+      <canvas id="lab-net-canvas"></canvas>
+      <div id="lab-pup-grip" class="lab-pup-grip" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Size of the puppet" hidden></div>
+      <div id="lab-net-tip" class="lab-tip" hidden></div>
+    </div>
+    <div class="lab-muted lab-caption">Colour: teal negative · black zero · orange positive. Lines: orange excites, teal inhibits; thickness = |weight × activation| relative to the strongest of that layer pair. In line intensity, full light = the largest of the last seconds. Hover a neuron for its name.</div>
+  </section>
+
+  <section class="lab-sec" id="lab-sec-wires">
+    <h3>Picked lines over time <span id="lab-wires-sub" class="lab-muted"></span> <button type="button" id="lab-wires-clear" class="lab-btn-small" hidden>Clear</button></h3>
+    <div id="lab-wires-wrap" class="lab-strip">
+      <canvas id="lab-wires"></canvas>
+      <div class="lab-cursor" hidden><div class="lab-cursor-grip"></div></div>
+      <div class="lab-select" hidden></div>
+    </div>
+  </section>
+
+  <!-- Live with live (José, 2026-12-15): the charts of now sit right under the network of now. -->
+  <section class="lab-sec" id="lab-sec-strip">
+    <button type="button" id="lab-layers" class="lab-btn lab-fold" aria-controls="lab-strip-charts" title="One line per neuron, every layer, on the same time axis as the rewards"></button>
+    <h3>Rewards now <span class="lab-muted">— the robot above, live; which ones are drawn is chosen in the list below</span></h3>
+    <div class="lab-toolbar">
+      <button type="button" id="lab-live" class="lab-btn">❚❚ Pause charts</button>
+      <span class="lab-seg" title="Per instance: time starts at 0 with each order, trial or episode (what one training env lives through) and the charts clear when the next one begins. Rolling: the last seconds.">
+        <button type="button" class="lab-btn-small on" data-xmode="pulse">per instance</button>
+        <button type="button" class="lab-btn-small" data-xmode="roll">rolling</button>
+      </span>
+      <button type="button" id="lab-reset" class="lab-btn" title="Back to the live window">Reset</button>
+      <span class="lab-seg">window
+        <button type="button" class="lab-btn-small" data-span="10">10 s</button>
+        <button type="button" class="lab-btn-small on" data-span="20">20 s</button>
+        <button type="button" class="lab-btn-small" data-span="60">60 s</button>
+      </span>
+      <button type="button" id="lab-clear-cursor" class="lab-btn-small">Clear cursor</button>
+      <span id="lab-window" class="lab-muted"></span>
+    </div>
+    <div id="lab-cursor-read" class="lab-readout"></div>
+    <div id="lab-pulse-head" class="lab-pulse-head"></div>
+    <div id="lab-strip-charts" class="lab-strip"></div>
+  </section>
+
+  <section class="lab-sec" id="lab-sec-rewtrain">
+    <h3>Rewards along its training <span class="lab-muted" id="lab-rt-sub"></span></h3>
+    <canvas id="lab-rewtrain" class="lab-rewtrain"></canvas>
+    <div id="lab-rt-read" class="lab-muted lab-caption"></div>
+  </section>
+
+  <!-- What the next training pays and charges for: chosen and weighted here, sent with TRAIN. -->
+  <section class="lab-sec" id="lab-sec-rew">
+    <h3>Rewards for the training <span class="lab-muted">— the list: what the two charts draw, and what TRAIN starts with</span></h3>
+    <div class="lab-toolbar">
+      <span class="lab-seg">in the charts
+        <button type="button" id="lab-rew-all" class="lab-btn-small">all</button>
+        <button type="button" id="lab-rew-none" class="lab-btn-small">none</button>
+      </span>
+      <span class="lab-muted">click a reward: show or hide it · double click: only that one</span>
+    </div>
+    <div class="lab-toolbar">
+      <span id="lab-rew-note" class="lab-muted"></span>
+      <button type="button" id="lab-rew-reset" class="lab-btn-small" hidden>Back to the stage's weights</button>
+    </div>
+    <div id="lab-rew-table" class="lab-rew-table"></div>
+  </section>
+
+  <section class="lab-sec" id="lab-sec-joint" hidden>
+    <h3>The joint</h3>
+    <div class="lab-joint">
+      <canvas id="lab-joint-can" width="90" height="120"></canvas>
+      <div>
+        <div id="lab-joint-name" class="lab-exp-big">No joint selected</div>
+        <div id="lab-joint-vals" class="lab-muted">Click an output neuron in the network. With two muscles per joint (antagonist family) both neurons of the pair light up: green is the agonist's share (pulls toward the upper limit), red the antagonist's (toward the lower). The same can is drawn on the robot.</div>
+        <button type="button" id="lab-joint-clear" class="lab-btn-small">Clear joint</button>
+      </div>
+    </div>
+  </section>
+
+
+
+
+  <!-- Orchestration: the order of things in this training, its scene and its command map. -->
+  <h2 class="lab-h2" id="lab-orch">Orchestration <span class="lab-muted">— what is asked of the robot in this training, where and for how long</span></h2>
+  <section class="lab-sec lab-fixed" id="lab-sec-exp">
+    <h3>The lesson</h3>
+    <div id="lab-exp-training">
+      <div id="lab-tr-card" class="lab-tr-card" hidden></div>
+      <h3 id="lab-tr-title">—</h3>
+      <div id="lab-tr-summary" class="lab-muted"></div>
+      <ul id="lab-tr-rules" class="lab-rules"></ul>
+      <div id="lab-tr-status" class="lab-tr-status"></div>
+    </div>
+  </section>
+
+  <!-- A lesson driven by controls: the sticks as they are held, moved by the training's own
+       random orders (WATCH) or by a person, and what the trainer draws, in words. -->
+  <!-- Looking only: what it is asked is the lesson's (its watch steps), so there is nothing to set
+       here. Driving it by hand is Operation's Command panel. -->
+  <section class="lab-sec" id="lab-sec-ctl" hidden>
+    <h3>What it is asked <span class="lab-muted" id="lab-ctl-sub"></span></h3>
+    <div class="lab-ctl">
+      <div id="lab-ctl-live">
+        <svg id="lab-ctl-pad" viewBox="0 0 340 170" role="img" aria-label="The two sticks as they are held now"></svg>
+        <div id="lab-ctl-now" class="lab-ctl-now"></div>
+        <div class="lab-ctl-bar" title="This order's time"><i id="lab-ctl-fill"></i></div>
+        <div id="lab-ctl-order" class="lab-muted"></div>
+      </div>
+      <div id="lab-ctl-asks">
+        <h4>What this training asks</h4>
+        <ul id="lab-ctl-rules" class="lab-rules"></ul>
+      </div>
+      <div id="lab-ctl-map"></div>
+    </div>
+  </section>
+
+</section>
+  </div>
+
 </main>
 
 <footer id="footer">connecting&hellip;</footer>
 
+<script src="/fold.js"></script>
 <script src="/app.js"></script>
+<script src="/lineage.js"></script>
+<script src="/puppet.js"></script>
+<script src="/lab.js"></script>
 </body>
 </html>
