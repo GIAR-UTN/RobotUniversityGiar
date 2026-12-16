@@ -212,7 +212,7 @@ def driver():
 
 def _cli(**overrides):
     ns = argparse.Namespace(
-        task="Rugiar-G1-Mimic", viser_port=9006, ramp_ticks=15,
+        task="Rugiar-G1-Mimic", viser_port=9021, ramp_ticks=15,
         control_port=9017, token=None, motion_file=None,
     )
     for k, v in overrides.items():

@@ -9,10 +9,10 @@
 #      file (e.g. ./policies/motion.pt).
 #   2. Launch:
 #        docker compose up --build
-#   3. Open the viser viewer at http://localhost:9006
+#   3. Open the viser viewer at http://localhost:9021
 #      and the unified control web at http://localhost:9017
 #
-# These ports (9006 viser, 9017 control) are registered in the Local Agent
+# These ports (9021 viser, 9017 control) are registered in the Local Agent
 # Society port registry (`las ports ls`) as "GIAR docker-compose viser" /
 # "GIAR docker-compose control". If you ever need to change them, update the
 # CONTROL_PORT/VISER_PORT defaults below AND `las ports release`/`las ports
@@ -53,7 +53,10 @@ services:
     # TrainingManager.discover_local_policies() (POLICIES_DIR = REPO_ROOT / "policies").
     # Read-only is safe: the driver never writes here.
     volumes:
-      - ./policies:/workspace/RobotUniversityGiar/policies:ro
+      - ./policies:/workspace/RobotUniversityGiar/policies
+      # Competition runs (runs/<scenario>/<team_id>/<run_id>/) must outlive the
+      # container -- it is the folder teams hand in at the end of the sprint.
+      - ./runs:/workspace/RobotUniversityGiar/runs
 
     working_dir: /workspace/RobotUniversityGiar
 
@@ -72,7 +75,7 @@ services:
       # Network ports exposed to the host.  Change in .env if defaults collide
       # with another service.
       CONTROL_PORT: ${CONTROL_PORT:-9017}
-      VISER_PORT: ${VISER_PORT:-9006}
+      VISER_PORT: ${VISER_PORT:-9021}
       # Set to 1 for a headless smoke test (no web viewer).
       HEADLESS: ${HEADLESS:-0}
       # Set to 0 stop robot camera feed.
@@ -81,9 +84,15 @@ services:
       DEPTH_CAMERA: ${DEPTH_CAMERA:-1}
       # Playback speed multiplier (1.0 = real-time 50 Hz).
       SPEED: ${SPEED:-0.35}
-      # Scenario to spawn next to the robot: "ball" or "race" (see
-      # legged_gym/utils/scenarios.py). Unset = no scenario.
+      # Scenario to spawn next to the robot, e.g. "race", "agility_course" or
+      # "obstacle_course" (see legged_gym/utils/scenarios.py). Unset = no scenario.
       SCENARIO: ${SCENARIO:-}
+      # Team name stamped on every recorded competition run (run_recorder.py).
+      RUGIAR_TEAM_ID: ${RUGIAR_TEAM_ID:-unknown}
+      # Hugging Face repo every trained/fused policy is backed up to (see
+      # legged_gym/control/hub.py). Unset = no upload. HF_TOKEN = write token.
+      RUGIAR_HF_REPO: ${RUGIAR_HF_REPO:-}
+      HF_TOKEN: ${HF_TOKEN:-}
       # GPU selection — restricts which host GPU(s) the container sees.
       # Only effective when the GPU overlay is applied (docker-compose.gpu.yml).
       NVIDIA_VISIBLE_DEVICES: ${CUDA_VISIBLE_DEVICES:-0}
@@ -92,7 +101,7 @@ services:
       NUM_ENVS: ${NUM_ENVS:-2048}
 
     ports:
-      - "${VISER_PORT:-9006}:${VISER_PORT:-9006}"   # viser 3-D viewer
+      - "${VISER_PORT:-9021}:${VISER_PORT:-9021}"   # viser 3-D viewer
       - "${CONTROL_PORT:-9017}:${CONTROL_PORT:-9017}"   # unified control web
 
     stdin_open: true

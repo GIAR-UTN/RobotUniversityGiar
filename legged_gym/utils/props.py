@@ -604,3 +604,82 @@ def default_agility_course_props(lane_width=AGILITY_LANE_WIDTH):
     props += _sign_props("agility_finish_sign", x=finish_x, lane_width=lane_width,
                           word="FINISH", word_color=[1.0, 0.55, 0.0, 1.0])
     return props, total_length
+
+
+# ---------------------------------------------------------------------------
+# 'agility_mini' / 'agility_mini_stairs' -- the agility course cut down to the
+# minimum (José, 2026-12-05): "achicar todo a la mínima expresión para que
+# vaya por un pasillo y después tenga que agacharse", with a variant that
+# also climbs a short flight of steps. A quick benchmark of general motor
+# agility (walk straight in a tight corridor, duck, climb), run in ~15-30 s
+# per attempt instead of the full course's ~40 s, so many policies can be
+# compared with the quality metrics in little time.
+# ---------------------------------------------------------------------------
+
+AGILITY_MINI_LANE_WIDTH = 1.2        # corridor, wall to wall
+AGILITY_MINI_CORRIDOR_LENGTH = 2.0
+AGILITY_MINI_WALL_HEIGHT = 1.0       # real corridor walls, not low rails
+AGILITY_MINI_GAP = 1.0               # clear floor between segments
+AGILITY_MINI_STEPS = 3               # up, then the same number down
+AGILITY_MINI_STEP_DEPTH = 0.3
+AGILITY_MINI_STEP_HEIGHT = 0.10      # gentler than obstacle_course's 0.15 m
+AGILITY_MINI_STAIR_TOP = 0.6         # flat landing between up and down
+
+
+def default_agility_mini_props(stairs=False, lane_width=AGILITY_MINI_LANE_WIDTH):
+    """Corridor -> duck bar (same clearance as agility_course) -> [steps up,
+    landing, steps down] -> finish, down -x. Returns (props, total_length,
+    marks), marks = {"bar_x": ..., "stairs": (x_start, x_end) or None} for
+    the evaluation pilot."""
+    from legged_gym.utils.competition_props import _staircase_props
+
+    name = "agility_mini_stairs" if stairs else "agility_mini"
+    props = [_crossing_line_prop(f"{name}_start_line", x=0.0)]
+    corridor_x0 = -0.3
+    corridor_x1 = corridor_x0 - AGILITY_MINI_CORRIDOR_LENGTH
+    bar_x = corridor_x1 - AGILITY_MINI_GAP
+    cursor = bar_x - AGILITY_MINI_GAP
+    marks = {"bar_x": bar_x, "stairs": None}
+    if stairs:
+        run = 2 * AGILITY_MINI_STEPS * AGILITY_MINI_STEP_DEPTH + AGILITY_MINI_STAIR_TOP
+        stair_props, end = _staircase_props(f"{name}_stairs", cursor, 0.0, lane_width,
+                                            num_steps=AGILITY_MINI_STEPS, step_depth=AGILITY_MINI_STEP_DEPTH,
+                                            step_height=AGILITY_MINI_STEP_HEIGHT,
+                                            color=[0.75, 0.65, 0.35, 1.0], total_length=run)
+        props += stair_props
+        marks["stairs"] = (cursor, end)
+        cursor = end - AGILITY_MINI_GAP
+    finish_x = cursor
+    total_length = -finish_x
+
+    for side, y in (("left", -lane_width / 2), ("right", lane_width / 2)):
+        props.append({
+            "name": f"{name}_corridor_{side}",
+            "shape": "box",
+            "size": [AGILITY_MINI_CORRIDOR_LENGTH, AGILITY_SIDE_WALL_THICKNESS, AGILITY_MINI_WALL_HEIGHT],
+            "pos": [(corridor_x0 + corridor_x1) / 2, y, AGILITY_MINI_WALL_HEIGHT / 2],
+            "fixed": True,
+            "color": [0.55, 0.55, 0.6, 1.0],
+        })
+        props.append({
+            "name": f"{name}_rail_{side}",
+            "shape": "box",
+            "size": [total_length + corridor_x1, AGILITY_SIDE_WALL_THICKNESS, AGILITY_SIDE_WALL_HEIGHT],
+            "pos": [(corridor_x1 + finish_x) / 2, y, AGILITY_SIDE_WALL_HEIGHT / 2],
+            "fixed": True,
+            "color": [0.55, 0.55, 0.6, 1.0],
+        })
+    props.append({
+        "name": f"{name}_duck_bar",
+        "shape": "box",
+        "size": [AGILITY_DUCK_BAR_THICKNESS, lane_width, AGILITY_DUCK_BAR_THICKNESS],
+        "pos": [bar_x, 0.0, AGILITY_DUCK_BAR_CLEARANCE + AGILITY_DUCK_BAR_THICKNESS / 2],
+        "fixed": True,
+        "color": [0.95, 0.75, 0.1, 1.0],
+    })
+    props.append(_crossing_line_prop(f"{name}_finish_line", x=finish_x))
+    props += _sign_props(f"{name}_start_sign", x=0.0, lane_width=lane_width,
+                          word="START", word_color=[0.08, 0.08, 0.08, 1.0])
+    props += _sign_props(f"{name}_finish_sign", x=finish_x, lane_width=lane_width,
+                          word="FINISH", word_color=[1.0, 0.55, 0.0, 1.0])
+    return props, total_length, marks

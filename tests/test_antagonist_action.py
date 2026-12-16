@@ -51,27 +51,6 @@ def test_encode_home_round_trip():
     assert torch.allclose(decode(raw, mid, half), home, atol=1e-5)
 
 
-def _walk_cmd(rel, magnitude):
-    """A HandTargetCommand with only what walk_velocity() reads."""
-    from mjlab_tasks.antagonist.target_command import HandTargetCommand, HandTargetCommandCfg
-
-    cmd = HandTargetCommand.__new__(HandTargetCommand)
-    cmd.cfg = HandTargetCommandCfg(resampling_time_range=(4.0, 8.0), walk_axis=True)
-    cmd.magnitude = torch.tensor(magnitude).unsqueeze(-1).expand(-1, 2)
-    cmd.walk_vector = lambda: torch.tensor(rel)
-    return cmd
-
-
-def test_walk_cursor_direction_and_speed():
-    # far point ahead / behind / left, full magnitude -> each direction's top speed
-    v = _walk_cmd([[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0]], [1.0, 1.0, 1.0]).walk_velocity()
-    assert torch.allclose(v, torch.tensor([[1.0, 0.0], [-0.6, 0.0], [0.0, 0.4]]), atol=1e-5)
-    # magnitude scales the speed
-    v = _walk_cmd([[1.0, 0.0]], [0.5]).walk_velocity()
-    assert torch.allclose(v, torch.tensor([[0.5, 0.0]]), atol=1e-5)
-
-
-def test_walk_cursor_slows_and_stops_on_the_point():
-    v = _walk_cmd([[0.3, 0.0], [0.05, 0.0], [0.0, 0.0]], [1.0, 1.0, 1.0]).walk_velocity()
-    assert torch.allclose(v[0], torch.tensor([1.5 * 0.2, 0.0]), atol=1e-5)  # gain x (dist - deadband)
-    assert torch.all(v[1:] == 0)
+# The old walk-cursor unit tests (walk_velocity on a stub command) are gone: walk_velocity now
+# reads the robot's heading, the zones (far / green) and the brake, so it is tested on a real env
+# in tests/test_walk_point.py (asked speed continuous from far to near, brake near the end).

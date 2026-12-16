@@ -1,5 +1,5 @@
 """Attach a run's log to a policy so the web draws its training curves. usage: curves.py <policy folder> <log>. Fails loudly if it has none."""
-import sys,os; sys.path.append(os.path.abspath("../RobotUniversityGiar-hands"))
+import sys,os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from paths import WEB_REPO; sys.path.append(WEB_REPO)
 from legged_gym.control.training import attach_training_log
 m=attach_training_log(os.path.abspath(sys.argv[1]),os.path.abspath(sys.argv[2]))
 if not m: sys.exit("NO CURVES in "+sys.argv[2])
