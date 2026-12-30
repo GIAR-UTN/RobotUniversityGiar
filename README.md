@@ -65,7 +65,13 @@ This codebase splits into seven areas along a policy's lifecycle: train it, tran
 git clone https://github.com/GIAR-UTN/RobotUniversityGiar.git
 cd RobotUniversityGiar
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install torch torchvision matplotlib tensorboard xlsxwriter pandas tqdm scipy pygame trimesh rich-argparse viser
+# torch/torchvision are pinned (2.9.0 / 0.24.0 — the pair the Dockerfile
+# ships). Do NOT unpin them: newer torch releases ABI-break the prebuilt
+# gymtorch.so in .torch_extensions/ and conflict with genesis/mjlab.
+# On linux/amd64 install the CUDA build first:
+#   pip install torch==2.9.0+cu128 torchvision==0.24.0+cu128 \
+#     --extra-index-url https://download.pytorch.org/whl/cu128
+pip install torch==2.9.0 torchvision==0.24.0 matplotlib tensorboard xlsxwriter pandas tqdm scipy pygame trimesh rich-argparse viser
 pip install genesis-world warp-lang
 pip install -e .
 export SIMULATOR=genesis   # required — legged_gym refuses to import without this set
