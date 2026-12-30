@@ -36,9 +36,28 @@ echo -e "${CYAN}[2/7]${RESET} Activating .venv ..."
 # shellcheck source=/dev/null
 source .venv/bin/activate
 
+# torch/torchvision are intentionally NOT left unpinned: `pip install torch`
+# grabs the newest release, and the project is validated against 2.9.0 /
+# 0.24.0 (the exact pair the Dockerfile ships -- see Dockerfile's cu128
+# upgrade step). Newer torch releases have already broken the prebuilt
+# gymtorch.so in .torch_extensions/ (compiled against an older ABI) and
+# downstream deps (genesis/mjlab), so pin them here instead. On linux/amd64
+# match the Dockerfile's CUDA build (cu128, Blackwell/sm_120 support); on
+# macOS/arm64 the +cu128 wheels don't exist, so use the generic PyPI wheels.
+install_torch() {
+  local pip_bin="$1"
+  if [ "$(uname -m)" = "x86_64" ] && [ "$(uname -s)" = "Linux" ]; then
+    "$pip_bin" install "torch==2.9.0+cu128" "torchvision==0.24.0+cu128" \
+      --extra-index-url https://download.pytorch.org/whl/cu128
+  else
+    "$pip_bin" install "torch==2.9.0" "torchvision==0.24.0"
+  fi
+}
+
 echo -e "${CYAN}[3/7]${RESET} Installing Python dependencies (this can take a few minutes) ..."
 pip install --upgrade pip
-pip install torch torchvision matplotlib tensorboard xlsxwriter pandas tqdm scipy pygame trimesh rich-argparse viser pytest
+install_torch pip
+pip install matplotlib tensorboard xlsxwriter pandas tqdm scipy pygame trimesh rich-argparse viser pytest
 pip install genesis-world warp-lang
 pip install -e .
 
@@ -61,6 +80,11 @@ if [ "$WITH_MJLAB" -eq 1 ]; then
   echo -e "${CYAN}[5/7]${RESET} Creating the separate mjlab venv at .venv-mjlab ..."
   python3.12 -m venv .venv-mjlab
   ./.venv-mjlab/bin/pip install --upgrade pip
+  install_torch ./.venv-mjlab/bin/pip
+  # tensordict pinned: the newest release requires torch>=2.11, which breaks
+  # the torch 2.9.0 pin above (mjlab imports torch.jit.script, removed in 2.11+).
+  # 0.14.1 is what the Dockerfile's uv resolution lands on for torch 2.9.
+  ./.venv-mjlab/bin/pip install "tensordict==0.14.1"
   ./.venv-mjlab/bin/pip install pytest
   ./.venv-mjlab/bin/pip install -e '.[mjlab]'
 else
